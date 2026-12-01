@@ -12,7 +12,7 @@
 > **yigitzra1n v1.xx (`v1.26`) is DEPRECATED and discontinued.**
 > Please switch to **[yigitzra1n v2.0 (`v2` branch)](https://github.com/yigitocak0-sys/yigitzra1n/tree/v2)** and reflash your device!
 >
-> In **v2.0**, **Real SEP (Passcode / Keychain), App Store, iCloud, Official Apple Activation, and Baseband/SIM (mobile data)** are all active out of the box (calls/SMS have known issues; Touch ID remains unsupported).
+> In **v2.0**, **Real SEP (Passcode / Keychain), App Store, iCloud, Official Apple Activation, and Baseband/SIM (mobile data)** are all active out of the box, and major hardware issues from 1.xx — including **Sleep/Wake (deep-sleep hang)**, **live battery percentage & 1.5A charging stability**, and **`watchdogd` stability** — are fixed (calls/SMS have known issues; Touch ID remains unsupported).
 >
 > - Already on v1.x? Run `yigitzra1n updatev2` to wipe 1.x APFS cleanly, restore stock iOS 15.8.8, and upgrade your local toolchain to v2.0.
 > - New install? Clone the `v2` branch directly: `git clone -b v2 https://github.com/yigitocak0-sys/yigitzra1n.git`
@@ -138,7 +138,7 @@ Run the built-in uninstall helper to cleanly reset **only** the APFS container (
 > **yigitzra1n v1.xx (`v1.26`) artık terk edilmiştir (DEPRECATED) ve yeni güncelleme almayacaktır.**
 > Lütfen **[yigitzra1n v2.0 (`v2` dalı)](https://github.com/yigitocak0-sys/yigitzra1n/tree/v2)** sürümüne geçip cihazınızı baştan kurun (reflash)!
 >
-> **v2.0** sürümünde **Gerçek SEP (Parola / Keychain), App Store, iCloud, Resmi Apple Aktivasyonu ve Baseband/SIM (mobil veri)** hepsi aktif olarak çalışıyor (arama ve SMS tarafında bilinen sorunlar var; Touch ID desteklenmiyor).
+> **v2.0** sürümünde **Gerçek SEP (Parola / Keychain), App Store, iCloud, Resmi Apple Aktivasyonu ve Baseband/SIM (mobil veri)** hepsi aktif olarak çalışıyor; ayrıca 1.xx'teki **Sleep/Wake (ekran kapanınca derin uyku donması)**, **canlı pil yüzdesi ve 1.5A şarj kararlılığı** ve **`watchdogd` kararlılık sorunları** da giderildi (arama ve SMS tarafında bilinen sorunlar var; Touch ID desteklenmiyor).
 >
 > - Halihazırda v1.x kullanıyorsanız `yigitzra1n updatev2` komutunu çalıştırarak 1.x APFS bölümünü temizleyip stok iOS 15.8.8 üzerinden v2.0'a geçebilirsiniz.
 > - Sıfırdan kuruyorsanız doğrudan `v2` dalını indirin: `git clone -b v2 https://github.com/yigitocak0-sys/yigitzra1n.git`

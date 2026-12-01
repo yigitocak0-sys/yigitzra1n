@@ -263,10 +263,12 @@ print_v2_promo_banner() {
   This 1.xx SEP-less branch is discontinued and will receive no
   further updates. Please reflash your device with yigitzra1n v2.0!
 
-  What is now ACTIVE in yigitzra1n v2.0:
+  What is now ACTIVE & FIXED in yigitzra1n v2.0:
     + Real iOS 16.7.16 SEP (Passcode, Keychain, Apple services)
     + App Store, Official Apple Activation & iCloud Sign-In
     + Baseband & SIM (mobile data works; calls/SMS have known issues)
+    + Fixed Sleep/Wake (no more deep-sleep hang) & watchdogd stability
+    + Fixed Battery % & 1.5A Charging (live percentage + no charging cutout)
     - Note: Touch ID remains unsupported (cross-device SEP limit)
   ------------------------------------------------------------------
   Upgrade & reflash to v2.0 now:
@@ -1677,10 +1679,12 @@ cmd_update_v2() {
   echo "======================================================================"
   echo "  yigitzra1n v1.26 -> v2.0 Upgrade & Device Preparation Wizard"
   echo "======================================================================"
-  echo "  What's new in yigitzra1n v2.0:"
+  echo "  What's new & fixed in yigitzra1n v2.0:"
   echo "    + Real iOS 16.7.16 SEP (replaces v1.x soft_aks stubs)"
   echo "    + App Store, Official Apple Activation (albert.apple.com) & iCloud"
   echo "    + Baseband & SIM (mobile data works; calls/SMS have known issues)"
+  echo "    + Fixed Sleep/Wake (deep sleep hang) & watchdogd crash loop"
+  echo "    + Fixed Battery percentage & 1.5A charging (no cutout)"
   echo "    - Note: Touch ID remains unsupported (cross-device SEP limit)"
   echo ""
   echo "  IMPORTANT — Why device reset is required:"

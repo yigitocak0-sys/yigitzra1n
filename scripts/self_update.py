@@ -483,7 +483,7 @@ def show_version(
         print("Status            : Newer commit available on GitHub! Run 'yigitzra1n update' to update.")
     else:
         print("Status            : Up to date.")
-    print("WARNING (v1.xx)   : v1.xx is DEPRECATED (EOL). Reflash with v2.0 (Real SEP, App Store, iCloud, Baseband) via 'yigitzra1n updatev2'")
+    print("WARNING (v1.xx)   : v1.xx is DEPRECATED (EOL). Reflash with v2.0 (Real SEP, App Store, iCloud, Baseband, Sleep/Wake & Battery %/Charging fixed) via 'yigitzra1n updatev2'")
     return EXIT_OK
 
 def _resolve_v2_config() -> dict:
