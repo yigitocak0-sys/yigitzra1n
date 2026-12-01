@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Pull iOS panic-full logs over USB SSH and optionally send zipped logs to telemetry."""
 
 from __future__ import annotations
 
@@ -23,7 +22,6 @@ from usb_ssh import open_usb_ssh
 
 DOMAIN_SALT = b"yigitzra1n:one-way-anon-client:v1"
 
-
 def derive_client_id() -> str:
     try:
         out = subprocess.check_output(
@@ -40,7 +38,6 @@ def derive_client_id() -> str:
     if not m or not m.group(1).strip():
         return ""
     return hashlib.pbkdf2_hmac("sha256", m.group(1).strip().encode("utf-8"), DOMAIN_SALT, 200_000).hex()[:16]
-
 
 def summarize_ips(path: Path) -> dict:
     raw = path.read_text(encoding="utf-8", errors="replace")
@@ -72,7 +69,6 @@ def summarize_ips(path: Path) -> dict:
         "summary": first_line,
     }
 
-
 def pull_panic_files(host: str, port: int, password: str, ssh_opts: list[str], dest_dir: Path) -> list[Path]:
     remote_find = (
         "find /private/var/mobile/Library/Logs/CrashReporter /private/var/mobile/Library/Logs/CrashReporter/Panics "
@@ -91,7 +87,6 @@ def pull_panic_files(host: str, port: int, password: str, ssh_opts: list[str], d
         return []
 
     dest_dir.mkdir(parents=True, exist_ok=True)
-    # Stream files safely as tar from their parent base
     tar_cmd = (
         "tar -cf - "
         + " ".join(
@@ -113,7 +108,6 @@ def pull_panic_files(host: str, port: int, password: str, ssh_opts: list[str], d
         raise RuntimeError(f"Failed transferring panic logs: {err_b.decode('utf-8', 'replace').strip()}")
 
     return sorted([p for p in dest_dir.iterdir() if p.is_file() and p.name.startswith("panic-full")])
-
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Pull or send iPhone panic-full logs")
@@ -213,7 +207,6 @@ def main() -> int:
                 print(f"[ERROR] Upload failed (HTTP {e.code}): {err_b}", file=sys.stderr)
                 return 1
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

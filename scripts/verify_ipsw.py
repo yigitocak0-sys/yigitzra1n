@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Verify that a local IPSW path is a real ZIP archive (and not a macOS Alias)."""
 
 from pathlib import Path
 import sys
 import zipfile
-
 
 def main() -> int:
     if len(sys.argv) < 2:
@@ -44,7 +42,6 @@ def main() -> int:
         return 22
 
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

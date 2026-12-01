@@ -39,6 +39,7 @@ _append_path_profile() {
 ensure_global_launcher_and_path() {
   local app_dir="${1:-$APP_HOME}"
   local fallback_src="${2:-}"
+  local fallback_url="${3:-https://github.com/yigitocak0-sys/yigitzra1n/archive/refs/heads/main.tar.gz}"
   if [[ -z "$fallback_src" && -f "$app_dir/.yigitzra1n_source_dir" ]]; then
     fallback_src="$(head -n 1 "$app_dir/.yigitzra1n_source_dir" 2>/dev/null || true)"
   fi
@@ -48,7 +49,9 @@ ensure_global_launcher_and_path() {
 
   mkdir -p "$BIN_DIR"
   local escaped_fallback=""
+  local escaped_url=""
   escaped_fallback="$(printf '%q' "$fallback_src")"
+  escaped_url="$(printf '%q' "$fallback_url")"
 
   local tmp_launcher=""
   tmp_launcher="$(mktemp "$BIN_DIR/.yigitzra1n.XXXXXX")"
@@ -67,7 +70,7 @@ if [[ ! -f "\$APP_HOME/yigitzra1n.sh" ]]; then
   elif command -v curl >/dev/null 2>&1 && command -v tar >/dev/null 2>&1; then
     _tmp_dl="\$(mktemp -d /tmp/yigitz_dl.XXXXXX)"
     trap 'rm -rf "\$_tmp_dl"' EXIT
-    _dl_url="\${YIGITZRA1N_UPDATE_TARBALL_URL:-https://github.com/yigitocak0-sys/yigitzra1n/archive/refs/heads/main.tar.gz}"
+    _dl_url="\${YIGITZRA1N_UPDATE_TARBALL_URL:-$escaped_url}"
     curl -fsSL --connect-timeout 6 --max-time 30 \
       -o "\$_tmp_dl/repo.tar.gz" \
       "\$_dl_url"
@@ -148,28 +151,23 @@ _sync_missing_data_dirs() {
   for item in build ipsw .cache .venv .yigitzra1n_init; do
     [[ -e "$src/$item" ]] || continue
     if [[ ! -e "$dst/$item" ]]; then
+      echo "[*] Syncing initial $item into $dst..."
       cp -ca "$src/$item" "$dst/$item" 2>/dev/null || cp -a "$src/$item" "$dst/$item"
-    elif [[ -d "$src/$item" && -d "$dst/$item" ]]; then
-      if command -v rsync >/dev/null 2>&1; then
-        rsync -a --ignore-existing "$src/$item/" "$dst/$item/" 2>/dev/null || true
-      elif command -v python3 >/dev/null 2>&1; then
-        python3 - "$src/$item" "$dst/$item" <<'PY' 2>/dev/null || true
-import os, pathlib, shutil, sys
-sroot, droot = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-for sp in sroot.rglob("*"):
-    rel = sp.relative_to(sroot)
-    dp = droot / rel
-    if dp.exists() or dp.is_symlink():
-        continue
-    dp.parent.mkdir(parents=True, exist_ok=True)
-    if sp.is_symlink():
-        os.symlink(os.readlink(sp), dp)
-    elif sp.is_dir():
-        dp.mkdir(parents=True, exist_ok=True)
-    elif sp.is_file():
-        shutil.copy2(sp, dp)
-PY
-      fi
+    elif [[ "$item" == "build" && -d "$src/build/engine/block" ]]; then
+      # Avoid copying multi-GB hybrid_ipsw/DMGs across folders on every run; only preserve missing small boot blocks.
+      mkdir -p "$dst/build/engine/block"
+      local blk=""
+      for blk in "$src/build/engine/block"/*.bin "$src/build/engine/block/archive"/*.prerestore; do
+        [[ -f "$blk" ]] || continue
+        local rel_sub=""
+        if [[ "$blk" == *"/archive/"* ]]; then
+          mkdir -p "$dst/build/engine/block/archive"
+          rel_sub="archive/$(basename "$blk")"
+        else
+          rel_sub="$(basename "$blk")"
+        fi
+        [[ -e "$dst/build/engine/block/$rel_sub" ]] || cp -p "$blk" "$dst/build/engine/block/$rel_sub" 2>/dev/null || true
+      done
     fi
   done
 }
@@ -179,6 +177,13 @@ ensure_app_home_and_relocate() {
   root_real="$(_resolve_real_dir "$ROOT_DIR")"
   mkdir -p "$(dirname "$APP_HOME")"
   app_real="$(_resolve_real_dir "$APP_HOME")"
+
+  # Do not trigger heavy relocation/sync just for empty invocation or --help when APP_HOME is already set up.
+  local first_arg="${ORIG_ARGS[0]:-}"
+  if [[ -f "$APP_HOME/yigitzra1n.sh" ]] && [[ -z "$first_arg" || "$first_arg" == "-h" || "$first_arg" == "--help" || "$first_arg" == "help" ]]; then
+    ensure_global_launcher_and_path "$APP_HOME" "$root_real"
+    return 0
+  fi
 
   if [[ "${YIGITZRA1N_NO_RELOCATE:-0}" != "1" && "$root_real" != "$app_real" ]]; then
     if [[ ! -f "$APP_HOME/.yigitzra1n_installed" || ! -f "$APP_HOME/yigitzra1n.sh" ]]; then
@@ -235,6 +240,7 @@ SKIP_DOWNLOAD=0
 QUIET=0
 NO_UPDATE=0
 SKIP_SILEO=0
+SKIP_DEVICE_RESET=0
 BLOCK_PATH=""
 BOOT_ARGS=""
 DEVICE_HOST="127.0.0.1"
@@ -248,9 +254,32 @@ UNINSTALL_TARGET=""
 POS_ARG=""
 MESSAGE_PARTS=()
 
+print_v2_promo_banner() {
+  [[ "${YIGITZRA1N_NO_BANNER:-0}" == "1" ]] && return 0
+  cat <<'V2PROMO'
+======================================================================
+  [WARNING] yigitzra1n v1.xx (v1.26) IS DEPRECATED / END-OF-LIFE!
+======================================================================
+  This 1.xx SEP-less branch is discontinued and will receive no
+  further updates. Please reflash your device with yigitzra1n v2.0!
+
+  What is now ACTIVE in yigitzra1n v2.0:
+    + Real iOS 16.7.16 SEP (Passcode, Keychain, Apple services)
+    + App Store, Official Apple Activation & iCloud Sign-In
+    + Baseband & SIM (mobile data works; calls/SMS have known issues)
+    - Note: Touch ID remains unsupported (cross-device SEP limit)
+  ------------------------------------------------------------------
+  Upgrade & reflash to v2.0 now:
+      yigitzra1n updatev2   (or: yigitzra1n update v2)
+  (Requires clean stock iOS 15.8.8 restore; updatev2 guides you step by step)
+======================================================================
+V2PROMO
+}
+
 usage() {
+  print_v2_promo_banner
   cat <<'EOF'
-yigitzra1n — iOS 16.7.16 (20H392) for iPhone 6s (N71mAP / TSMC s8003, experimental Samsung s8000)
+yigitzra1n v1.26 — iOS 16.7.16 (20H392) for iPhone 6s (N71mAP / TSMC s8003, experimental Samsung s8000)
 
 Prerequisite: Your iPhone 6s must be running iOS 15.8.8 (19H422) before installation.
 
@@ -275,26 +304,28 @@ Commands:
   message       Send a direct bug report, result, or thank-you message to Yigit (I read them!).
   messages      View your sent messages and check for developer replies.
   version       Show installed version and latest GitHub version without updating.
-  update        Check GitHub and update yigitzra1n in place (supports both git and ZIP installs).
+  update        Check GitHub and update yigitzra1n 1.x in place (stays safe for 1.x devices).
+  updatev2      Upgrade tool to v2.0 (SEP + Baseband + iCloud) AND reset iPhone for 15.8.8 -> v2.0!
   clean         Remove build/ artifacts on your Mac (keeps ipsw/ and .cache/; does not touch device).
 
 Options:
-  --ipsw-dir DIR     Custom directory containing the 3 stock Apple IPSWs (default: ./ipsw)
-  --skip-download    Fail instead of downloading missing IPSWs/assets
-  --force            Override unsupported CPID safety guard
-  --no-update        Skip automatic GitHub update check on startup
-  --quiet, -q        Disable verbose kernel boot console (-v)
-  --verbose          Explicitly enable verbose kernel boot console (-v, default)
-  --skip-sileo       Skip post-boot Sileo check/install over USB SSH
-  --block PATH       Explicit path to device boot block (.bin)
-  --boot-args STR    Custom kernel boot-args for `boot`
-  --host IP          SSH host (default: 127.0.0.1)
-  --port PORT        SSH port (default: auto USB iproxy)
-  --ic-info PATH     Install your device's FairPlay IC-Info.sisv during `patch-device`
-  --out PATH         Destination directory/file for `panic-check` or `export-block`
-  --yes, -y          Confirm prompt non-interactively (e.g. `panic-send`)
-  --list             List non-stock apps in /Applications (`sideload --list`)
-  --uninstall NAME   Remove a sideloaded app by name or bundle ID (`sideload --uninstall ...`)
+  --ipsw-dir DIR       Custom directory containing the 3 stock Apple IPSWs (default: ./ipsw)
+  --skip-download      Fail instead of downloading missing IPSWs/assets
+  --skip-device-reset  For `updatev2`: switch tool to v2.0 only without erasing/resetting device
+  --force              Override unsupported CPID safety guard
+  --no-update          Skip automatic GitHub update check on startup
+  --quiet, -q          Disable verbose kernel boot console (-v)
+  --verbose            Explicitly enable verbose kernel boot console (-v, default)
+  --skip-sileo         Skip post-boot Sileo check/install over USB SSH
+  --block PATH         Explicit path to device boot block (.bin)
+  --boot-args STR      Custom kernel boot-args for `boot`
+  --host IP            SSH host (default: 127.0.0.1)
+  --port PORT          SSH port (default: auto USB iproxy)
+  --ic-info PATH       Install your device's FairPlay IC-Info.sisv during `patch-device`
+  --out PATH           Destination directory/file for `panic-check` or `export-block`
+  --yes, -y            Confirm prompt non-interactively (e.g. `panic-send`, `updatev2`)
+  --list               List non-stock apps in /Applications (`sideload --list`)
+  --uninstall NAME     Remove a sideloaded app by name or bundle ID (`sideload --uninstall ...`)
 EOF
 }
 
@@ -305,10 +336,19 @@ case "$CMD" in
 esac
 shift
 
+if [[ "$CMD" == "update" && $# -gt 0 && ( "$1" == "v2" || "$1" == "V2" ) ]]; then
+  CMD="updatev2"
+  shift
+fi
+case "$CMD" in
+  update-v2|upgrade-v2|upgradev2) CMD="updatev2" ;;
+esac
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --ipsw-dir) [[ $# -ge 2 ]] || { echo "[ERROR] Missing argument for $1" >&2; exit 2; }; IPSW_DIR="$2"; shift 2 ;;
     --skip-download) SKIP_DOWNLOAD=1; shift ;;
+    --skip-device-reset) SKIP_DEVICE_RESET=1; shift ;;
     --force) FORCE=1; shift ;;
     --no-update) NO_UPDATE=1; shift ;;
     --quiet|-q) QUIET=1; shift ;;
@@ -408,6 +448,14 @@ print_legacy_sileo_notice() {
 NOTICE
 }
 
+if [[ "$CMD" != "clean" && "$CMD" != "version" && "$CMD" != "update" && "$CMD" != "updatev2" && "$CMD" != "doctor" && "$CMD" != "export-block" && "$CMD" != "import-block" && "$NO_UPDATE" -eq 0 && "${YIGITZRA1N_NO_UPDATE:-0}" != "1" && "${YIGITZRA1N_UPDATED:-0}" != "1" ]]; then
+  run_self_update "auto"
+fi
+
+if [[ "$CMD" != "updatev2" ]]; then
+  print_v2_promo_banner
+fi
+
 if [[ "$CMD" == "version" ]]; then
   run_self_update "version"
   exit $?
@@ -418,11 +466,8 @@ if [[ "$CMD" == "update" ]]; then
   upd_exit=$?
   ensure_global_launcher_and_path "$ROOT_DIR" "${YIGITZRA1N_FALLBACK_SRC:-}"
   [[ "$upd_exit" -eq 0 ]] && print_legacy_sileo_notice
+  echo "[*] Tip: To switch to yigitzra1n v2.0 (Real SEP + Baseband + iCloud), run: yigitzra1n updatev2"
   exit "$upd_exit"
-fi
-
-if [[ "$CMD" != "clean" && "$CMD" != "version" && "$CMD" != "doctor" && "$CMD" != "export-block" && "$CMD" != "import-block" && "$NO_UPDATE" -eq 0 && "${YIGITZRA1N_NO_UPDATE:-0}" != "1" && "${YIGITZRA1N_UPDATED:-0}" != "1" ]]; then
-  run_self_update "auto"
 fi
 
 if [[ "${YIGITZRA1N_UPDATED:-0}" == "1" && "$CMD" != "sileo" ]]; then
@@ -1207,6 +1252,154 @@ cmd_ssh_ramdisk() {
   exec iproxy 2222 22
 }
 
+perform_apfs_reset_and_restore() {
+  local uninstall_reason="$1"
+  local cmd_label="${2:-uninstall}"
+  local auto_offer_dl="${3:-0}"
+  local default_restore="${4:-N}"
+
+  TELEMETRY_STEP="UNINSTALL_RAMDISK"
+  prompt_dfu "Uninstall / Reset APFS — Maintenance SSH RamDisk (DFU Mode)"
+  local py_args=(--ssh-ramdisk)
+  [[ -n "$BLOCK_PATH" ]] && py_args+=(--block "$BLOCK_PATH")
+  [[ "$FORCE" -eq 1 || "${YIGITZRA1N_S8000_CONFIRMED:-0}" == "1" ]] && py_args+=(--force)
+  telemetry_run_py "pongo_wifi_boot.py" ${py_args[@]+"${py_args[@]}"}
+
+  local iproxy_pid=""
+  local ssh_port="$DEVICE_PORT"
+  cleanup_uninstall() {
+    local rc=$?
+    if [[ -n "$iproxy_pid" ]]; then
+      kill "$iproxy_pid" 2>/dev/null || true
+      wait "$iproxy_pid" 2>/dev/null || true
+    fi
+    [[ -n "${UPDATEV2_STAGE_DIR:-}" ]] && rm -rf "$UPDATEV2_STAGE_DIR" 2>/dev/null || true
+    telemetry_on_exit "$TELEMETRY_CMD" "$TELEMETRY_STEP" "$rc"
+  }
+  trap cleanup_uninstall EXIT
+
+  while lsof -iTCP:"$ssh_port" -sTCP:LISTEN >/dev/null 2>&1; do
+    ssh_port=$((ssh_port + 1))
+  done
+  echo "[*] Starting USB port forward (127.0.0.1:${ssh_port} -> :22)..."
+  if iproxy --help 2>&1 | grep -q "LOCAL_PORT:DEVICE_PORT"; then
+    iproxy "${ssh_port}:22" >/dev/null 2>&1 &
+    iproxy_pid=$!
+  else
+    iproxy "$ssh_port" 22 >/dev/null 2>&1 &
+    iproxy_pid=$!
+  fi
+
+  echo "[*] Waiting for Maintenance SSH RamDisk on 127.0.0.1:${ssh_port} (up to 130s)..."
+  echo "[!] Note: Booting the SSH RamDisk can take up to ~70 seconds. Please do NOT unplug the USB cable!"
+  local ssh_opts=(
+    -o LogLevel=ERROR
+    -o StrictHostKeyChecking=no
+    -o UserKnownHostsFile=/dev/null
+    -o PubkeyAuthentication=no
+    -o PreferredAuthentications=password
+    -o ConnectTimeout=2
+    -p "$ssh_port"
+  )
+  local ready=0
+  local elapsed=0
+  local tick_start=0
+  for elapsed in $(seq 1 130); do
+    tick_start=$SECONDS
+    if sshpass -p "${SSH_PASS:-alpine}" ssh "${ssh_opts[@]}" root@127.0.0.1 "echo READY" 2>/dev/null | grep -q "READY"; then
+      ready=1
+      printf "\r    [+] SSH RamDisk ready after %ds.                     \n" "$elapsed"
+      break
+    fi
+    printf "\r    Waiting for SSH RamDisk... (%d/130s)   " "$elapsed"
+    if (( SECONDS - tick_start < 1 )); then
+      sleep 1
+    fi
+  done
+  if [[ "$ready" -ne 1 ]]; then
+    echo ""
+    echo "[ERROR] Could not connect to Maintenance SSH RamDisk within 130s." >&2
+    telemetry_send "install_fail" "$cmd_label" "UNINSTALL_SSH_WAIT" "yigitzra1n.sh" "$LINENO" 1 "ssh_ramdisk_timeout" "SSH RamDisk not ready within 130s"
+    telemetry_mark_reported
+    exit 1
+  fi
+
+  TELEMETRY_STEP="UNINSTALL_RESET_APFS"
+
+  echo "[*] Connected! Resetting APFS container (/dev/disk0s1)..."
+  sshpass -p "${SSH_PASS:-alpine}" ssh "${ssh_opts[@]}" root@127.0.0.1 '
+    set -e
+    export PATH="/var/jb/usr/local/sbin:/var/jb/usr/local/bin:/var/jb/usr/sbin:/var/jb/usr/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    if [ -x /usr/local/bin/rd_reset_apfs ]; then
+      /usr/local/bin/rd_reset_apfs --yes
+    else
+      /sbin/umount -f /mnt2 2>/dev/null || true
+      /sbin/umount -f /mnt1 2>/dev/null || true
+      /sbin/newfs_apfs -v Clean /dev/disk0s1
+      sync
+    fi
+  '
+  echo "[*] APFS reset succeeded! Rebooting device into Recovery mode..."
+  sshpass -p "${SSH_PASS:-alpine}" ssh "${ssh_opts[@]}" root@127.0.0.1 '/sbin/reboot' 2>/dev/null || true
+
+  cleanup_uninstall
+  trap 'telemetry_on_exit "$TELEMETRY_CMD" "$TELEMETRY_STEP" "$?"' EXIT
+  rm -f "$INSTALL_STATE_FILE"
+  telemetry_send "uninstall" "$cmd_label" "UNINSTALL_DONE" "yigitzra1n.sh" "$LINENO" 0 "uninstalled" "$uninstall_reason" 1
+  sleep 5
+
+  echo ""
+  echo "[+] APFS container reset complete! Your iPhone 6s is now ready for stock iOS 15.8.8."
+  local ipsw_1588=""
+  ipsw_1588="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$IPSW_6S_1588_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
+  if [[ -z "$ipsw_1588" && "$auto_offer_dl" -eq 1 && "$SKIP_DOWNLOAD" -eq 0 ]] && command -v curl >/dev/null 2>&1; then
+    echo "[*] Stock iOS 15.8.8 IPSW not found in $IPSW_DIR."
+    local dl_ans="$default_restore"
+    if [[ "$ASSUME_YES" -ne 1 ]]; then
+      printf "    Download stock iOS 15.8.8 IPSW from Apple CDN now to restore automatically? [Y/n]: "
+      read -r dl_ans || true
+      dl_ans="${dl_ans:-Y}"
+    fi
+    if [[ "$dl_ans" =~ ^[Yy]([Ee][Ss])?$ ]]; then
+      mkdir -p "$IPSW_DIR"
+      local dst_1588="$IPSW_DIR/$IPSW_6S_1588_NAME"
+      echo "[*] Downloading $IPSW_6S_1588_NAME..."
+      if curl -fL -C - --progress-bar -o "${dst_1588}.part" "$IPSW_6S_1588_URL"; then
+        mv -f "${dst_1588}.part" "$dst_1588"
+        ipsw_1588="$dst_1588"
+      else
+        echo "[!] Download failed; you can restore iOS 15.8.8 via Finder/iTunes manually." >&2
+      fi
+    fi
+  fi
+
+  if [[ -n "$ipsw_1588" && -f "$ipsw_1588" ]] && command -v idevicerestore >/dev/null 2>&1; then
+    echo "    Detected local stock IPSW: $ipsw_1588"
+    local rest_ans="$default_restore"
+    if [[ "$ASSUME_YES" -ne 1 ]]; then
+      if [[ "$default_restore" == "Y" ]]; then
+        printf "    Start stock iOS 15.8.8 restore now via idevicerestore? [Y/n]: "
+      else
+        printf "    Start stock iOS 15.8.8 restore now via idevicerestore? [y/N]: "
+      fi
+      read -r rest_ans || true
+      rest_ans="${rest_ans:-$default_restore}"
+    fi
+    if [[ "$rest_ans" =~ ^[Yy]([Ee][Ss])?$ ]]; then
+      TELEMETRY_STEP="UNINSTALL_RESTORE"
+      mkdir -p "$BUILD_DIR/.tmp/restore_tmp" "$BUILD_DIR/.tmp/restore_cache"
+      if TMPDIR="$BUILD_DIR/.tmp/restore_tmp" idevicerestore -e -C "$BUILD_DIR/.tmp/restore_cache" "$ipsw_1588"; then
+        telemetry_send "uninstall" "$cmd_label" "UNINSTALL_RESTORE_DONE" "yigitzra1n.sh" "$LINENO" 0 "restored_15_8_8" "$uninstall_reason" 1
+      else
+        echo "[!] idevicerestore reported an error; restore stock iOS 15.8.8 via Finder/iTunes before installing v2.0." >&2
+      fi
+      return 0
+    fi
+  fi
+  echo "    Restore stock iOS 15.8.8 using Finder/iTunes (Option + Restore) or:"
+  echo "      idevicerestore -e ${ipsw_1588:-ipsw/iPhone_4.7_15.8.8_19H422_Restore.ipsw}"
+}
+
 cmd_uninstall() {
   TELEMETRY_STEP="UNINSTALL_RAMDISK"
   check_macos_host
@@ -1258,115 +1451,8 @@ cmd_uninstall() {
 
   TELEMETRY_STEP="UNINSTALL_REASON"
   telemetry_send "uninstall" "uninstall" "UNINSTALL_REASON" "yigitzra1n.sh" "$LINENO" 0 "user_uninstall_reason" "$uninstall_reason" 1
-  TELEMETRY_STEP="UNINSTALL_RAMDISK"
 
-  prompt_dfu "Uninstall / Reset APFS — Maintenance SSH RamDisk (DFU Mode)"
-  local py_args=(--ssh-ramdisk)
-  [[ -n "$BLOCK_PATH" ]] && py_args+=(--block "$BLOCK_PATH")
-  [[ "$FORCE" -eq 1 || "${YIGITZRA1N_S8000_CONFIRMED:-0}" == "1" ]] && py_args+=(--force)
-  telemetry_run_py "pongo_wifi_boot.py" ${py_args[@]+"${py_args[@]}"}
-
-  local iproxy_pid=""
-  local ssh_port="$DEVICE_PORT"
-  cleanup_uninstall() {
-    local rc=$?
-    if [[ -n "$iproxy_pid" ]]; then
-      kill "$iproxy_pid" 2>/dev/null || true
-      wait "$iproxy_pid" 2>/dev/null || true
-    fi
-    telemetry_on_exit "$TELEMETRY_CMD" "$TELEMETRY_STEP" "$rc"
-  }
-  trap cleanup_uninstall EXIT
-
-  while lsof -iTCP:"$ssh_port" -sTCP:LISTEN >/dev/null 2>&1; do
-    ssh_port=$((ssh_port + 1))
-  done
-  echo "[*] Starting USB port forward (127.0.0.1:${ssh_port} -> :22)..."
-  if iproxy --help 2>&1 | grep -q "LOCAL_PORT:DEVICE_PORT"; then
-    iproxy "${ssh_port}:22" >/dev/null 2>&1 &
-    iproxy_pid=$!
-  else
-    iproxy "$ssh_port" 22 >/dev/null 2>&1 &
-    iproxy_pid=$!
-  fi
-
-  echo "[*] Waiting for Maintenance SSH RamDisk on 127.0.0.1:${ssh_port} (up to 130s)..."
-  echo "[!] Note: Booting the SSH RamDisk can take up to ~70 seconds. Please do NOT unplug the USB cable!"
-  local ssh_opts=(
-    -o LogLevel=ERROR
-    -o StrictHostKeyChecking=no
-    -o UserKnownHostsFile=/dev/null
-    -o PubkeyAuthentication=no
-    -o PreferredAuthentications=password
-    -o ConnectTimeout=2
-    -p "$ssh_port"
-  )
-  local ready=0
-  local elapsed=0
-  local tick_start=0
-  for elapsed in $(seq 1 130); do
-    tick_start=$SECONDS
-    if sshpass -p "${SSH_PASS:-alpine}" ssh "${ssh_opts[@]}" root@127.0.0.1 "echo READY" 2>/dev/null | grep -q "READY"; then
-      ready=1
-      printf "\r    [+] SSH RamDisk ready after %ds.                     \n" "$elapsed"
-      break
-    fi
-    printf "\r    Waiting for SSH RamDisk... (%d/130s)   " "$elapsed"
-    if (( SECONDS - tick_start < 1 )); then
-      sleep 1
-    fi
-  done
-  if [[ "$ready" -ne 1 ]]; then
-    echo ""
-    echo "[ERROR] Could not connect to Maintenance SSH RamDisk within 130s." >&2
-    telemetry_send "install_fail" "uninstall" "UNINSTALL_SSH_WAIT" "yigitzra1n.sh" "$LINENO" 1 "ssh_ramdisk_timeout" "SSH RamDisk not ready within 130s"
-    telemetry_mark_reported
-    exit 1
-  fi
-
-  TELEMETRY_STEP="UNINSTALL_RESET_APFS"
-
-  echo "[*] Connected! Resetting APFS container (/dev/disk0s1)..."
-  sshpass -p "${SSH_PASS:-alpine}" ssh "${ssh_opts[@]}" root@127.0.0.1 '
-    set -e
-    export PATH="/var/jb/usr/local/sbin:/var/jb/usr/local/bin:/var/jb/usr/sbin:/var/jb/usr/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-    if [ -x /usr/local/bin/rd_reset_apfs ]; then
-      /usr/local/bin/rd_reset_apfs --yes
-    else
-      /sbin/umount -f /mnt2 2>/dev/null || true
-      /sbin/umount -f /mnt1 2>/dev/null || true
-      /sbin/newfs_apfs -v Clean /dev/disk0s1
-      sync
-    fi
-  '
-  echo "[*] APFS reset succeeded! Rebooting device into Recovery mode..."
-  sshpass -p "${SSH_PASS:-alpine}" ssh "${ssh_opts[@]}" root@127.0.0.1 '/sbin/reboot' 2>/dev/null || true
-
-  cleanup_uninstall
-  trap 'telemetry_on_exit "$TELEMETRY_CMD" "$TELEMETRY_STEP" "$?"' EXIT
-  rm -f "$INSTALL_STATE_FILE"
-  telemetry_send "uninstall" "uninstall" "UNINSTALL_DONE" "yigitzra1n.sh" "$LINENO" 0 "uninstalled" "$uninstall_reason" 1
-  sleep 5
-
-  echo ""
-  echo "[+] APFS container reset complete! Your iPhone 6s is now ready for stock iOS 15.8.8."
-  local ipsw_1588=""
-  ipsw_1588="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$IPSW_6S_1588_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
-  if [[ -n "$ipsw_1588" && -f "$ipsw_1588" ]] && command -v idevicerestore >/dev/null 2>&1; then
-    echo "    Detected local stock IPSW: $ipsw_1588"
-    printf "    Start stock iOS 15.8.8 restore now via idevicerestore? [y/N]: "
-    local rest_ans=""
-    read -r rest_ans || true
-    if [[ "$rest_ans" =~ ^[Yy]([Ee][Ss])?$ ]]; then
-      TELEMETRY_STEP="UNINSTALL_RESTORE"
-      mkdir -p "$BUILD_DIR/.tmp/restore_tmp" "$BUILD_DIR/.tmp/restore_cache"
-      TMPDIR="$BUILD_DIR/.tmp/restore_tmp" idevicerestore -e -C "$BUILD_DIR/.tmp/restore_cache" "$ipsw_1588"
-      telemetry_send "uninstall" "uninstall" "UNINSTALL_RESTORE_DONE" "yigitzra1n.sh" "$LINENO" 0 "restored_15_8_8" "$uninstall_reason" 1
-      return 0
-    fi
-  fi
-  echo "    Restore stock iOS 15.8.8 using Finder/iTunes (Option + Restore) or:"
-  echo "      idevicerestore -e ${ipsw_1588:-ipsw/iPhone_4.7_15.8.8_19H422_Restore.ipsw}"
+  perform_apfs_reset_and_restore "$uninstall_reason" "uninstall" 0 "N"
 }
 
 cmd_patch_device() {
@@ -1568,6 +1654,146 @@ cmd_sideload() {
   python3 "$ROOT_DIR/scripts/sideload_ipa.py" "${args[@]}"
 }
 
+cmd_update_v2() {
+  TELEMETRY_STEP="UPDATEV2_INIT"
+  check_macos_host
+
+  local py_bin=""
+  py_bin="$(resolve_update_python 2>/dev/null || true)"
+  if [[ -z "$py_bin" ]] && command -v python3 >/dev/null 2>&1; then
+    py_bin="python3"
+  fi
+  [[ -n "$py_bin" ]] || {
+    echo "[ERROR] python3 / Xcode Command Line Tools required for updatev2. Run: xcode-select --install" >&2
+    exit 1
+  }
+
+  local updater="$ROOT_DIR/scripts/self_update.py"
+  [[ -f "$updater" ]] || {
+    echo "[ERROR] Missing $updater" >&2
+    exit 1
+  }
+
+  echo "======================================================================"
+  echo "  yigitzra1n v1.26 -> v2.0 Upgrade & Device Preparation Wizard"
+  echo "======================================================================"
+  echo "  What's new in yigitzra1n v2.0:"
+  echo "    + Real iOS 16.7.16 SEP (replaces v1.x soft_aks stubs)"
+  echo "    + App Store, Official Apple Activation (albert.apple.com) & iCloud"
+  echo "    + Baseband & SIM (mobile data works; calls/SMS have known issues)"
+  echo "    - Note: Touch ID remains unsupported (cross-device SEP limit)"
+  echo ""
+  echo "  IMPORTANT — Why device reset is required:"
+  echo "    * v1.x installs use SEP-less unencrypted APFS and cannot boot on v2.0."
+  echo "    * This wizard will:"
+  echo "        1) Verify and download yigitzra1n v2.0 first (into staging)."
+  echo "        2) Erase iPhone 1.x APFS via SSH RamDisk & prepare stock iOS 15.8.8."
+  echo "        3) Back up your 1.x boot blocks, clean 1.x build/, and switch to v2.0"
+  echo "           (ipsw/ and .cache/ downloads are preserved)."
+  echo ""
+
+  TELEMETRY_STEP="UPDATEV2_CHECK"
+  if ! "$py_bin" "$updater" --root "$ROOT_DIR" --mode check-v2; then
+    exit 1
+  fi
+  echo ""
+
+  if [[ "$ASSUME_YES" -ne 1 ]]; then
+    echo "  WARNING: Preparing your iPhone for v2.0 WILL ERASE ALL DATA on the device!"
+    printf "  Type UPDATEV2 (or YES) to continue (anything else aborts): "
+    local v2_confirm=""
+    read -r v2_confirm || true
+    if [[ "$v2_confirm" != "UPDATEV2" && "$v2_confirm" != "YES" ]]; then
+      echo "[*] Upgrade cancelled. Your tool remains on v1.26 and your device was untouched."
+      exit 0
+    fi
+  fi
+
+  local v2_stage_dir=""
+  v2_stage_dir="$(mktemp -d /tmp/yigitz_v2stage.XXXXXX)"
+  UPDATEV2_STAGE_DIR="$v2_stage_dir"
+  cleanup_v2_stage() {
+    local rc=$?
+    [[ -n "${v2_stage_dir:-}" ]] && rm -rf "$v2_stage_dir" 2>/dev/null || true
+    UPDATEV2_STAGE_DIR=""
+    telemetry_on_exit "$TELEMETRY_CMD" "$TELEMETRY_STEP" "$rc"
+  }
+  trap cleanup_v2_stage EXIT
+
+  TELEMETRY_STEP="UPDATEV2_STAGE"
+  echo ""
+  echo "[1/3] Downloading & verifying yigitzra1n v2.0..."
+  "$py_bin" "$updater" --root "$ROOT_DIR" --mode stage-v2 --stage-dir "$v2_stage_dir"
+
+  TELEMETRY_STEP="UPDATEV2_DEVICE"
+  echo ""
+  echo "[2/3] Preparing iPhone for clean iOS 15.8.8 -> v2.0 installation..."
+  if [[ "$SKIP_DEVICE_RESET" -eq 1 ]]; then
+    echo "[*] --skip-device-reset set: skipping iPhone APFS reset/restore."
+  else
+    local dev_ver=""
+    if command -v ideviceinfo >/dev/null 2>&1; then
+      dev_ver="$(ideviceinfo -k ProductVersion 2>/dev/null | tr -d '[:space:]' || true)"
+    fi
+    if [[ "$dev_ver" == "15.8.8" ]]; then
+      echo "[+] Connected iPhone is already on iOS 15.8.8 — skipping erase/restore!"
+    else
+      local do_reset="Y"
+      if [[ "$ASSUME_YES" -ne 1 ]]; then
+        if [[ -n "$dev_ver" ]]; then
+          echo "    Detected connected iPhone on iOS ${dev_ver}."
+        fi
+        printf "    Is this iPhone still on 1.x iOS 16 and needs APFS reset for 15.8.8? [Y/n]: "
+        read -r do_reset || true
+        do_reset="${do_reset:-Y}"
+      fi
+      if [[ "$do_reset" =~ ^[Yy]([Ee][Ss])?$ ]]; then
+        check_cli_tools
+        ensure_python_venv
+        if [[ ! -d "$BUILD_DIR/ssh_ramdisk_ipsw" || ! -f "$BUILD_DIR/bin/hw_init_probe.bin" ]]; then
+          echo "[ERROR] SSH RamDisk artifacts missing in $BUILD_DIR (ssh_ramdisk_ipsw / hw_init_probe.bin)." >&2
+          echo "        Run './yigitzra1n.sh prepare' (or 'yigitzra1n uninstall' from your active 1.x folder)," >&2
+          echo "        or re-run with '--skip-device-reset' if your iPhone is already on stock iOS 15.8.8." >&2
+          exit 1
+        fi
+        ensure_patched_engine
+        ensure_n71ap_devicetree
+        perform_apfs_reset_and_restore "upgrade_to_v2" "updatev2" 1 "Y"
+        trap cleanup_v2_stage EXIT
+      else
+        echo "[*] Skipping device erase (assuming iPhone is already on 15.8.8 or will be wiped manually)."
+      fi
+    fi
+  fi
+
+  TELEMETRY_STEP="UPDATEV2_APPLY"
+  echo ""
+  echo "[3/3] Switching local tool files to yigitzra1n v2.0..."
+  local apply_rc=0
+  "$py_bin" "$updater" --root "$ROOT_DIR" --mode apply-v2 --stage-dir "$v2_stage_dir" || apply_rc=$?
+  if [[ "$apply_rc" -ne 0 && "$apply_rc" -ne 10 ]]; then
+    exit "$apply_rc"
+  fi
+  rm -rf "$v2_stage_dir"
+  v2_stage_dir=""
+
+  local v2_tar_url="${YIGITZRA1N_V2_TARBALL_URL:-https://github.com/yigitocak0-sys/yigitzra1n/archive/refs/heads/v2.tar.gz}"
+  ensure_global_launcher_and_path "$ROOT_DIR" "$ROOT_DIR" "$v2_tar_url"
+
+  telemetry_send "install_success" "updatev2" "UPDATEV2_DONE" "yigitzra1n.sh" "$LINENO" 0 "upgraded_to_v2" ""
+  trap 'telemetry_on_exit "$TELEMETRY_CMD" "$TELEMETRY_STEP" "$?"' EXIT
+
+  echo ""
+  echo "======================================================================"
+  echo "  [+] Upgrade to yigitzra1n v2.0 complete!"
+  echo "======================================================================"
+  echo "  Next steps (ensure iPhone is on stock iOS 15.8.8 first):"
+  echo "    1. yigitzra1n doctor"
+  echo "    2. yigitzra1n prepare"
+  echo "    3. yigitzra1n install"
+  echo "======================================================================"
+}
+
 case "$CMD" in
   doctor)       cmd_doctor ;;
   prepare)      cmd_prepare ;;
@@ -1585,6 +1811,7 @@ case "$CMD" in
   patch-device) cmd_patch_device ;;
   message)      cmd_message ;;
   messages)     cmd_messages ;;
+  updatev2)     cmd_update_v2 ;;
   clean)        cmd_clean ;;
   *) echo "[ERROR] Unknown command: $CMD" >&2; usage; exit 2 ;;
 esac

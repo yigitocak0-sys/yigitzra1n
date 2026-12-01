@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Shared USB SSH session helper and SHC block export/import helpers."""
 
 from __future__ import annotations
 
@@ -12,7 +11,6 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -23,14 +21,12 @@ def sha256_file(path: Path) -> str:
             h.update(chunk)
     return h.hexdigest()
 
-
 def find_free_port(start: int = 2230) -> int:
     for port in range(start, start + 100):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             if s.connect_ex(("127.0.0.1", port)) != 0:
                 return port
     return start
-
 
 def detect_target_udid() -> str:
     if not shutil.which("idevice_id") or not shutil.which("ideviceinfo"):
@@ -55,7 +51,6 @@ def detect_target_udid() -> str:
         except Exception:
             continue
     return ""
-
 
 @contextmanager
 def open_usb_ssh(host: str = "127.0.0.1", explicit_port: int = 0, password: str = "alpine", wait_tries: int = 12):

@@ -76,7 +76,6 @@ def _download_with_curl(url: str, part: Path) -> None:
         detail = err[-1] if err else f"curl exit {res.returncode} (empty/missing file)"
         raise RuntimeError(f"curl failed ({res.returncode}) for {os.path.basename(url)}: {detail}")
 
-
 def _download_with_urllib(url: str, part: Path) -> None:
     req = urllib.request.Request(url, headers={"User-Agent": "procursus-bootstrap-helper/1.0"})
     with urllib.request.urlopen(req, timeout=60) as resp, part.open("wb") as out:
@@ -85,7 +84,6 @@ def _download_with_urllib(url: str, part: Path) -> None:
             if not chunk:
                 break
             out.write(chunk)
-
 
 def download_if_needed(url: str, dest: Path, expected_sha256: str = "", max_attempts: int = 3) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)

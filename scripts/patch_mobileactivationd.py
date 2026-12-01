@@ -12,7 +12,6 @@ ALLOWED_TARGETS = {
 }
 GATE_DIGEST = "ae9f8348227ab6b9dc263cd00f719c2792d051be95fec380fe2d6c293c731ced"
 
-
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--in", dest="inp", required=True)
@@ -70,7 +69,6 @@ def main() -> None:
         ent_path.unlink(missing_ok=True)
 
     print(f"[+] Updated component -> {out.name}")
-
 
 if __name__ == "__main__":
     main()

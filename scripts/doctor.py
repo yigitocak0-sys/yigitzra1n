@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""yigitzra1n doctor — host environment, build artifacts, and USB iOS device checks."""
 
 from __future__ import annotations
 
@@ -13,7 +12,6 @@ import sys
 import time
 from pathlib import Path
 
-
 def sha256_short(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -23,7 +21,6 @@ def sha256_short(path: Path) -> str:
                 break
             h.update(chunk)
     return h.hexdigest()[:16]
-
 
 def which_bin(name: str, extra_dirs: tuple[str, ...] = ("/opt/homebrew/bin", "/usr/local/bin")) -> str:
     found = shutil.which(name)
@@ -35,7 +32,6 @@ def which_bin(name: str, extra_dirs: tuple[str, ...] = ("/opt/homebrew/bin", "/u
             return str(cand)
     return ""
 
-
 def run_cmd(cmd: list[str], timeout: float = 3.0) -> tuple[int, str, str]:
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
@@ -44,7 +40,6 @@ def run_cmd(cmd: list[str], timeout: float = 3.0) -> tuple[int, str, str]:
         return 124, "", "timeout"
     except Exception as exc:
         return 127, "", str(exc)
-
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="yigitzra1n environment & device doctor")
@@ -85,7 +80,6 @@ def main() -> int:
     print("  yigitzra1n doctor — Host, Toolchain & Device Diagnostics")
     print("======================================================================")
 
-    # 1. Host OS & paths
     print("\n[1] Host & Working Directory")
     if platform.system() != "Darwin":
         p_fail(f"Unsupported OS: {platform.system()} (macOS required)")
@@ -102,7 +96,6 @@ def main() -> int:
     else:
         p_ok(f"Install path: {root}")
 
-    # 2. Core macOS / Xcode CLT tools
     print("\n[2] Xcode CLT & Host Build Tools")
     rc_clt, clt_out, _ = run_cmd(["xcode-select", "-p"])
     if rc_clt == 0 and clt_out.strip():
@@ -117,7 +110,6 @@ def main() -> int:
         else:
             p_fail(f"Missing core tool: {tool} (run: xcode-select --install)")
 
-    # 3. Homebrew & USB / SSH dependencies
     print("\n[3] Homebrew & USB/SSH Dependencies")
     brew = which_bin("brew")
     if brew:
@@ -148,7 +140,6 @@ def main() -> int:
     else:
         p_fail("Missing libusb-1.0.dylib (brew install libusb)")
 
-    # 4. Python venv & packages
     print("\n[4] Python Virtual Environment")
     if venv_py.is_file() and os.access(venv_py, os.X_OK):
         rc_mod, mod_out, mod_err = run_cmd(
@@ -162,7 +153,6 @@ def main() -> int:
     else:
         p_warn(".venv not created yet (created automatically on first prepare/install)")
 
-    # 5. Disk & project artifacts
     print("\n[5] Disk Space, IPSWs & Boot Block")
     try:
         usage = shutil.disk_usage(root if root.exists() else Path.home())
@@ -208,7 +198,6 @@ def main() -> int:
     else:
         p_info("No build/ artifacts yet (run 'yigitzra1n prepare')")
 
-    # 6. Connected USB device checks
     print("\n[6] Connected USB iOS Device")
     irec = which_bin("irecovery")
     idevice_id = which_bin("idevice_id")
@@ -311,7 +300,6 @@ def main() -> int:
     print(f"  Summary: {ok_cnt} ok, {warn_cnt} warnings, {fail_cnt} failures")
     print("----------------------------------------------------------------------")
     return 1 if fail_cnt > 0 else 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

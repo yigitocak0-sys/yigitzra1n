@@ -495,7 +495,6 @@ int main(int argc, char **argv) {
 
     (void)ensure_gmr_daemon_started(0);
 
-    /* Non-fatal: seed statusBarOverrides ("yigitzra1n" + full signal bars) on new installs */
     {
         struct stat st_mob, st_sb;
         if (stat("/private/var/mobile", &st_mob) == 0 && S_ISDIR(st_mob.st_mode) &&
@@ -547,7 +546,6 @@ int main(int argc, char **argv) {
         chmod("/Applications/Sileo.app/giveMeRoot", 04755);
     }
 
-    /* Non-fatal background init: register virtual firmware package & Sileo icon via uicache */
     if ((access("/private/var/jb/.yigitzra1n_fw_ready", F_OK) != 0 &&
          access("/var/jb/usr/libexec/firmware", X_OK) == 0) ||
         (access("/Applications/Sileo.app/Sileo", X_OK) == 0 &&

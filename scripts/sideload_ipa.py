@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Native IPA sideloading onto tethered iOS 16 device over USB SSH."""
 
 from __future__ import annotations
 
@@ -19,7 +18,6 @@ from usb_ssh import open_usb_ssh
 
 MACHO_MAGICS = {0xFEEDFACE, 0xCEFAEDFE, 0xFEEDFACF, 0xCFFAEDFE, 0xCAFEBABE, 0xBEBAFECA}
 
-
 def is_macho(path: Path) -> bool:
     if path.is_symlink() or not path.is_file():
         return False
@@ -29,7 +27,6 @@ def is_macho(path: Path) -> bool:
         return len(hdr) == 4 and struct.unpack("<I", hdr)[0] in MACHO_MAGICS
     except OSError:
         return False
-
 
 def safe_extract_ipa(ipa_path: Path, out_dir: Path) -> None:
     root_resolved = out_dir.resolve()
@@ -45,7 +42,6 @@ def safe_extract_ipa(ipa_path: Path, out_dir: Path) -> None:
             if not str(target).startswith(str(root_resolved) + os.sep):
                 raise RuntimeError(f"Unsafe zip path: {info.filename}")
             target.parent.mkdir(parents=True, exist_ok=True)
-            # Detect symlinks inside zip (unix mode 0120000)
             mode = (info.external_attr >> 16) & 0o170000
             if mode == 0o120000:
                 link_target = zf.read(info.filename).decode("utf-8", errors="ignore")
@@ -64,7 +60,6 @@ def safe_extract_ipa(ipa_path: Path, out_dir: Path) -> None:
                 if unix_perm:
                     target.chmod(unix_perm)
 
-
 def codesign_adhoc(path: Path, entitlements: Path | None = None) -> None:
     subprocess.run(["/usr/bin/xattr", "-c", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     cmd = ["codesign", "-f", "-s", "-"]
@@ -75,9 +70,7 @@ def codesign_adhoc(path: Path, entitlements: Path | None = None) -> None:
     if r.returncode != 0:
         raise RuntimeError(f"codesign failed for {path.name}: {(r.stderr or r.stdout).strip()}")
 
-
 def resign_app_bundle(app_dir: Path, bundle_id: str, work_dir: Path) -> int:
-    # Strip App Store / provisioning artifacts that break ad-hoc execution
     for junk in ("SC_Info", "Watch", "com.apple.WatchPlaceholder", "embedded.mobileprovision", "_CodeSignature"):
         jp = app_dir / junk
         if jp.is_dir():
@@ -85,7 +78,6 @@ def resign_app_bundle(app_dir: Path, bundle_id: str, work_dir: Path) -> int:
         elif jp.is_file() or jp.is_symlink():
             jp.unlink()
 
-    # Clean nested _CodeSignature folders
     for cs in list(app_dir.rglob("_CodeSignature")):
         if cs.is_dir():
             shutil.rmtree(cs, ignore_errors=True)
@@ -98,7 +90,6 @@ def resign_app_bundle(app_dir: Path, bundle_id: str, work_dir: Path) -> int:
     ent_plist.write_bytes(plistlib.dumps(ent_data))
 
     machos = [p for p in app_dir.rglob("*") if is_macho(p)]
-    # Sign deepest Mach-O files first (dylibs/frameworks/appex before main bundle)
     machos.sort(key=lambda p: len(p.parts), reverse=True)
 
     count = 0
@@ -107,7 +98,6 @@ def resign_app_bundle(app_dir: Path, bundle_id: str, work_dir: Path) -> int:
         codesign_adhoc(mp)
         count += 1
 
-    # Also sign any .appex and .framework bundle directories cleanly bottom-up, then main .app
     bundles = sorted(
         [p for p in app_dir.rglob("*") if p.is_dir() and p.suffix in (".framework", ".appex")],
         key=lambda p: len(p.parts),
@@ -118,7 +108,6 @@ def resign_app_bundle(app_dir: Path, bundle_id: str, work_dir: Path) -> int:
 
     codesign_adhoc(app_dir, entitlements=ent_plist)
     return count
-
 
 def cmd_list(host: str, port: int, password: str, opts: list[str]) -> int:
     cmd = (
@@ -166,7 +155,6 @@ def cmd_list(host: str, port: int, password: str, opts: list[str]) -> int:
     for name, bid, ver in sorted(apps):
         print(f"  - {name:30s} {bid} ({ver or '-'})")
     return 0
-
 
 def cmd_uninstall(target: str, host: str, port: int, password: str, opts: list[str]) -> int:
     if not target:
@@ -234,7 +222,6 @@ def cmd_uninstall(target: str, host: str, port: int, password: str, opts: list[s
         raise RuntimeError(f"Uninstall failed: {r2.stderr.strip()}")
     print(f"[+] Uninstalled /Applications/{matched_app}")
     return 0
-
 
 def cmd_install(ipa_arg: str, caller_pwd: Path, host: str, port: int, password: str, opts: list[str]) -> int:
     ipa_path = Path(ipa_arg).expanduser()
@@ -325,7 +312,6 @@ def cmd_install(ipa_arg: str, caller_pwd: Path, host: str, port: int, password: 
         print(f"[+] Sideloaded '{app_name}' ({bundle_id}) natively onto device!")
         return 0
 
-
 def main() -> int:
     ap = argparse.ArgumentParser(description="Native IPA sideload tool")
     ap.add_argument("--caller-pwd", required=True)
@@ -346,7 +332,6 @@ def main() -> int:
         if args.uninstall:
             return cmd_uninstall(args.uninstall, host, port, pw, opts)
         return cmd_install(args.ipa, Path(args.caller_pwd), host, port, pw, opts)
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

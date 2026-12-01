@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Patch iOS 15.8.8 N71/N71m AVCaptureSession.plist for iOS 16 CMCapture compatibility."""
 
 from __future__ import annotations
 
@@ -7,9 +6,7 @@ import plistlib
 import sys
 from pathlib import Path
 
-
 def patch_avcapture_plist(path: Path) -> bool:
-    """Ensure the rear camera entry defines stillImageNoiseReductionAndFusionScheme=1."""
     if not path.is_file():
         return False
 
@@ -36,7 +33,6 @@ def patch_avcapture_plist(path: Path) -> bool:
         path.write_bytes(plistlib.dumps(data, fmt=plistlib.FMT_BINARY))
     return changed
 
-
 def main() -> int:
     if len(sys.argv) < 2:
         print("Usage: patch_cmcapture_plist.py <AVCaptureSession.plist> [...]", file=sys.stderr)
@@ -47,7 +43,6 @@ def main() -> int:
         if patch_avcapture_plist(p):
             print(f"[+] Patched CMCapture plist for iOS 16 TMBNR: {p}")
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

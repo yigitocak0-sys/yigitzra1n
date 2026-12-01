@@ -14,7 +14,6 @@ PY_BIN="$ROOT_DIR/.venv/bin/python3"
 [[ -x "$PY_BIN" ]] || PY_BIN="$(command -v python3)"
 
 if [[ -f "$ROOT_DIR/scripts/telemetry.sh" ]]; then
-  # shellcheck source=scripts/telemetry.sh
   source "$ROOT_DIR/scripts/telemetry.sh"
 fi
 
@@ -296,19 +295,16 @@ if [[ -n "${KRW_DEB:-}" && -f "$KRW_DEB" ]]; then
   cp -f "$KRW_DEB" "$STAGE_JB/tmp/libkrw0-tfp0.deb"
 fi
 
-# Extract single-package status stanzas so we merge cleanly without overwriting existing dpkg/status.
 if [[ -f "$STAGE_JB/Library/dpkg/status" ]]; then
   cp -f "$STAGE_JB/Library/dpkg/status" "$STAGE_JB/tmp/yigitzra1n_sileo.status_add"
   rm -f "$STAGE_JB/Library/dpkg/status"
 fi
 
-# Build yigitzra1n statusBarOverrides (3944 bytes) for legacy users too.
 if [[ -f "$ROOT_DIR/scripts/build_statusbar_overrides.py" ]]; then
   "$PY_BIN" "$ROOT_DIR/scripts/build_statusbar_overrides.py" \
     --out "$STAGE_JB/tmp/yigitzra1n_statusBarOverrides" 2>/dev/null || true
 fi
 
-# Best-effort pre-seed APT lists (Havoc, Chariz, ElleKit, opa334, BigBoss, Procursus) so Sileo never fails with missing _Packages
 "$PY_BIN" - "$PROCURSUS_DIR/apt_lists" "$STAGE_JB/tmp/apt_lists_seed" <<'PY' 2>/dev/null || true
 import bz2, gzip, lzma, pathlib, shutil, subprocess, sys, time
 
@@ -493,11 +489,9 @@ ${ln}"
     rm -f "$ADD_FILE"
   fi
 
-  # Seed/upgrade default rootless repositories (adds Trusted: yes for key-less repos once)
   SOURCES_FILE="/private/var/jb/etc/apt/sources.list.d/sileo.sources"
   if [ ! -f /private/var/jb/.yigitzra1n_repos_v2_ready ]; then
     touch "$SOURCES_FILE"
-    # If prior un-trusted v1 stanzas exist for ellekit/opa334/bigboss, rewrite clean default block while keeping any extra custom repos
     if [ -f /private/var/jb/.yigitzra1n_repos_ready ]; then
       : > "${SOURCES_FILE}.new"
       cur_blk=""
@@ -554,13 +548,11 @@ ${ln}"
     : > /private/var/jb/.yigitzra1n_repos_v2_ready
   fi
 
-  # Prevent Procursus Pin-Priority 1001 from forcing shell-cmds downgrade (309 -> 278-2) on Sileo Upgrade All
   PREF_PROCURSUS="/private/var/jb/etc/apt/preferences.d/procursus"
   if [ -f "$PREF_PROCURSUS" ] && grep -q "Pin-Priority: 1001" "$PREF_PROCURSUS" 2>/dev/null; then
     sed "s/Pin-Priority: 1001/Pin-Priority: 500/" "$PREF_PROCURSUS" > "${PREF_PROCURSUS}.tmp" && mv -f "${PREF_PROCURSUS}.tmp" "$PREF_PROCURSUS"
   fi
 
-  # Seed APT lists & sileolists (mobile-writable mirror) so Sileo never fails with missing _Packages
   mkdir -p /private/var/jb/var/lib/apt/lists/partial /private/var/jb/var/lib/apt/sileolists/partial
   SEED_LISTS="/private/var/jb/tmp/apt_lists_seed"
   if [ -d "$SEED_LISTS" ]; then
@@ -589,7 +581,6 @@ ${ln}"
   mkdir -p /private/var/jb/var/cache/apt/archives/partial /private/var/jb/var/tmp
   chmod 1777 /private/var/jb/var/cache/apt/archives /private/var/jb/var/cache/apt/archives/partial /private/var/jb/var/tmp 2>/dev/null || true
 
-  # Fix Procursus libkrw0 unmet libkrw0-plugin dependency if needed
   KRW_STAGE="/private/var/jb/tmp/libkrw0-tfp0.deb"
   if [ -f "$KRW_STAGE" ]; then
     if grep -q "^Package: libkrw0$" /var/jb/Library/dpkg/status 2>/dev/null && ! grep -q "Provides:.*libkrw0-plugin" /var/jb/Library/dpkg/status 2>/dev/null; then
@@ -598,7 +589,6 @@ ${ln}"
     rm -f "$KRW_STAGE"
   fi
 
-  # Update ios16_sshd_launcher & start yigitzra1n_gmr root helper daemon if needed
   SSH_L_STAGE="/private/var/jb/tmp/yigitzra1n_sshd_launcher"
   if [ -f "$SSH_L_STAGE" ]; then
     /sbin/mount -uw / 2>/dev/null || true
@@ -611,7 +601,6 @@ ${ln}"
     /usr/local/libexec/ios16_sshd_launcher --gmr-daemon || true
   fi
 
-  # Install yigitzra1n carrier statusBarOverrides for legacy installs if missing/corrupt
   SB_STAGE="/private/var/jb/tmp/yigitzra1n_statusBarOverrides"
   if [ -f "$SB_STAGE" ] && [ "$(wc -c < "$SB_STAGE" 2>/dev/null | tr -d " ")" = "3944" ]; then
     mkdir -p /usr/local/share/yigitzra1n

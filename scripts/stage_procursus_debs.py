@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Extract Procursus .deb packages, preserve entitlements on ad-hoc resign, and record dpkg status."""
 
 import argparse
 import importlib.util
@@ -13,7 +12,6 @@ from pathlib import Path
 ROOT_DIR = Path(__file__).resolve().parent.parent
 MACHO_MAGICS = {0xFEEDFACE, 0xCEFAEDFE, 0xFEEDFACF, 0xCFFAEDFE, 0xCAFEBABE, 0xBEBAFECA}
 
-
 def is_macho(path: Path) -> bool:
     if path.is_symlink() or not path.is_file():
         return False
@@ -26,7 +24,6 @@ def is_macho(path: Path) -> bool:
         return magic in MACHO_MAGICS
     except OSError:
         return False
-
 
 def sign_binary(binary_path: Path, ent_path: Path = None) -> None:
     subprocess.run(["/usr/bin/xattr", "-c", str(binary_path)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -59,14 +56,11 @@ def sign_binary(binary_path: Path, ent_path: Path = None) -> None:
             err_txt = (res2.stderr or res2.stdout).strip()
     raise RuntimeError(f"codesign failed for {binary_path}: {err_txt}")
 
-
 def patch_sileo_binary(sileo_path: Path) -> bool:
-    """Patch Sileo Mach-O so spawnAsRoot always uses giveMeRoot and Unknown JB falls back to Procursus."""
     if not sileo_path.is_file() or not is_macho(sileo_path):
         return False
     data = bytearray(sileo_path.read_bytes())
 
-    # 1) In spawnAsRoot: force the pre-iOS-13 giveMeRoot branch instead of persona(99) spawn (ESRCH on our iOS 16 setup).
     p1_prefix = bytes.fromhex("40008052a10180520200805203008052")
     p1_suffix = bytes.fromhex("c80a40f9081300b4")
     p1_matches = []
@@ -86,7 +80,7 @@ def patch_sileo_binary(sileo_path: Path) -> bool:
         raise RuntimeError(f"Expected 1 spawnAsRoot site in {sileo_path.name}, found {len(p1_matches)}")
     br_off, br_insn = p1_matches[0]
     changed = False
-    if (br_insn & 0xFF00001F) == 0x34000000:  # cbz w0, rel19
+    if (br_insn & 0xFF00001F) == 0x34000000:
         imm19 = (br_insn >> 5) & 0x7FFFF
         if imm19 & 0x40000:
             imm19 -= 0x80000
@@ -96,13 +90,12 @@ def patch_sileo_binary(sileo_path: Path) -> bool:
     elif (br_insn & 0xFC000000) != 0x14000000:
         raise RuntimeError(f"Unexpected branch instruction at spawnAsRoot +{br_off:#x}: {br_insn:#x}")
 
-    # 2) In bootstrap detector: redirect Unknown Jailbreak (cmp w9, #0x13; b.hi unknown) to the /var/jb/.procursus_strapped Procursus check.
     p2_raw = bytes.fromhex("3f4d00714805005468008052")
     p2_patched = bytes.fromhex("3f4d00710801005468008052")
     raw_hits = [i for i in range(0, len(data) - len(p2_raw) + 1) if data[i : i + len(p2_raw)] == p2_raw]
     patched_hits = [i for i in range(0, len(data) - len(p2_patched) + 1) if data[i : i + len(p2_patched)] == p2_patched]
     if len(raw_hits) == 1 and not patched_hits:
-        struct.pack_into("<I", data, raw_hits[0] + 4, 0x54000108)  # b.hi +0x20 (Procursus rootless check)
+        struct.pack_into("<I", data, raw_hits[0] + 4, 0x54000108)
         changed = True
     elif len(patched_hits) == 1 and not raw_hits:
         pass
@@ -111,8 +104,6 @@ def patch_sileo_binary(sileo_path: Path) -> bool:
             f"Expected unique bootstrap detector site in {sileo_path.name}, raw={len(raw_hits)} patched={len(patched_hits)}"
         )
 
-    # 3) In APTWrapper.performOperations (inlined spawn): force __isPlatformVersionAtLeast(2, 13, 0, 0) -> 0
-    #    so Sileo prepends "giveMeRoot" and spawns giveMeRoot instead of persona(99) (which returns ESRCH silently).
     p3_prefix = bytes.fromhex("40008052a10180520200805203008052")
     p3_suffix = bytes.fromhex("fa0300aa764e00f9a0070034")
     p3_matches = []
@@ -130,7 +121,7 @@ def patch_sileo_binary(sileo_path: Path) -> bool:
     if len(p3_matches) != 1:
         raise RuntimeError(f"Expected 1 APTWrapper persona site in {sileo_path.name}, found {len(p3_matches)}")
     p3_off, p3_insn = p3_matches[0]
-    if p3_insn != 0xD2800000:  # mov x0, #0x0
+    if p3_insn != 0xD2800000:
         struct.pack_into("<I", data, p3_off, 0xD2800000)
         changed = True
 
@@ -138,14 +129,12 @@ def patch_sileo_binary(sileo_path: Path) -> bool:
         sileo_path.write_bytes(data)
     return changed
 
-
 def load_ramdisk_helpers():
     spec = importlib.util.spec_from_file_location("rd_mod", str(ROOT_DIR / "scripts/05_build_ramdisk.py"))
     mod = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(mod)
     return mod
-
 
 def extract_deb_payload(deb_path: Path, stage_jb_parent: Path, zstd_bin: str, meta_out: list) -> None:
     with tempfile.TemporaryDirectory(prefix="deb_stage_", dir="/tmp") as td_s:
@@ -195,7 +184,6 @@ def extract_deb_payload(deb_path: Path, stage_jb_parent: Path, zstd_bin: str, me
         if not pkg_name:
             return
 
-        # Gather normalized file list from data.tar so dpkg knows installed files.
         if data_tar.suffix == ".zst":
             flist_raw = subprocess.check_output(
                 f'"{zstd_bin}" -dc "{data_tar}" | tar -tf -',
@@ -225,7 +213,6 @@ def extract_deb_payload(deb_path: Path, stage_jb_parent: Path, zstd_bin: str, me
             "list_lines": lines,
             "scripts": scripts,
         })
-
 
 def upsert_dpkg_metadata(jb_root: Path, meta_list: list) -> None:
     if not meta_list:
@@ -281,7 +268,6 @@ def upsert_dpkg_metadata(jb_root: Path, meta_list: list) -> None:
 
     status_path.write_text("\n\n".join(by_pkg[p] for p in order) + "\n", encoding="utf-8")
 
-
 def read_existing_entitlements(bin_path: Path):
     proc = subprocess.run(
         ["codesign", "-d", "--entitlements", "-", "--xml", str(bin_path)],
@@ -290,8 +276,6 @@ def read_existing_entitlements(bin_path: Path):
     if proc.returncode == 0 and proc.stdout and b"<plist" in proc.stdout:
         return proc.stdout
 
-    # Fallback for ldid / ad-hoc blobs where Apple codesign reports "no signature"
-    # despite an embedded CSMAGIC_EMBEDDED_ENTITLEMENTS (0xFADE7171) blob.
     try:
         raw = bin_path.read_bytes()
     except OSError:
@@ -314,7 +298,6 @@ def read_existing_entitlements(bin_path: Path):
                         pass
         pos = idx
     return None
-
 
 def resign_tree(jb_root: Path, fallback_ent: Path = None) -> int:
     signed = 0
@@ -348,7 +331,6 @@ def resign_tree(jb_root: Path, fallback_ent: Path = None) -> int:
             signed += 1
     return signed
 
-
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--stage-root", required=True, help="Target /var/jb staging directory")
@@ -362,7 +344,6 @@ def main() -> int:
     jb_root.mkdir(parents=True, exist_ok=True)
     jb_parent = jb_root.parent
     if jb_root.name != "jb" or jb_parent.name != "var":
-        # Extract into temp root that contains ./var/jb, then merge if custom stage path was passed.
         extract_root = Path(tempfile.mkdtemp(prefix="deb_extract_root_", dir="/tmp"))
         cleanup_extract = True
     else:
@@ -416,7 +397,6 @@ def main() -> int:
     signed = resign_tree(jb_root, fallback)
     print(f"[+] Staged {len(meta_list)} debs & ad-hoc signed {signed} Mach-O files (entitlements preserved)")
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

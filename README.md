@@ -8,6 +8,15 @@
 
 ## 🇬🇧 English Documentation
 
+> [!WARNING]
+> **yigitzra1n v1.xx (`v1.26`) is DEPRECATED and discontinued.**
+> Please switch to **[yigitzra1n v2.0 (`v2` branch)](https://github.com/yigitocak0-sys/yigitzra1n/tree/v2)** and reflash your device!
+>
+> In **v2.0**, **Real SEP (Passcode / Keychain), App Store, iCloud, Official Apple Activation, and Baseband/SIM (mobile data)** are all active out of the box (calls/SMS have known issues; Touch ID remains unsupported).
+>
+> - Already on v1.x? Run `yigitzra1n updatev2` to wipe 1.x APFS cleanly, restore stock iOS 15.8.8, and upgrade your local toolchain to v2.0.
+> - New install? Clone the `v2` branch directly: `git clone -b v2 https://github.com/yigitocak0-sys/yigitzra1n.git`
+
 An end-to-end, open-source build & tethered boot toolchain (**yigitzra1n**) that ports **iOS / iPadOS `16.7.16 (20H392)`** onto the **iPhone 6s (`iPhone8,1` / `N71mAP`, TSMC A9 `s8003`)** using only stock official Apple IPSW downloads and locally compiled patches.
 > **No Apple binaries, no private keys, and no proprietary third-party binaries are distributed in this repository.** Every firmware image is constructed locally on your Mac from official Apple CDN IPSWs.
 
@@ -124,6 +133,15 @@ Run the built-in uninstall helper to cleanly reset **only** the APFS container (
 <a id="türkçe"></a>
 
 ## 🇹🇷 Türkçe Dokümantasyon
+
+> [!WARNING]
+> **yigitzra1n v1.xx (`v1.26`) artık terk edilmiştir (DEPRECATED) ve yeni güncelleme almayacaktır.**
+> Lütfen **[yigitzra1n v2.0 (`v2` dalı)](https://github.com/yigitocak0-sys/yigitzra1n/tree/v2)** sürümüne geçip cihazınızı baştan kurun (reflash)!
+>
+> **v2.0** sürümünde **Gerçek SEP (Parola / Keychain), App Store, iCloud, Resmi Apple Aktivasyonu ve Baseband/SIM (mobil veri)** hepsi aktif olarak çalışıyor (arama ve SMS tarafında bilinen sorunlar var; Touch ID desteklenmiyor).
+>
+> - Halihazırda v1.x kullanıyorsanız `yigitzra1n updatev2` komutunu çalıştırarak 1.x APFS bölümünü temizleyip stok iOS 15.8.8 üzerinden v2.0'a geçebilirsiniz.
+> - Sıfırdan kuruyorsanız doğrudan `v2` dalını indirin: `git clone -b v2 https://github.com/yigitocak0-sys/yigitzra1n.git`
 
 **yigitzra1n**, resmi Apple IPSW dosyalarını ve yerel olarak derlenen yamaları kullanarak **iOS / iPadOS `16.7.16 (20H392)`** sürümünü **iPhone 6s (`iPhone8,1` / `N71mAP`, TSMC A9 `s8003`)** üzerinde çalıştıran uçtan uca açık kaynaklı bir imaj oluşturma ve tethered boot aracıdır.
 > **Bu depoda hiçbir Apple ikili dosyası (binary), gizli anahtar veya sahipli üçüncü taraf ikili dağıtılmaz.** Tüm sistem imajları Mac'inizde doğrudan Apple'ın resmi sunucularından indirilen stok IPSW dosyalarından yerel olarak üretilir.

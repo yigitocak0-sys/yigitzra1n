@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Ensure iOS 16 N71/N71m camera TMBNR plist fix is applied on a live device over SSH."""
 
 from __future__ import annotations
 
@@ -17,7 +16,6 @@ from usb_ssh import open_usb_ssh
 MARKER_PATH = "/usr/local/share/yigitzra1n/.cam_v1_ready"
 VOLATILE_CACHE = "/var/mobile/Library/Preferences/com.apple.cameracapture.volatile.plist"
 
-
 def _run_ssh(host: str, opts: list[str], password: str, cmd: str, stdin_bytes: bytes | None = None, timeout: float = 15.0) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["sshpass", "-p", password, "ssh", *opts, f"root@{host}", cmd],
@@ -25,7 +23,6 @@ def _run_ssh(host: str, opts: list[str], password: str, cmd: str, stdin_bytes: b
         capture_output=True,
         timeout=timeout,
     )
-
 
 def apply_camera_fix(
     host: str,
@@ -35,7 +32,6 @@ def apply_camera_fix(
     force: bool = False,
     restart_media: bool = True,
 ) -> bool:
-    """Apply AVCaptureSession.plist TMBNR fix if missing; returns True if changes were made."""
     with open_usb_ssh(host=host, explicit_port=port, password=password, wait_tries=wait_tries) as (h, _p, pw, opts):
         if not force:
             chk = _run_ssh(
@@ -87,7 +83,6 @@ def apply_camera_fix(
                         err = push.stderr.decode("utf-8", errors="replace").strip()
                         raise RuntimeError(f"Failed writing {remote_plist}: {err}")
 
-        # Always clear volatile cache and stamp marker if we modified plists or marker was missing
         finalize_cmd = (
             "set -e; export PATH='/var/jb/usr/bin:/usr/bin:/bin:/sbin'; "
             "/sbin/mount -uw / 2>/dev/null || true; "
@@ -121,7 +116,6 @@ def apply_camera_fix(
             print("[+] Verified camera TMBNR fix already present on device.")
         return any_changed
 
-
 def main() -> int:
     ap = argparse.ArgumentParser(description="Apply N71/N71m iOS 16 camera plist fix over SSH")
     ap.add_argument("--host", default=os.environ.get("DEVICE_HOST", "127.0.0.1"))
@@ -149,7 +143,6 @@ def main() -> int:
             return 1
         print(f"[!] Camera fix check skipped (non-fatal): {exc}", file=sys.stderr)
         return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

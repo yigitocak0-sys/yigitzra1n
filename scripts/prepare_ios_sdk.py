@@ -9,7 +9,6 @@ from pathlib import Path
 
 STUB_REV = "v2"
 
-
 def find_real_iphoneos_sdk() -> str:
     candidates = [[]]
     for app in sorted(Path("/Applications").glob("Xcode*.app")):
@@ -23,7 +22,6 @@ def find_real_iphoneos_sdk() -> str:
         if r.returncode == 0 and p and Path(p).is_dir():
             return p
     return ""
-
 
 def _add_ios_targets(match: re.Match) -> str:
     inner = match.group(1)
@@ -42,14 +40,12 @@ def _add_ios_targets(match: re.Match) -> str:
             inner += ", ".join(add)
     return f"[{inner}]"
 
-
 def patch_tbd(src: Path, dst: Path) -> None:
     txt = src.read_text(encoding="utf-8", errors="ignore")
     txt = re.sub(r"\[([^\]]*)\]", _add_ios_targets, txt, flags=re.DOTALL)
     txt = re.sub(r"(/System/Library/Frameworks/[^/]+\.framework)/Versions/[A-Za-z0-9_]+/", r"\1/", txt)
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_text(txt, encoding="utf-8")
-
 
 def write_ios_sdk_settings(out_sdk: Path) -> None:
     settings = {
@@ -87,7 +83,6 @@ def write_ios_sdk_settings(out_sdk: Path) -> None:
         },
     }
     (out_sdk / "SDKSettings.json").write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
-
 
 def build_clt_ios_stub_sdk(cache_dir: Path) -> str:
     clt_sdk_str = ""
@@ -165,7 +160,6 @@ def build_clt_ios_stub_sdk(cache_dir: Path) -> str:
     stamp_file.write_text(stamp_val, encoding="utf-8")
     return str(out_sdk)
 
-
 def resolve_ios_sdk(root_dir: Path) -> str:
     if os.environ.get("YIGITZRA1N_FORCE_CLT_SDK") != "1":
         real = find_real_iphoneos_sdk()
@@ -173,11 +167,9 @@ def resolve_ios_sdk(root_dir: Path) -> str:
             return real
     return build_clt_ios_stub_sdk(root_dir / ".cache")
 
-
 def main() -> None:
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     print(resolve_ios_sdk(root))
-
 
 if __name__ == "__main__":
     main()

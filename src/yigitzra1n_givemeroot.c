@@ -1,8 +1,4 @@
-/*
- * yigitzra1n_givemeroot — Root privilege bridge for Sileo on nosuid iOS 16 RootFS.
- * Verifies parent process is /Applications/Sileo.app/Sileo, then delegates execution
- * (including stdin/stdout/stderr via SCM_RIGHTS) to ios16_sshd_launcher's root daemon.
- */
+
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -121,7 +117,7 @@ int main(int argc, char **argv) {
 
     if (connect(sock, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
         close(sock);
-        /* Fallback attempt in case suid is ever enabled */
+
         if (setuid(0) == 0 && setgid(0) == 0 && getuid() == 0) {
             execvp(argv[1], &argv[1]);
         }
@@ -129,7 +125,6 @@ int main(int argc, char **argv) {
         return 71;
     }
 
-    /* Forward stdio (0..2) plus any inheritable pipes/FDs (e.g. APT::Status-Fd=5, Keep-Fds=6) */
     int pass_fds[GMR_MAX_FDS];
     int32_t pass_nums[GMR_MAX_FDS];
     uint32_t fd_count = 0;

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Export and import saved SHC/PTE boot blocks safely."""
 
 from __future__ import annotations
 
@@ -11,7 +10,6 @@ import time
 from pathlib import Path
 
 from usb_ssh import sha256_file
-
 
 def find_block_in_dir(block_dir: Path) -> Path | None:
     if not block_dir.is_dir():
@@ -25,7 +23,6 @@ def find_block_in_dir(block_dir: Path) -> Path | None:
         if matches:
             return matches[0]
     return None
-
 
 def cmd_export(engine_dir: Path, caller_pwd: Path, explicit_block: str, out_arg: str) -> int:
     eng = engine_dir.resolve() if engine_dir.exists() else engine_dir
@@ -47,7 +44,6 @@ def cmd_export(engine_dir: Path, caller_pwd: Path, explicit_block: str, out_arg:
     shutil.copy2(src, dst)
     print(f"[+] Saved boot block copy to: {dst} ({dst.stat().st_size} bytes, sha256 {sha256_file(dst)})")
     return 0
-
 
 def cmd_import(engine_dir: Path, caller_pwd: Path, src_arg: str, force: bool = False) -> int:
     if not src_arg:
@@ -93,7 +89,6 @@ def cmd_import(engine_dir: Path, caller_pwd: Path, src_arg: str, force: bool = F
     print(f"[+] Boot block ready: {dst} ({dst.stat().st_size} bytes, sha256 {sha256_file(dst)})")
     return 0
 
-
 def main() -> int:
     ap = argparse.ArgumentParser(description="SHC/PTE boot block export/import")
     ap.add_argument("action", choices=("export", "import"))
@@ -109,7 +104,6 @@ def main() -> int:
     if args.action == "export":
         return cmd_export(eng, cpwd, args.block, args.target)
     return cmd_import(eng, cpwd, args.target, args.force)
-
 
 if __name__ == "__main__":
     raise SystemExit(main())
