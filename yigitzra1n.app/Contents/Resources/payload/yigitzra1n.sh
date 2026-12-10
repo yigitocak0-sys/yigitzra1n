@@ -1179,7 +1179,7 @@ cmd_prepare() {
 
 ensure_patched_engine() {
   local rev_file="$ENGINE_DIR/.patch_rev"
-  if [[ -f "$rev_file" && "$(tr -d '[:space:]' < "$rev_file" 2>/dev/null || true)" == "v5_sep_xfb" ]]; then
+  if [[ -f "$rev_file" && "$(tr -d '[:space:]' < "$rev_file" 2>/dev/null || true)" == "v6_sep_xfb" ]]; then
     if [[ "$(uname -s)" == "Darwin" ]]; then
       local eb
       for eb in "$ENGINE_DIR/bin/engine_helper" "$ENGINE_DIR/bin/engine_boot" "$ENGINE_DIR/bin/engine_ramdisk" "$ENGINE_DIR/bin/engine_restore"; do

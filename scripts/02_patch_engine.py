@@ -61,7 +61,9 @@ X86_64_PONGO_ZSTD_SLICE_OFF = 0x112E40
 X86_64_PONGO_ZSTD_SIZE_OFF = 0x12B1B8
 LINUX_PONGO_ZSTD_SLICE_OFF = 0x690440
 LINUX_PONGO_ZSTD_SIZE_OFF = 0x690420
-LINUX_PONGO_ZSTD_SLOT_CAP = 0x6A87E0 - 0x690440
+# 0x6A87C0 holds the next embedded module's (sep_racer) uint32 compressed size (0x45858);
+# Pongo's zstd payload ends before 0x6A87C0, NOT 0x6A87E0.
+LINUX_PONGO_ZSTD_SLOT_CAP = 0x6A87C0 - 0x690440
 PONGO_LOGO_LOOP_OFF = 0x03F84
 PONGO_LOGO_BITMAP_OFF = 0x2DEA4
 PONGO_LOGO_BITMAP_LEN = 128
@@ -426,6 +428,13 @@ def main() -> None:
             "linux-x86_64",
             slot_cap_override=LINUX_PONGO_ZSTD_SLOT_CAP,
         )
+        orig_sepracer_sz = struct.unpack_from("<I", orig_bytes, 0x6A87C0)[0]
+        cur_sepracer_sz = struct.unpack_from("<I", buf_pongo, 0x6A87C0)[0]
+        if cur_sepracer_sz != orig_sepracer_sz:
+            raise RuntimeError(
+                f"[linux-x86_64] sep_racer size header @ 0x6a87c0 corrupted "
+                f"(got=0x{cur_sepracer_sz:x} expected=0x{orig_sepracer_sz:x})"
+            )
 
         buf_boot = bytearray(buf_pongo)
         apply_slice_patches(buf_boot, 0, LINUX_X86_64_NANDBOOT_PATCHES, "linux-x86_64-nandboot")
@@ -493,7 +502,7 @@ def main() -> None:
         extract_pongo_modules(bytes(buf_pongo[arm_off : arm_off + arm_sz]), mod_dir)
 
     build_local_api(Path(args.ipsw_1588), Path(args.api_dir))
-    (out_dir / ".patch_rev").write_text("v5_sep_xfb\n", encoding="utf-8")
+    (out_dir / ".patch_rev").write_text("v6_sep_xfb\n", encoding="utf-8")
     print("[+] Engine & local API setup complete.")
 
 if __name__ == "__main__":

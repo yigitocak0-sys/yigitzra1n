@@ -103,11 +103,21 @@ done
 find "$PAYLOAD_DIR" -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
 find "$PAYLOAD_DIR" -name "*.pyc" -delete 2>/dev/null || true
 
-clang -fobjc-arc -O2 -Wall -Wextra -target arm64-apple-macos12.0 \
+SDK_FLAGS=()
+for cand in \
+  /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk \
+  /Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk; do
+  if [[ -d "$cand" ]]; then
+    SDK_FLAGS=(-isysroot "$cand")
+    break
+  fi
+done
+
+clang -fobjc-arc -O2 -Wall -Wextra "${SDK_FLAGS[@]}" -target arm64-apple-macos12.0 \
   -framework Cocoa -framework WebKit \
   "$ROOT_DIR/gui/macos/main.m" -o "$TMP_BUILD/yigitzra1n_arm64"
 
-clang -fobjc-arc -O2 -Wall -Wextra -target x86_64-apple-macos12.0 \
+clang -fobjc-arc -O2 -Wall -Wextra "${SDK_FLAGS[@]}" -target x86_64-apple-macos12.0 \
   -framework Cocoa -framework WebKit \
   "$ROOT_DIR/gui/macos/main.m" -o "$TMP_BUILD/yigitzra1n_x86_64"
 
