@@ -909,7 +909,13 @@ html, body {
   width: calc(100% - 2rem);
 }
 
-.modal::backdrop { background: rgba(0, 0, 0, 0.55); }
+dialog:modal { overscroll-behavior: contain; }
+
+.modal::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
 
 .modal-box {
   padding: 1rem;

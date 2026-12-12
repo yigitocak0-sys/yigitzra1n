@@ -887,6 +887,18 @@
         scriptWaitingDfu = false;
         scriptInDfuCountdown = false;
         document.getElementById("con-status").textContent = `Finished: ${msg.command} (exit ${msg.exit_code})`;
+        if (msg.command === "patch" && Number(msg.exit_code) === 0) {
+          const allText = getAllConsoleText();
+          const noChanges = /Updated 0 patch\(es\)/i.test(allText) || /already up to date/i.test(allText);
+          if (!noChanges) {
+            document.getElementById("con-status").textContent = "Finished: patch — Reboot device (Power off -> DFU -> Boot) to apply";
+            const rebootDlg = document.getElementById("reboot-dialog");
+            if (rebootDlg && typeof rebootDlg.showModal === "function" && !rebootDlg.open) {
+              rebootDlg.returnValue = "";
+              rebootDlg.showModal();
+            }
+          }
+        }
         dfuSyncState.textContent = "Manual mode";
         dfuStartBtn.disabled = false;
         dfuStartBtn.textContent = "Start";

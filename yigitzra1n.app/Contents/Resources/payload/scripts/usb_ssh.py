@@ -12,6 +12,12 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+_BUNDLED_MAC_BIN = Path(__file__).resolve().parent.parent / "tools/host_bin/macos-universal"
+if os.uname().sysname == "Darwin" and _BUNDLED_MAC_BIN.is_dir():
+    _cur_path = os.environ.get("PATH", "")
+    if str(_BUNDLED_MAC_BIN) not in _cur_path.split(":"):
+        os.environ["PATH"] = f"{_BUNDLED_MAC_BIN}:{_cur_path}" if _cur_path else str(_BUNDLED_MAC_BIN)
+
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:

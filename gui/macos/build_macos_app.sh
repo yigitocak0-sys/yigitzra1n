@@ -74,7 +74,7 @@ cat > "$STAGE_APP/Contents/Info.plist" <<EOF
   <key>CFBundleVersion</key>
   <string>${VER}</string>
   <key>LSMinimumSystemVersion</key>
-  <string>12.0</string>
+  <string>11.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSDesktopFolderUsageDescription</key>
@@ -100,6 +100,9 @@ ditto --norsrc "$ROOT_DIR/gui/ui" "$PAYLOAD_DIR/gui/ui"
 for hb in Kernel64Patcher iBootpatch2 img4; do
   [[ -f "$ROOT_DIR/tools/host_bin/$hb" ]] && cp -p "$ROOT_DIR/tools/host_bin/$hb" "$PAYLOAD_DIR/tools/host_bin/$hb"
 done
+if [[ -d "$ROOT_DIR/tools/host_bin/macos-universal" ]]; then
+  ditto --norsrc "$ROOT_DIR/tools/host_bin/macos-universal" "$PAYLOAD_DIR/tools/host_bin/macos-universal"
+fi
 find "$PAYLOAD_DIR" -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
 find "$PAYLOAD_DIR" -name "*.pyc" -delete 2>/dev/null || true
 
@@ -113,11 +116,11 @@ for cand in \
   fi
 done
 
-clang -fobjc-arc -O2 -Wall -Wextra "${SDK_FLAGS[@]}" -target arm64-apple-macos12.0 \
+clang -fobjc-arc -O2 -Wall -Wextra "${SDK_FLAGS[@]}" -target arm64-apple-macos11.0 \
   -framework Cocoa -framework WebKit \
   "$ROOT_DIR/gui/macos/main.m" -o "$TMP_BUILD/yigitzra1n_arm64"
 
-clang -fobjc-arc -O2 -Wall -Wextra "${SDK_FLAGS[@]}" -target x86_64-apple-macos12.0 \
+clang -fobjc-arc -O2 -Wall -Wextra "${SDK_FLAGS[@]}" -target x86_64-apple-macos11.0 \
   -framework Cocoa -framework WebKit \
   "$ROOT_DIR/gui/macos/main.m" -o "$TMP_BUILD/yigitzra1n_x86_64"
 
@@ -130,6 +133,7 @@ codesign --verify --deep --strict "$STAGE_APP"
 
 rm -rf "$OUT_APP"
 ditto --norsrc "$STAGE_APP" "$OUT_APP"
+xattr -cr "$OUT_APP" 2>/dev/null || true
 
 echo "[+] Built universal macOS yigitzra1n.app -> $OUT_APP"
 du -sh "$OUT_APP"

@@ -19,6 +19,8 @@ ipsw/*.part
 *.dec
 *.bin
 *.dylib
+!tools/host_bin/macos-universal/*.dylib
+!yigitzra1n.app/Contents/Resources/payload/tools/host_bin/macos-universal/*.dylib
 *.o
 *.tar.gz
 *.tar.zst

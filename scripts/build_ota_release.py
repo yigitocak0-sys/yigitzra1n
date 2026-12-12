@@ -276,14 +276,14 @@ def main() -> None:
             {
                 "id": "pmu_kernel_dt",
                 "version": pv["pmu_kernel_dt"],
-                "title": "PMU Kernel & DeviceTree",
-                "note": "Requires Mac/Linux (updates Preboot from local IPSWs).",
+                "title": "PMU Kernel & 3.5mm Audio Fix",
+                "note": "Requires Mac/Linux (run yigitzra1n patch), then power off, enter DFU mode, and Boot to apply.",
             },
             {
                 "id": "health_support",
                 "version": pv["health_support"],
                 "title": "Health.app Support",
-                "note": "Requires Mac/Linux (extracts 34 dylibs & resources from local 16.7.16 IPSWs).",
+                "note": "Requires Mac/Linux (run yigitzra1n patch), then reboot via DFU + Boot if kernel/system patches were also updated.",
             },
         ]
 

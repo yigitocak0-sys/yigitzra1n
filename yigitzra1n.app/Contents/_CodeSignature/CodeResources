@@ -18,7 +18,7 @@
 		</data>
 		<key>Resources/payload/VERSION</key>
 		<data>
-		W6mmqVtm+C086q9wElC2UenoHkw=
+		yh5KToMsG5H4rTsAIi60Wuq68e4=
 		</data>
 		<key>Resources/payload/config/firmware_urls.env</key>
 		<data>
@@ -46,7 +46,7 @@
 		</data>
 		<key>Resources/payload/gui/ui/app.js</key>
 		<data>
-		Vetj3f3F+Cx7vJWFi3EP1GsvE3g=
+		86L5tbFFgot/eRyTTp1i9Bz3xEw=
 		</data>
 		<key>Resources/payload/gui/ui/icon.png</key>
 		<data>
@@ -54,7 +54,7 @@
 		</data>
 		<key>Resources/payload/gui/ui/index.html</key>
 		<data>
-		D1caiWsndmr5kXcyEq1QPmrE5JA=
+		p4cRhQKaLRf/J4GI016k9yqS9JA=
 		</data>
 		<key>Resources/payload/gui/ui/iphone6s.png</key>
 		<data>
@@ -66,11 +66,11 @@
 		</data>
 		<key>Resources/payload/gui/ui/style.css</key>
 		<data>
-		ucLh+JZ3DtBnzA8s/vDVteJ2t5g=
+		NL9nAHMpgTLlI4BrLgxmAvLd3ZE=
 		</data>
 		<key>Resources/payload/scripts/00_check_env.sh</key>
 		<data>
-		R/zn7Oo2/RSC/cikrqMi18WdicY=
+		juuoRhOMqe2HBW29pMa6mZsTnqM=
 		</data>
 		<key>Resources/payload/scripts/01_fetch_assets.sh</key>
 		<data>
@@ -78,7 +78,7 @@
 		</data>
 		<key>Resources/payload/scripts/02_patch_engine.py</key>
 		<data>
-		9Eae44HLMDuBF0jCGxUoH25hDLg=
+		cV85554k0Lha/OP/iFJjBGihM2c=
 		</data>
 		<key>Resources/payload/scripts/03_build_kernel.py</key>
 		<data>
@@ -106,7 +106,7 @@
 		</data>
 		<key>Resources/payload/scripts/build_ota_release.py</key>
 		<data>
-		DHzFBU9isUR+sKeE0+3RJd8XD20=
+		XYPgJK1yiTjYiBto7BFL6zik40s=
 		</data>
 		<key>Resources/payload/scripts/build_statusbar_overrides.py</key>
 		<data>
@@ -130,7 +130,7 @@
 		</data>
 		<key>Resources/payload/scripts/doctor.py</key>
 		<data>
-		IqEGiw3Z+ibZgQ9KiYFbm7o4Wc0=
+		5+hIcOKi12s2l+jh0G1sxpFvbOk=
 		</data>
 		<key>Resources/payload/scripts/fix_loctables_iphone.py</key>
 		<data>
@@ -138,7 +138,7 @@
 		</data>
 		<key>Resources/payload/scripts/gui_bridge.py</key>
 		<data>
-		9ZUC7oVNaleYnyzefccWjZepDOs=
+		DC17ndUcRgfcT+LEeuWw6s8wRCc=
 		</data>
 		<key>Resources/payload/scripts/inject_dylib.py</key>
 		<data>
@@ -170,7 +170,7 @@
 		</data>
 		<key>Resources/payload/scripts/patch_pmu.py</key>
 		<data>
-		cXo4OaO2Q7l7gRvEuMmZJdXhkgA=
+		bgVUY1aFf/PT/fUvfuPJ0V80f9M=
 		</data>
 		<key>Resources/payload/scripts/patch_thermal_plist.py</key>
 		<data>
@@ -182,7 +182,7 @@
 		</data>
 		<key>Resources/payload/scripts/pongo_boot.py</key>
 		<data>
-		wiChQrnosnfi4dQuFqeL/gt01tQ=
+		Proz4L2Ib6fFotra8Y88fgc9zs4=
 		</data>
 		<key>Resources/payload/scripts/prepare_ios_sdk.py</key>
 		<data>
@@ -198,7 +198,7 @@
 		</data>
 		<key>Resources/payload/scripts/relink_cs42l71.py</key>
 		<data>
-		7Oam//D0ue4LmkRXbd4XQW6Kc5Y=
+		4tk40yGJ/Sqqbgq79dbeuePh13M=
 		</data>
 		<key>Resources/payload/scripts/relink_d2255.py</key>
 		<data>
@@ -206,7 +206,7 @@
 		</data>
 		<key>Resources/payload/scripts/resolve_procursus_debs.py</key>
 		<data>
-		2KWP/7tszRC9k1sI1DjZw2s55g0=
+		9Oktx5L2Qc15+93amWheBEx6r7g=
 		</data>
 		<key>Resources/payload/scripts/self_update.py</key>
 		<data>
@@ -222,7 +222,7 @@
 		</data>
 		<key>Resources/payload/scripts/stage_procursus_debs.py</key>
 		<data>
-		ukhyg+krlBR77BhUKwjhiGEKNaE=
+		+vjH4r2TohMcfFJduBMhuU14Isw=
 		</data>
 		<key>Resources/payload/scripts/telemetry.sh</key>
 		<data>
@@ -230,15 +230,11 @@
 		</data>
 		<key>Resources/payload/scripts/usb_ssh.py</key>
 		<data>
-		g366Xoz0s4SYbI+kphp33c8GizY=
+		UoB6HYvNJUR+tKbOpCMEyA79/ig=
 		</data>
 		<key>Resources/payload/scripts/verify_ipsw.py</key>
 		<data>
-		wk6MPI6wGJvxmVDk3OmXkc7u010=
-		</data>
-		<key>Resources/payload/src/.DS_Store</key>
-		<data>
-		6nsrpUAGVfl5gaiZRhPMyWtrwd0=
+		x5u4c2cFWVqZ+dWa2TQf0vxta2c=
 		</data>
 		<key>Resources/payload/src/bbupdaterpatch_n71.c</key>
 		<data>
@@ -366,7 +362,7 @@
 		</data>
 		<key>Resources/payload/src/yigitzra1n_app/UpdatesView.swift</key>
 		<data>
-		hhKTh8EYCJT+JkXRzUTjzJbvtio=
+		iWq+Zx8nM+IU0UFNUqmQWTjl/Fk=
 		</data>
 		<key>Resources/payload/src/yigitzra1n_app/WallpapersView.swift</key>
 		<data>
@@ -386,19 +382,59 @@
 		</data>
 		<key>Resources/payload/tools/host_bin/Kernel64Patcher</key>
 		<data>
-		emVz6Jl31Pj5sHZ+zoT7M4w6lOw=
+		31RTZ/bAwgYi73htbETkkxMAFtc=
 		</data>
 		<key>Resources/payload/tools/host_bin/iBootpatch2</key>
 		<data>
-		TD72XTny9oZ5dxkvagOdt54/TdI=
+		SWqqKShNjtOjGsv6+ptA3uR9RQ8=
 		</data>
 		<key>Resources/payload/tools/host_bin/img4</key>
 		<data>
 		2jc13pF+XaqYOmCQtyq4wWd9yxE=
 		</data>
+		<key>Resources/payload/tools/host_bin/macos-universal/idevice_id</key>
+		<data>
+		7AvZ44L8C70C+HvzEKa/j2X7REA=
+		</data>
+		<key>Resources/payload/tools/host_bin/macos-universal/idevicecrashreport</key>
+		<data>
+		8GMzpKh3ceY6ZAF1rbjiPh/BPyQ=
+		</data>
+		<key>Resources/payload/tools/host_bin/macos-universal/ideviceenterrecovery</key>
+		<data>
+		NEfO/4W5b8492yANmZ+tllZEnRE=
+		</data>
+		<key>Resources/payload/tools/host_bin/macos-universal/ideviceinfo</key>
+		<data>
+		Bs4L7Xk1PsHCTSRsNI6t83RbsI8=
+		</data>
+		<key>Resources/payload/tools/host_bin/macos-universal/iproxy</key>
+		<data>
+		CM7/bvG3lCeVEUI8/bJbEJLOp9I=
+		</data>
+		<key>Resources/payload/tools/host_bin/macos-universal/irecovery</key>
+		<data>
+		qwJck42a38QK1RISwZYKLIucu2Q=
+		</data>
+		<key>Resources/payload/tools/host_bin/macos-universal/libimobiledevice-1.0.6.dylib</key>
+		<data>
+		rmNoj5IWxW8jAITBm+p98dQRQyE=
+		</data>
+		<key>Resources/payload/tools/host_bin/macos-universal/libusb-1.0.dylib</key>
+		<data>
+		yq2J+1FFTd2Ri+W2ipw/OZ/0JMM=
+		</data>
+		<key>Resources/payload/tools/host_bin/macos-universal/sshpass</key>
+		<data>
+		IG4YiDum0vQF6QU+OF1m1qwu7j4=
+		</data>
+		<key>Resources/payload/tools/host_bin/macos-universal/zstd</key>
+		<data>
+		Ll+d15xSO07fFh7sHxUvPve3mBc=
+		</data>
 		<key>Resources/payload/yigitzra1n.sh</key>
 		<data>
-		fyOZ8R6TBYfy1rK+yY0HpR5g+wg=
+		jgDWTgjwmIjA5z+2ZCMGFGiC4hU=
 		</data>
 	</dict>
 	<key>files2</key>
@@ -428,7 +464,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			P8C/jX3b/nfrQHTAsD1lZ9eHSiXqQUSq3qZob81fb+s=
+			CEI8HuSIF29kVmmJ5N3dFXCTsClMFuDJBvHL0jusqhE=
 			</data>
 		</dict>
 		<key>Resources/payload/config/firmware_urls.env</key>
@@ -477,7 +513,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			olRn+PCBBb08qG3QnVCooYdm0oA9T40zXl25PxYu2Bo=
+			91vxt2BnyLta/er6BZMhD5FWBzEJA6Tuv4TPRWD96TE=
 			</data>
 		</dict>
 		<key>Resources/payload/gui/ui/icon.png</key>
@@ -491,7 +527,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			cFznHye9powp1a1NHS4RZhAAJ1F3nIhofDQvjsYjq6Q=
+			7ggmJERFBbYZa93d8FmzHHFavtg3cnIMCWRCm3+3jKE=
 			</data>
 		</dict>
 		<key>Resources/payload/gui/ui/iphone6s.png</key>
@@ -512,14 +548,14 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			nbhBiVyU870Lei9rJxz5+9hAFeVu8VQk/5/mPyh0ykA=
+			R7OPnQCkzcr5+0XnpczdlMACw/8UbbHubRC5XH0Honc=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/00_check_env.sh</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			giPs1r8Yr6qEkmYPxBSv5kGZmag2YBIHTasKoYF7da8=
+			2HoiGAh9aokNVAJQNBdicojhMQF2mKEMC7knV7BGtQo=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/01_fetch_assets.sh</key>
@@ -533,7 +569,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			q9LjHD6VV1emPCeHHg392PsihTOYxDYDTA7VTJUS7LA=
+			l9p8ZYIcfIcr1qskmE/oh0NzRomA70u/FZAiWs9iv6c=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/03_build_kernel.py</key>
@@ -582,7 +618,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			IYLJdhiXvS0wuZQcmwr4cnQ8GrI6YdSbuqYnCC2lN+U=
+			u0Ea26hyoYkCh3126LpN9YvlchvztA1L55X+EVGVTrc=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/build_statusbar_overrides.py</key>
@@ -624,7 +660,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			NVFDEBz3VwZqkTpGgV8SFC09XmKQV5nRERCLfUokkPk=
+			YYIn/vjxOar2bpjyarIbgF2Ahenof5BFELgKIL8eJv8=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/fix_loctables_iphone.py</key>
@@ -638,7 +674,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			/qey2WbCK/iep4GuRxR924p3YFcIQiQwEpZA+PWPrHg=
+			Ptp5DPVNJEMCiMM1oh+utnTMXTGadoLMdi0TyuLtRs0=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/inject_dylib.py</key>
@@ -694,7 +730,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			nPM5ZqkIhXk//AcMrfRQN82t/o/L+NMtKQnMUqXSjzU=
+			FmHKBPEJCZq3J1TmoNMNNZL2+aj+48SqVUo6ABIoqbA=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/patch_thermal_plist.py</key>
@@ -715,7 +751,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			cFkoFJzR9UCjgjlNEkazsD3sTX/em5gfxxqdx298CWM=
+			iavLJjClnb5DUWwzH/AU8CFYlYOB7zYCsbbFi/2beDc=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/prepare_ios_sdk.py</key>
@@ -743,7 +779,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			iyntC6e1QHgX5ru6mVKJGbeP0faQNp+tms4Vw1NnM4Q=
+			GwgDbAxtdHrtomZMfABe+8doABrdRPUcZnBGIm0JhIM=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/relink_d2255.py</key>
@@ -757,7 +793,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			UGtvaj3CrCf9n4Ak/qN7k+QSgGNy+0WuZXQedeN4Zt8=
+			rOqOI1aiXiRMs+bYkEfhrCXcAWyQbZOo8mPCQP5gIIg=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/self_update.py</key>
@@ -785,7 +821,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			bUr1JvqzIsHFGAEwJPs1qXvqe0hHJRgOrnCgAg9wP44=
+			qvruemr8GBJZfiTO9OPNyvw+nv/CNNMVUZs0z1Y9CBM=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/telemetry.sh</key>
@@ -799,14 +835,14 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			UEgo+OUTM37c9YIQweHmn7cZ04e+6W7FTVrSdUk0NPk=
+			yLgKIhxJQB8YL9mH9E1IPhbLWvC+JcCQQyYvPPbAbjM=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/verify_ipsw.py</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			nczB6GyM6TdtUYXQLTaI1r8G5ut/jIedShgpXqXk6KE=
+			0XxV4limQy+t+QEOZDeoV51hX9MDG+K0sfhZDxL51r8=
 			</data>
 		</dict>
 		<key>Resources/payload/src/bbupdaterpatch_n71.c</key>
@@ -1030,7 +1066,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			pwInjYE4HkSLruciYQrzeeeec656OU8itxNKLegIM7E=
+			tqexlHUoEvoLHhadDsYBJMGzgwZhs935rM2CaYe8t4o=
 			</data>
 		</dict>
 		<key>Resources/payload/src/yigitzra1n_app/WallpapersView.swift</key>
@@ -1065,14 +1101,14 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			akYq45ZwvHtTlRTOw1jYKtffjy91/of+STOiZM0ixeA=
+			z3xDHtLQj0LW4EFyk/7ccAHJ5RUW0JnLnJzYTy26OQk=
 			</data>
 		</dict>
 		<key>Resources/payload/tools/host_bin/iBootpatch2</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			2fT9nHMzHV+AeawaUGskgb4ULlbaTgEjbjtOJ5pK6Ss=
+			e+Ga3xjy89wHfO5dCnI0tbOrv33G/csM/qgjOaXNswQ=
 			</data>
 		</dict>
 		<key>Resources/payload/tools/host_bin/img4</key>
@@ -1082,11 +1118,81 @@
 			hGN2fA/GSwPnZXw90txAeJLA1gjqNbCTaErK6N9aUyE=
 			</data>
 		</dict>
+		<key>Resources/payload/tools/host_bin/macos-universal/idevice_id</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			hVfs93Q17zxPkPVl2B75avPAZ01ZhwTurlfs1NEm7Yo=
+			</data>
+		</dict>
+		<key>Resources/payload/tools/host_bin/macos-universal/idevicecrashreport</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			cSH4H2RaEmZ1QOBu3TbgH+5cPYs0KAY5aCSseSAsTUw=
+			</data>
+		</dict>
+		<key>Resources/payload/tools/host_bin/macos-universal/ideviceenterrecovery</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			QAyPDh2gvQi4UXvC2QPyxXntNIWc2hVZOcO4l2qnkWw=
+			</data>
+		</dict>
+		<key>Resources/payload/tools/host_bin/macos-universal/ideviceinfo</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			FVDDoz7qkkVo0prSVQucduce/FbH8sjP7GAIJhbq0mU=
+			</data>
+		</dict>
+		<key>Resources/payload/tools/host_bin/macos-universal/iproxy</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			4FEbuzg/8JsIznJLWlNd61YhqjkULkaBLs2cywndzSQ=
+			</data>
+		</dict>
+		<key>Resources/payload/tools/host_bin/macos-universal/irecovery</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			E5ORCtGeJC6dx61CnJzAIkpmYVm6Z1tWGYWjQM1VknA=
+			</data>
+		</dict>
+		<key>Resources/payload/tools/host_bin/macos-universal/libimobiledevice-1.0.6.dylib</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			Y02d/hppkZo0PP5Y/ZHLz9i+Afq85oHi/3ljznakZbI=
+			</data>
+		</dict>
+		<key>Resources/payload/tools/host_bin/macos-universal/libusb-1.0.dylib</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			sugsFIIh+MlEV6ThTqD6ViacyG7ICfvw7U0RyhGrLFU=
+			</data>
+		</dict>
+		<key>Resources/payload/tools/host_bin/macos-universal/sshpass</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			+LI9GhxljTzGIWjr8onjJkQr9A99CXW4ljbIBy+a8IM=
+			</data>
+		</dict>
+		<key>Resources/payload/tools/host_bin/macos-universal/zstd</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			AbwAw6h5vs3ixxc25ML9cQQKGX0X3JvMtV08Er3yXdc=
+			</data>
+		</dict>
 		<key>Resources/payload/yigitzra1n.sh</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			vIslwbKAubHWLeabRUd0J2tGsGPndzOFp00zO3/UMcA=
+			0z3eHS7vtzKk5yMV31UDfbWlQNqd2N1TfltGjJaA/ks=
 			</data>
 		</dict>
 	</dict>

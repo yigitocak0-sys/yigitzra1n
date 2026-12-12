@@ -175,7 +175,16 @@ def sign_binary_if_macos(path: Path) -> None:
 
 
 def find_zstd() -> str:
-    for cand in ("/opt/homebrew/bin/zstd", "/usr/local/bin/zstd", "/usr/bin/zstd", shutil.which("zstd") or ""):
+    root_dir = Path(__file__).resolve().parent.parent
+    cands = (
+        str(root_dir / "tools/host_bin/macos-universal/zstd") if platform.system() == "Darwin" else "",
+        shutil.which("zstd") or "",
+        "/opt/homebrew/bin/zstd",
+        "/usr/local/bin/zstd",
+        "/opt/local/bin/zstd",
+        "/usr/bin/zstd",
+    )
+    for cand in cands:
         if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
             return cand
     raise RuntimeError("zstd binary not found")
@@ -289,17 +298,33 @@ def patch_embedded_pongo_logo(
     pongo[PONGO_LOGO_BITMAP_OFF : PONGO_LOGO_BITMAP_OFF + PONGO_LOGO_BITMAP_LEN] = b"\x00" * PONGO_LOGO_BITMAP_LEN
 
     comp = None
+    best_len = None
     import tempfile
     with tempfile.TemporaryDirectory() as td:
         tmp_in = Path(td) / "pongo.bin"
         tmp_in.write_bytes(bytes(pongo))
-        for flags in (["-19", "-c"], ["--ultra", "-22", "-c"]):
-            cproc = subprocess.run([zstd_bin, *flags, str(tmp_in)], capture_output=True, check=True)
-            if len(cproc.stdout) <= slot_cap:
+        for flags in (
+            ["-19", "--no-check", "-c"],
+            ["--ultra", "-22", "--no-check", "-c"],
+            ["--ultra", "-22", "--single-thread", "--no-check", "-c"],
+            ["-19", "-c"],
+            ["--ultra", "-22", "-c"],
+        ):
+            cproc = subprocess.run([zstd_bin, *flags, str(tmp_in)], capture_output=True)
+            if cproc.returncode != 0 or not cproc.stdout:
+                continue
+            cand_len = len(cproc.stdout)
+            if best_len is None or cand_len < best_len:
+                best_len = cand_len
+            if cand_len <= slot_cap:
                 comp = cproc.stdout
                 break
     if comp is None:
-        raise RuntimeError(f"[{label}] Recompressed PongoOS exceeds embedded slot ({slot_cap} B)")
+        print(
+            f"  [WARN] [{label}] Recompressed PongoOS ({best_len or '?'} B) exceeds embedded slot ({slot_cap} B); "
+            "keeping stock embedded PongoOS (hw_init_probe bootlogo still renders)."
+        )
+        return
 
     buf[slot_abs : slot_abs + len(comp)] = comp
     if len(comp) < slot_cap:

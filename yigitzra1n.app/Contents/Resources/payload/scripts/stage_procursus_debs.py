@@ -390,7 +390,12 @@ def main() -> int:
         extract_root = jb_parent.parent
         cleanup_extract = False
 
-    zstd_bin = shutil.which("zstd") or "/opt/homebrew/bin/zstd"
+    bundled_zstd = Path(__file__).resolve().parent.parent / "tools/host_bin/macos-universal/zstd"
+    zstd_bin = (
+        str(bundled_zstd)
+        if (os.uname().sysname == "Darwin" and bundled_zstd.is_file() and os.access(bundled_zstd, os.X_OK))
+        else (shutil.which("zstd") or "/opt/homebrew/bin/zstd")
+    )
 
     debs = []
     if args.deb_dir:

@@ -296,7 +296,7 @@ struct UpdatesView: View {
                 } header: {
                     Text("System Patches (OTA)")
                 } footer: {
-                    Text("Install daemon, tweak, and system patches directly on-device without a computer. Kernel and IPSW-derived patches still require Mac or Linux.")
+                    Text("Install daemon, tweak, and system patches directly on-device without a computer. Kernel and IPSW-derived patches (such as the 3.5mm audio & PMU fix) require running yigitzra1n patch on Mac or Linux, followed by a full reboot (Power off -> DFU -> Boot) to take effect.")
                 }
 
                 if let err = state.releasesError {

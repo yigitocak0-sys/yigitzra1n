@@ -1153,6 +1153,70 @@ def relink_cs42l71(kc15_path, kc16_path, out_path, symmap_path, mode="inplace", 
     GOT_APPLE_EMBEDDED_AUDIO_VTABLE = K15_GOT_VA + 83 * 8
     GOT_APPLE_CS_MIKEY_VTABLE = K15_GOT_VA + 84 * 8
 
+    def _ldr_feeds_indirect_call(fn_s_i, fn_len, start_idx, reg):
+        """Return True if reg loaded at start_idx reaches a `blr reg` / `br reg`
+        along intra-function control flow (including shared `b`/`cbz` tail blocks)
+        before being overwritten."""
+        work = [start_idx + 1]
+        seen = set()
+        while work and len(seen) < 64:
+            cur = work.pop()
+            if cur < 0 or cur >= fn_len or cur in seen:
+                continue
+            seen.add(cur)
+            iw = orig_insns[fn_s_i + cur]
+            # Direct match: blr reg / br reg
+            if (iw & 0xFFFFFC1F) in (0xD63F0000, 0xD61F0000):
+                if ((iw >> 5) & 0x1F) == reg:
+                    return True
+                # Any other indirect call clobbers caller-saved x0..x17
+                if (iw & 0xFFFFFC1F) == 0xD63F0000 and reg <= 17:
+                    continue
+                if (iw & 0xFFFFFC1F) == 0xD61F0000:
+                    continue
+            # ret / retab
+            if (iw & 0xFFFFFC1F) == 0xD65F0000:
+                continue
+            # Unconditional branch: b imm26
+            if (iw & 0xFC000000) == 0x14000000:
+                imm26 = iw & 0x3FFFFFF
+                if imm26 & (1 << 25):
+                    imm26 -= 1 << 26
+                work.append(cur + imm26)
+                continue
+            # Direct call: bl imm26 clobbers caller-saved x0..x17
+            if (iw & 0xFC000000) == 0x94000000:
+                if reg <= 17:
+                    continue
+                work.append(cur + 1)
+                continue
+            # Conditional branch: b.cond / cbz / cbnz / tbz / tbnz
+            if (iw & 0xFF000010) == 0x54000000 or (iw & 0x7E000000) == 0x34000000:
+                imm19 = (iw >> 5) & 0x7FFFF
+                if imm19 & (1 << 18):
+                    imm19 -= 1 << 19
+                work.append(cur + imm19)
+                work.append(cur + 1)
+                continue
+            if (iw & 0x7E000000) == 0x36000000:
+                imm14 = (iw >> 5) & 0x3FFF
+                if imm14 & (1 << 13):
+                    imm14 -= 1 << 14
+                work.append(cur + imm14)
+                work.append(cur + 1)
+                continue
+            # Stop this path if reg is overwritten by an LDR/MOV/ADD/ADRP/MOVZ/ORR
+            if (iw & 0x1F) == reg:
+                top8 = (iw >> 24) & 0xFF
+                if top8 in (0xF9, 0xB9, 0x39, 0x79, 0xAA, 0x2A, 0x91, 0x11, 0xD2, 0x52, 0x90, 0xB0, 0xD0, 0xF0, 0xF8, 0xB8):
+                    # Exclude stores (STR/STRB/STRH have bit 22 == 0 in 0x39/0x79/0xB9/0xF9)
+                    if top8 in (0xF9, 0xB9, 0x39, 0x79) and ((iw >> 22) & 3) == 0:
+                        pass
+                    else:
+                        continue
+            work.append(cur + 1)
+        return False
+
     for fva in sorted(
         set(analysis["audio_fns"] + analysis["mikey_fns"] + analysis["mikeybus_family_fns"] + analysis["micbias_fns"])
     ):
@@ -1167,35 +1231,27 @@ def relink_cs42l71(kc15_path, kc16_path, out_path, symmap_path, mode="inplace", 
             init_t = "MIKEYBUS"
         in_regs = trace_fn_typed_regs(orig_insns, sorted_fns, jump_tgts, fva, init_t)
         s_i = (fva - K15_TXEC_VA) // 4
+        fn_len = len(in_regs)
         is_audio_fn = init_t == "AUDIO"
         is_mikey_fn = init_t == "MIKEY"
         is_mbus_fn = init_t == "MIKEYBUS"
 
-        for idx in range(len(in_regs)):
-            if in_regs[idx] is None:
-                continue
-            w = orig_insns[s_i + idx]
-            if (w & 0xFFFFFC1F) not in (0xD63F0000, 0xD61F0000):
-                continue
-            rm = (w >> 5) & 0x1F
-            if rm == 16:
-                continue
-            ldr_idx = None
-            for back in range(1, min(10, idx + 1)):
-                p = orig_insns[s_i + idx - back]
-                if (p & 0xFFC00000) == 0xF9400000 and (p & 0x1F) == rm:
-                    ldr_idx = idx - back
-                    break
-            if ldr_idx is None:
+        for ldr_idx in range(fn_len):
+            if in_regs[ldr_idx] is None:
                 continue
             ldr_w = orig_insns[s_i + ldr_idx]
+            if (ldr_w & 0xFFC00000) != 0xF9400000:
+                continue
+            rt = ldr_w & 0x1F
             rn = (ldr_w >> 5) & 0x1F
             slot = (ldr_w >> 10) & 0xFFF
-            if slot < 180:
+            if slot < 180 or rn == 31 or rt == 16:
+                continue
+            if not _ldr_feeds_indirect_call(s_i, fn_len, ldr_idx, rt):
                 continue
 
             target_kind = None
-            for b2 in range(1, min(12, ldr_idx + 1)):
+            for b2 in range(1, min(14, ldr_idx + 1)):
                 p2 = orig_insns[s_i + ldr_idx - b2]
                 if (p2 & 0xFFC00000) == 0xF9400000 and (p2 & 0x1F) == rn:
                     obj_reg = (p2 >> 5) & 0x1F
@@ -1225,6 +1281,7 @@ def relink_cs42l71(kc15_path, kc16_path, out_path, symmap_path, mode="inplace", 
                         elif st in ("MIKEYBUS", "MICBIAS"):
                             target_kind = "other"
                         else:
+                            bl_x0 = False
                             for b3 in range(1, min(14, ldr_idx - b2 + 1)):
                                 p3 = orig_insns[s_i + ldr_idx - b2 - b3]
                                 if (p3 & 0xFFC00000) == 0xF9400000 and (p3 & 0x1F) == obj_reg:
@@ -1240,9 +1297,12 @@ def relink_cs42l71(kc15_path, kc16_path, out_path, symmap_path, mode="inplace", 
                                         target_kind = "audio"
                                     break
                                 if (p3 & 0xFC000000) == 0x94000000 and obj_reg == 0:
+                                    bl_x0 = True
                                     target_kind = "other"
                                     break
-                            if target_kind is None and is_mikey_fn and slot >= 337:
+                            # In AppleCS42L71Mikey (e.g. ::start after safeMetaCast to AppleCS42L71Audio),
+                            # slots >= 337 belong exclusively to AppleCSSPIv2Audio / AppleCS42L71Audio.
+                            if (target_kind is None or bl_x0) and is_mikey_fn and slot >= 337:
                                 target_kind = "audio"
                         break
 

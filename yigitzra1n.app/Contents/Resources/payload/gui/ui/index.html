@@ -94,7 +94,7 @@
             <div class="cmd-row">
               <div class="cmd-info">
                 <strong>Patch</strong>
-                <span>Apply versioned USB SSH patches (PMU, Thermal, Sileo dpkg, Photos wallpaper fix).</span>
+                <span>Apply versioned USB SSH patches (CS42L71 3.5mm audio, PMU, Thermal, Sileo dpkg, Photos fix). Requires reboot via DFU + Boot afterward to apply.</span>
                 <div class="inline-opts">
                   <label class="chk"><input type="checkbox" id="opt-rebuild"> Force rebuild</label>
                   <label class="chk"><input type="checkbox" id="opt-restore"> Restore backups</label>
@@ -280,6 +280,16 @@
       <div class="modal-actions">
         <button type="button" class="btn" id="askpass-cancel">Cancel</button>
         <button type="submit" class="btn btn-accent">OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="reboot-dialog" class="modal" aria-labelledby="reboot-dialog-title">
+    <form method="dialog" class="modal-box">
+      <h2 id="reboot-dialog-title">Reboot Required to Apply Patches</h2>
+      <p id="reboot-dialog-msg" class="muted">Patches have been written to your iPhone. Power off your device, enter DFU mode, and click Boot so the updated kernel and system patches take effect.</p>
+      <div class="modal-actions">
+        <button type="submit" value="ok" class="btn btn-accent" autofocus>Got it</button>
       </div>
     </form>
   </dialog>

@@ -295,6 +295,7 @@ if [[ "$(uname -s)" == "Darwin" ]] && command -v xattr >/dev/null 2>&1; then
   xattr -dr com.apple.quarantine "$ROOT_DIR/tools" "$ROOT_DIR/scripts" "$ROOT_DIR/yigitzra1n.app" 2>/dev/null || true
 fi
 [[ -d "$ROOT_DIR/tools/host_bin" ]] && chmod +x "$ROOT_DIR/tools/host_bin/"* 2>/dev/null || true
+[[ -d "$ROOT_DIR/tools/host_bin/macos-universal" ]] && chmod +x "$ROOT_DIR/tools/host_bin/macos-universal/"* 2>/dev/null || true
 [[ -d "$ROOT_DIR/tools/host_bin/linux-x86_64" ]] && chmod +x "$ROOT_DIR/tools/host_bin/linux-x86_64/"* 2>/dev/null || true
 
 source "$ROOT_DIR/config/firmware_urls.env"
@@ -1136,6 +1137,7 @@ cmd_prepare() {
   )
   [[ "$SKIP_SSV" -eq 1 ]] && kpf_args+=(--skip-ssv)
   telemetry_run_py "03_build_kernel.py" "${kpf_args[@]}"
+  printf 'n71_v6_cs42_vcall24\n' > "$BUILD_DIR/.kernel_rev"
 
   telemetry_run_py "04_build_dtree.py" \
     --ipsw-1588 "$ipsw_1588" \
@@ -1200,6 +1202,39 @@ ensure_patched_engine() {
       --out-dir "$ENGINE_DIR" \
       --api-dir "$LOCAL_API_DIR" \
       --ipsw-1588 "$f15"
+  fi
+}
+
+ensure_patched_kernel() {
+  local rev_file="$BUILD_DIR/.kernel_rev"
+  local want_rev="n71_v6_cs42_vcall24"
+  local cur_rev=""
+  [[ -f "$rev_file" ]] && cur_rev="$(tr -d '[:space:]' < "$rev_file" 2>/dev/null || true)"
+  local kc_path="$BUILD_DIR/kernelcache.release.n71.im4p"
+  if [[ ! -f "$kc_path" || "$cur_rev" != "$want_rev" ]]; then
+    local f15 f16
+    f15="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$IPSW_6S_1588_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
+    f16="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$IPSW_IPAD5_16716_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
+    if [[ -n "$f15" && -n "$f16" ]]; then
+      echo "[*] Updating patched kernelcache (CS42L71 3.5mm headphone audio fix)..."
+      local kpf_args=(
+        --ipsw-1588 "$f15"
+        --ipsw-ipad5 "$f16"
+        --out "$kc_path"
+      )
+      [[ "$SKIP_SSV" -eq 1 ]] && kpf_args+=(--skip-ssv)
+      telemetry_run_py "03_build_kernel.py" "${kpf_args[@]}"
+      printf '%s\n' "$want_rev" > "$rev_file"
+    fi
+  fi
+  if [[ -f "$kc_path" && -d "$HYBRID_DIR" ]]; then
+    local dst_kc
+    for dst_kc in "$HYBRID_DIR/kernelcache.release.n71" "$HYBRID_DIR/kernelcache.release.ipad6f"; do
+      if [[ -f "$dst_kc" ]] && ! cmp -s "$kc_path" "$dst_kc"; then
+        cp -f "$kc_path" "$dst_kc"
+        echo "[+] Staged updated $(basename "$dst_kc") in $HYBRID_DIR"
+      fi
+    done
   fi
 }
 
@@ -1589,6 +1624,7 @@ cmd_boot() {
     exit 1
   }
   ensure_patched_engine
+  ensure_patched_kernel
   ensure_n71ap_devicetree
 
   local default_boot_args="rd=disk0s1s1 wdt=-1 wlan.dk=0 v3.internal=1 wlan.factory=1 skipFWValidation=1"
@@ -1747,6 +1783,70 @@ cmd_boot() {
   fi
 }
 
+ensure_ramdisk_boot_block() {
+  local mode_label="${1:-SSH RamDisk}"
+  if [[ -n "$BLOCK_PATH" && -f "$BLOCK_PATH" ]]; then
+    return 0
+  fi
+
+  local ecid_dec="${YIGITZRA1N_DEVICE_ECID_DEC:-}"
+  local existing_blk=""
+  if [[ -n "$ecid_dec" ]]; then
+    existing_blk="$(ls -t "$ENGINE_DIR/block"/*"$ecid_dec"*pteblock*.bin "$ENGINE_DIR/block"/*"$ecid_dec"*shcblock*.bin "$ENGINE_DIR/block"/*"$ecid_dec"*.bin 2>/dev/null | head -n 1 || true)"
+  fi
+  if [[ -z "$existing_blk" ]]; then
+    existing_blk="$(ls -t "$ENGINE_DIR/block"/*pteblock*.bin "$ENGINE_DIR/block"/*shcblock*.bin "$ENGINE_DIR/block"/*.bin 2>/dev/null | head -n 1 || true)"
+  fi
+  if [[ -n "$existing_blk" && -f "$existing_blk" ]]; then
+    return 0
+  fi
+
+  local arch_blk=""
+  if [[ -n "$ecid_dec" ]]; then
+    arch_blk="$(ls -t "$ENGINE_DIR/block/archive"/*"$ecid_dec"*.prerestore 2>/dev/null | head -n 1 || true)"
+  fi
+  if [[ -z "$arch_blk" ]]; then
+    arch_blk="$(ls -t "$ENGINE_DIR/block/archive"/*.prerestore 2>/dev/null | head -n 1 || true)"
+  fi
+  if [[ -n "$arch_blk" && -f "$arch_blk" ]]; then
+    mkdir -p "$ENGINE_DIR/block"
+    local dst_blk="$ENGINE_DIR/block/$(basename "${arch_blk%.prerestore}")"
+    cp -f "$arch_blk" "$dst_blk"
+    echo "[+] Restored missing boot block from archive: $(basename "$dst_blk")"
+    return 0
+  fi
+
+  local src_ipsw="$BUILD_DIR/ssh_ramdisk_ipsw"
+  [[ -d "$HYBRID_DIR" ]] && src_ipsw="$HYBRID_DIR"
+  echo "[!] No device boot block found in $ENGINE_DIR/block — capturing a fresh SHC block from DFU first..."
+  ensure_local_server
+
+  local captured=""
+  while [[ -z "$captured" ]]; do
+    echo "[*] Entering pwnDFU for SHC block capture..."
+    if enter_pwndfu_clean; then
+      echo "[*] Acquiring fresh A9 SHC boot block..."
+      if run_engine_with_fast_dns ./bin/engine_restore -y --allow-unsupport --get-shcblock "$src_ipsw"; then
+        captured="$(ls -t "$ENGINE_DIR/block"/*restore-shcblock*.bin "$ENGINE_DIR/block"/*shcblock*.bin "$ENGINE_DIR/block"/*.bin 2>/dev/null | head -n 1 || true)"
+      fi
+    fi
+    if [[ -z "$captured" ]]; then
+      echo "[!] Failed to capture SHC boot block." >&2
+      printf "    Retry SHC capture in DFU? [Y/n]: "
+      local retry_ans=""
+      read -r retry_ans || true
+      if [[ "${retry_ans:-Y}" =~ ^[Nn]$ ]]; then
+        echo "[ERROR] Cannot boot ${mode_label} without a device boot block." >&2
+        exit 1
+      fi
+      prompt_dfu "Retry SHC Boot Block Capture (DFU Mode)"
+    fi
+  done
+
+  echo "[+] Captured fresh SHC boot block: $(basename "$captured")"
+  prompt_dfu "${mode_label} — Re-enter DFU Mode (Block Ready)"
+}
+
 cmd_ssh_ramdisk() {
   TELEMETRY_STEP="SSH_RAMDISK"
   check_macos_host
@@ -1759,6 +1859,7 @@ cmd_ssh_ramdisk() {
   ensure_patched_engine
   ensure_n71ap_devicetree
   prompt_dfu "Maintenance SSH RamDisk Boot (DFU Mode)"
+  ensure_ramdisk_boot_block "Maintenance SSH RamDisk"
   local py_args=(--ssh-ramdisk)
   [[ -n "$BLOCK_PATH" ]] && py_args+=(--block "$BLOCK_PATH")
   [[ "$FORCE" -eq 1 || "${YIGITZRA1N_S8000_CONFIRMED:-0}" == "1" ]] && py_args+=(--force)
@@ -1832,6 +1933,7 @@ cmd_fetch_preboot() {
     ready=1
   else
     prompt_dfu "Fetch Preboot UUID — Maintenance SSH RamDisk (DFU Mode)"
+    ensure_ramdisk_boot_block "Fetch Preboot UUID — Maintenance SSH RamDisk"
     dev_ecid="${YIGITZRA1N_DEVICE_ECID_DEC:-}"
     local py_args=(--ssh-ramdisk)
     [[ -n "$BLOCK_PATH" ]] && py_args+=(--block "$BLOCK_PATH")
@@ -1993,6 +2095,7 @@ cmd_uninstall() {
   TELEMETRY_STEP="UNINSTALL_RAMDISK"
 
   prompt_dfu "Uninstall / Reset APFS — Maintenance SSH RamDisk (DFU Mode)"
+  ensure_ramdisk_boot_block "Uninstall / Reset APFS — Maintenance SSH RamDisk"
   local py_args=(--ssh-ramdisk)
   [[ -n "$BLOCK_PATH" ]] && py_args+=(--block "$BLOCK_PATH")
   [[ "$FORCE" -eq 1 || "${YIGITZRA1N_S8000_CONFIRMED:-0}" == "1" ]] && py_args+=(--force)
@@ -2378,6 +2481,7 @@ cmd_patch() {
       )
       [[ "$SKIP_SSV" -eq 1 ]] && kpf_args+=(--skip-ssv)
       telemetry_run_py "03_build_kernel.py" "${kpf_args[@]}"
+      printf 'n71_v6_cs42_vcall24\n' > "$BUILD_DIR/.kernel_rev"
 
       telemetry_run_py "04_build_dtree.py" \
         --ipsw-1588 "$ipsw_1588" \

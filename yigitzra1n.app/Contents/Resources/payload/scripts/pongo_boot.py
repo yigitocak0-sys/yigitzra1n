@@ -37,8 +37,10 @@ SSH_RAMDISK_BOOTARGS = "rd=md0 -v wdt=-1"
 def load_libusb():
     cands = (
         (
+            str(ROOT_DIR / "tools/host_bin/macos-universal/libusb-1.0.dylib"),
             "/opt/homebrew/lib/libusb-1.0.dylib",
             "/usr/local/lib/libusb-1.0.dylib",
+            "/opt/local/lib/libusb-1.0.dylib",
         )
         if platform.system() == "Darwin"
         else (
@@ -85,7 +87,15 @@ def load_libusb():
     return lib
 
 def find_irecovery() -> str:
-    for cand in (shutil.which("irecovery") or "", "/opt/homebrew/bin/irecovery", "/usr/local/bin/irecovery", "/usr/bin/irecovery"):
+    cands = (
+        str(ROOT_DIR / "tools/host_bin/macos-universal/irecovery") if platform.system() == "Darwin" else "",
+        shutil.which("irecovery") or "",
+        "/opt/homebrew/bin/irecovery",
+        "/usr/local/bin/irecovery",
+        "/opt/local/bin/irecovery",
+        "/usr/bin/irecovery",
+    )
+    for cand in cands:
         if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
             return cand
     raise RuntimeError("irecovery not found")
@@ -178,8 +188,14 @@ def find_block_file(explicit: str = "") -> Path:
         matches = sorted(block_dir.glob(pattern), key=lambda x: x.stat().st_mtime, reverse=True)
         if matches:
             return matches[0]
+    archive_dir = block_dir / "archive"
+    if archive_dir.is_dir():
+        for pattern in ("*pteblock*.prerestore", "*shcblock*.prerestore", "*.prerestore", "*.bin"):
+            matches = sorted(archive_dir.glob(pattern), key=lambda x: x.stat().st_mtime, reverse=True)
+            if matches:
+                return matches[0]
     raise FileNotFoundError(
-        f"No device boot block found in {block_dir}. Run `./yigitzra1n.sh install` first to capture your device block."
+        f"No device boot block found in {block_dir}. Run `./yigitzra1n.sh install` (or `./yigitzra1n.sh uninstall` to auto-capture a fresh block in DFU)."
     )
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -582,6 +598,12 @@ def main() -> None:
             block_path = Path(args.block)
         else:
             block_path = _pick_device_file(ENGINE_DIR / "block", ["*pteblock*.bin", "*shcblock*.bin", "*.bin"], ecid_dec)
+            if not block_path.is_file():
+                block_path = _pick_device_file(
+                    ENGINE_DIR / "block" / "archive",
+                    ["*pteblock*.prerestore", "*shcblock*.prerestore", "*.prerestore"],
+                    ecid_dec,
+                )
             if not block_path.is_file():
                 block_path = find_block_file("")
         if args.ibec_sep and "pteblock" in block_path.name.lower():

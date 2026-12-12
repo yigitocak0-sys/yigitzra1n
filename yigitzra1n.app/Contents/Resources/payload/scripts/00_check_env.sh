@@ -23,7 +23,7 @@ if [[ "$HOST_OS" == "Linux" ]]; then
     fi
   done
 else
-  for _p in /opt/homebrew/bin /usr/local/bin; do
+  for _p in /opt/local/bin /usr/local/bin /opt/homebrew/bin "$ROOT_DIR/tools/host_bin/macos-universal"; do
     if [[ -d "$_p" && ":$PATH:" != *":$_p:"* ]]; then
       export PATH="$_p:$PATH"
     fi
@@ -33,12 +33,16 @@ unset _p
 
 find_irecovery_bin() {
   local cand
+  if [[ "$HOST_OS" == "Darwin" && -x "$ROOT_DIR/tools/host_bin/macos-universal/irecovery" ]]; then
+    printf '%s' "$ROOT_DIR/tools/host_bin/macos-universal/irecovery"
+    return 0
+  fi
   cand="$(command -v irecovery 2>/dev/null || true)"
   if [[ -n "$cand" && -x "$cand" ]]; then
     printf '%s' "$cand"
     return 0
   fi
-  for cand in /opt/homebrew/bin/irecovery /usr/local/bin/irecovery /usr/bin/irecovery; do
+  for cand in /opt/homebrew/bin/irecovery /usr/local/bin/irecovery /opt/local/bin/irecovery /usr/bin/irecovery; do
     if [[ -x "$cand" ]]; then
       printf '%s' "$cand"
       return 0
@@ -446,12 +450,13 @@ check_cli_tools() {
   local need_sshpass=0
   local need_libusb=0
 
-  command -v zstd >/dev/null 2>&1 || [[ -x "/opt/homebrew/bin/zstd" ]] || [[ -x "/usr/local/bin/zstd" ]] || { brew_missing+=("zstd"); brew_pkgs+=("zstd"); }
-  command -v iproxy >/dev/null 2>&1 || [[ -x "/opt/homebrew/bin/iproxy" ]] || [[ -x "/usr/local/bin/iproxy" ]] || { brew_missing+=("iproxy"); brew_pkgs+=("libimobiledevice"); }
-  command -v irecovery >/dev/null 2>&1 || [[ -x "/opt/homebrew/bin/irecovery" ]] || [[ -x "/usr/local/bin/irecovery" ]] || { brew_missing+=("irecovery"); brew_pkgs+=("libirecovery"); }
-  command -v sshpass >/dev/null 2>&1 || [[ -x "/opt/homebrew/bin/sshpass" ]] || [[ -x "/usr/local/bin/sshpass" ]] || { brew_missing+=("sshpass"); need_sshpass=1; }
+  local bundled_mac="$ROOT_DIR/tools/host_bin/macos-universal"
+  command -v zstd >/dev/null 2>&1 || [[ -x "$bundled_mac/zstd" ]] || [[ -x "/opt/homebrew/bin/zstd" ]] || [[ -x "/usr/local/bin/zstd" ]] || [[ -x "/opt/local/bin/zstd" ]] || { brew_missing+=("zstd"); brew_pkgs+=("zstd"); }
+  command -v iproxy >/dev/null 2>&1 || [[ -x "$bundled_mac/iproxy" ]] || [[ -x "/opt/homebrew/bin/iproxy" ]] || [[ -x "/usr/local/bin/iproxy" ]] || [[ -x "/opt/local/bin/iproxy" ]] || { brew_missing+=("iproxy"); brew_pkgs+=("libimobiledevice"); }
+  command -v irecovery >/dev/null 2>&1 || [[ -x "$bundled_mac/irecovery" ]] || [[ -x "/opt/homebrew/bin/irecovery" ]] || [[ -x "/usr/local/bin/irecovery" ]] || [[ -x "/opt/local/bin/irecovery" ]] || { brew_missing+=("irecovery"); brew_pkgs+=("libirecovery"); }
+  command -v sshpass >/dev/null 2>&1 || [[ -x "$bundled_mac/sshpass" ]] || [[ -x "/opt/homebrew/bin/sshpass" ]] || [[ -x "/usr/local/bin/sshpass" ]] || [[ -x "/opt/local/bin/sshpass" ]] || { brew_missing+=("sshpass"); need_sshpass=1; }
 
-  if [[ ! -f "/opt/homebrew/lib/libusb-1.0.dylib" && ! -f "/usr/local/lib/libusb-1.0.dylib" ]]; then
+  if [[ ! -f "$bundled_mac/libusb-1.0.dylib" && ! -f "/opt/homebrew/lib/libusb-1.0.dylib" && ! -f "/usr/local/lib/libusb-1.0.dylib" && ! -f "/opt/local/lib/libusb-1.0.dylib" ]]; then
     need_libusb=1
     brew_missing+=("libusb")
     brew_pkgs+=("libusb")

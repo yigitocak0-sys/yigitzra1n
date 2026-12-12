@@ -189,7 +189,13 @@ def save_sender_name(name: str) -> None:
 def find_tool(root_dir: Path, name: str) -> str:
     extra_dirs: list[Path] = []
     if sys.platform == "darwin":
-        extra_dirs = [Path("/opt/homebrew/bin"), Path("/usr/local/bin"), Path("/usr/bin")]
+        extra_dirs = [
+            root_dir / "tools/host_bin/macos-universal",
+            Path("/opt/homebrew/bin"),
+            Path("/usr/local/bin"),
+            Path("/opt/local/bin"),
+            Path("/usr/bin"),
+        ]
     else:
         arch = os.uname().machine
         extra_dirs = [
@@ -598,7 +604,9 @@ class BridgeState:
         script = self.root_dir / "yigitzra1n.sh"
         argv = ["bash", str(script), cmd, *extra_args]
         env = os.environ.copy()
-        env["PATH"] = f"{self.shim_dir}:{env.get('PATH', '/usr/local/bin:/usr/bin:/bin')}"
+        mac_bin = self.root_dir / "tools/host_bin/macos-universal"
+        extra_path = f"{self.shim_dir}:{mac_bin}" if (sys.platform == "darwin" and mac_bin.is_dir()) else str(self.shim_dir)
+        env["PATH"] = f"{extra_path}:{env.get('PATH', '/usr/local/bin:/usr/bin:/bin')}"
         env["SUDO_ASKPASS"] = str(self.askpass_path)
         env["YIGITZRA1N_FROM_GUI"] = "1"
         env["YIGITZRA1N_MSG_CHECKED"] = "1"

@@ -23,6 +23,10 @@ from patch_thermal_plist import patch_thermal_bytes
 WIFI_ORIG_CBZ = (0x1DB1C94, bytes.fromhex("800000b4"))
 WIFI_ORIG_LDR = (0x1DB1D98, bytes.fromhex("680240f9084140f9"))
 POSM_NULL_GUARD = (0x15EADBC, bytes.fromhex("000100b4"))
+CS42_VCALL_CHECKS = (
+    (0x1D320A0, bytes.fromhex("089145f9")),  # HP right amp _updateReg slot 356 (#0xb20)
+    (0x1D34C98, bytes.fromhex("089145f9")),  # AppleCS42L71Mikey::start _updateReg slot 356 (#0xb20)
+)
 
 PATCH_MANIFEST_REMOTE = "/usr/local/share/yigitzra1n/patches.json"
 PHOTOS_POSTER_BIN = "/System/Library/PrivateFrameworks/PhotosUIPrivate.framework/PlugIns/PhotosPosterProvider.appex/PhotosPosterProvider"
@@ -31,7 +35,7 @@ PHOTOS_POSTER_DYLIB = "/usr/lib/libn71m_photosposterfix.dylib"
 PHOTOS_POSTER_BID = "com.apple.PhotosUIPrivate.PhotosPosterProvider"
 
 PATCH_VERSIONS: dict[str, str] = {
-    "pmu_kernel_dt": "2.3.1",
+    "pmu_kernel_dt": "2.4.0",
     "thermal_relief": "2.0",
     "sshd_launcher": "7.2",
     "sileo_dpkg_krw0": "1.0",
@@ -153,6 +157,10 @@ def verify_v22_kernel_im4p(path: Path) -> tuple[bytes, str]:
     posm_got = dec[posm_off : posm_off + len(posm_exp)]
     if posm_got != posm_exp:
         raise RuntimeError(f"Kernelcache missing AppleARMPMU storePosmState NULL guard at 0x{posm_off:x}: {posm_got.hex()}")
+    for off, exp in CS42_VCALL_CHECKS:
+        got = dec[off : off + len(exp)]
+        if got != exp:
+            raise RuntimeError(f"Kernelcache missing CS42L71 vcall24 audio fix at 0x{off:x}: {got.hex()}")
     return raw, sha256_bytes(dec)
 
 def verify_v22_dt_im4p(path: Path) -> tuple[bytes, str]:

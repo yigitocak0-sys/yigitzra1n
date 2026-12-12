@@ -206,9 +206,10 @@ def parse_packages(raw_text: str):
     return db, provides_map
 
 def parse_installed_from_bootstrap(bootstrap_tar_zst: Path) -> set:
-    zstd_bin = shutil.which("zstd")
+    bundled = Path(__file__).resolve().parent.parent / "tools/host_bin/macos-universal/zstd"
+    zstd_bin = str(bundled) if (os.uname().sysname == "Darwin" and bundled.is_file() and os.access(bundled, os.X_OK)) else shutil.which("zstd")
     if not zstd_bin:
-        for cand in ("/opt/homebrew/bin/zstd", "/usr/local/bin/zstd"):
+        for cand in ("/opt/homebrew/bin/zstd", "/usr/local/bin/zstd", "/opt/local/bin/zstd"):
             if os.path.isfile(cand) and os.access(cand, os.X_OK):
                 zstd_bin = cand
                 break
