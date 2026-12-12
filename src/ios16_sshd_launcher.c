@@ -37,7 +37,7 @@ extern char **environ;
 #define GMR_DUP_BASE  64
 #define GMR_DEFAULT_PATH "/var/jb/usr/local/sbin:/var/jb/usr/local/bin:/var/jb/usr/sbin:/var/jb/usr/bin:/var/jb/sbin:/var/jb/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-static const char GMR_DAEMON_MARKER[] __attribute__((used)) = "yigitzra1n_gmr_daemon_v7_2_ellekit";
+static const char GMR_DAEMON_MARKER[] __attribute__((used)) = "yigitzra1n_gmr_daemon_v7_3_ellekit_apt";
 #define ELLEKIT_LOADED_MARKER "/var/run/yigitzra1n_ellekit.loaded"
 #define SAFE_MODE_MARKER      "/private/var/jb/.yigitzra1n_safe_mode"
 #define ELLEKIT_LOADER_BIN    "/var/jb/usr/libexec/ellekit/loader"
@@ -654,7 +654,24 @@ static void run_jb_rc_d(int skip_ellekit) {
     closedir(dir);
 }
 
+static void ensure_apt_post_invoke_hook(void) {
+    struct stat st;
+    if (stat("/var/jb/etc/apt", &st) != 0 || !S_ISDIR(st.st_mode)) return;
+    mkdir_p("/var/jb/etc/apt/apt.conf.d", 0755);
+    const char *p = "/var/jb/etc/apt/apt.conf.d/99yigitzra1n";
+    if (access(p, R_OK) == 0) return;
+    const char *body =
+        "DPkg::Post-Invoke { \"if [ -x /Applications/yigitzra1n.app/yigitzra1n-helper ]; then "
+        "/Applications/yigitzra1n.app/yigitzra1n-helper fix-jb-apps >/dev/null 2>&1 || true; fi\"; };\n";
+    write_file_str(p, body, 0644);
+}
+
 static int activate_ellekit_sync(int bounce_sb_if_running) {
+    ensure_apt_post_invoke_hook();
+    if (access("/Applications/yigitzra1n.app/yigitzra1n-helper", X_OK) == 0) {
+        char *fx_args[] = { "/Applications/yigitzra1n.app/yigitzra1n-helper", "fix-jb-apps", NULL };
+        run_cmd("/Applications/yigitzra1n.app/yigitzra1n-helper", fx_args);
+    }
     if (access(SAFE_MODE_MARKER, F_OK) == 0) return 0;
     if (access(ELLEKIT_LOADER_BIN, X_OK) != 0) return 0;
 
@@ -779,6 +796,7 @@ int main(int argc, char **argv) {
     }
 
     repair_dpkg_status("/private/var/jb/Library/dpkg/status");
+    ensure_apt_post_invoke_hook();
 
     start_ellekit_and_jb_daemons_bg();
 

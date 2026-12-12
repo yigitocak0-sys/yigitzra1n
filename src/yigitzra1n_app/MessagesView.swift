@@ -9,6 +9,12 @@ struct MessagesView: View {
     @State private var copiedId = false
     @State private var showCrashSheet = false
 
+    private static let tsFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "dd.MM HH:mm"
+        return fmt
+    }()
+
     private func dismissKeyboard() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
@@ -23,6 +29,7 @@ struct MessagesView: View {
                                 .foregroundColor(YGTheme.secondary)
                             Button {
                                 UIPasteboard.general.string = cid
+                                YGHaptics.notify(.success)
                                 copiedId = true
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                     copiedId = false
@@ -234,6 +241,7 @@ struct MessagesView: View {
             }
             .background(YGTheme.bg)
             .navigationTitle("Messages")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
                     Button {
@@ -255,13 +263,6 @@ struct MessagesView: View {
                                 .foregroundColor(YGTheme.secondary)
                         }
                     }
-                }
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Done") {
-                        dismissKeyboard()
-                    }
-                    .foregroundColor(YGTheme.primary)
                 }
             }
             .onAppear {
@@ -300,9 +301,7 @@ struct MessagesView: View {
 
     private func formatTs(_ ts: Int) -> String {
         let dt = Date(timeIntervalSince1970: TimeInterval(ts))
-        let fmt = DateFormatter()
-        fmt.dateFormat = "dd.MM HH:mm"
-        return fmt.string(from: dt)
+        return Self.tsFormatter.string(from: dt)
     }
 }
 
@@ -445,10 +444,14 @@ private struct CrashLogsSheet: View {
         return "\(bytes) B"
     }
 
-    private func fmtDate(_ ts: Int) -> String {
-        let dt = Date(timeIntervalSince1970: TimeInterval(ts))
+    private static let dateFormatter: DateFormatter = {
         let fmt = DateFormatter()
         fmt.dateFormat = "dd.MM HH:mm"
-        return fmt.string(from: dt)
+        return fmt
+    }()
+
+    private func fmtDate(_ ts: Int) -> String {
+        let dt = Date(timeIntervalSince1970: TimeInterval(ts))
+        return Self.dateFormatter.string(from: dt)
     }
 }

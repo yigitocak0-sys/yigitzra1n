@@ -7,15 +7,18 @@ struct Yigitzra1nApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        let bgColor = UIColor(red: 0.03, green: 0.03, blue: 0.038, alpha: 1.0)
         let tabAppearance = UITabBarAppearance()
         tabAppearance.configureWithOpaqueBackground()
-        tabAppearance.backgroundColor = UIColor.black
+        tabAppearance.backgroundColor = bgColor
+        tabAppearance.shadowColor = UIColor.white.withAlphaComponent(0.08)
         UITabBar.appearance().standardAppearance = tabAppearance
         UITabBar.appearance().scrollEdgeAppearance = tabAppearance
 
         let navAppearance = UINavigationBarAppearance()
         navAppearance.configureWithOpaqueBackground()
-        navAppearance.backgroundColor = UIColor.black
+        navAppearance.backgroundColor = bgColor
+        navAppearance.shadowColor = .clear
         navAppearance.titleTextAttributes = [.foregroundColor: UIColor.white]
         navAppearance.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
         UINavigationBar.appearance().standardAppearance = navAppearance
@@ -25,70 +28,7 @@ struct Yigitzra1nApp: App {
     var body: some Scene {
         WindowGroup {
             VStack(spacing: 0) {
-                if state.otaNeedsRespring {
-                    HStack(spacing: 10) {
-                        Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
-                            .font(.title3)
-                            .foregroundColor(YGTheme.accent)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Patches applied")
-                                .font(.caption.weight(.semibold))
-                                .foregroundColor(YGTheme.primary)
-                            Text("Respring to finish applying system changes.")
-                                .font(.caption2)
-                                .foregroundColor(YGTheme.secondary)
-                        }
-                        Spacer(minLength: 6)
-                        Button("Respring") {
-                            state.otaNeedsRespring = false
-                            state.triggerRespring(withBackboard: false)
-                        }
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(.black)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(YGTheme.primary)
-                        .cornerRadius(8)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(YGTheme.card)
-                    .overlay(Rectangle().frame(height: 1).foregroundColor(YGTheme.border), alignment: .bottom)
-                } else if !state.pendingOtaPatches.isEmpty, state.otaZipAsset != nil {
-                    HStack(spacing: 10) {
-                        Image(systemName: "arrow.down.circle.fill")
-                            .font(.title3)
-                            .foregroundColor(YGTheme.accent)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("New patches available (\(state.pendingOtaPatches.count))")
-                                .font(.caption.weight(.semibold))
-                                .foregroundColor(YGTheme.primary)
-                            Text(state.isApplyingOta ? (state.otaStatusText ?? "Applying patches...") : "Would you like to apply the latest patches now?")
-                                .font(.caption2)
-                                .foregroundColor(YGTheme.secondary)
-                                .lineLimit(2)
-                        }
-                        Spacer(minLength: 6)
-                        if state.isApplyingOta {
-                            ProgressView()
-                                .tint(YGTheme.primary)
-                        } else {
-                            Button("Apply") {
-                                state.applyOtaPatch(patchId: "all")
-                            }
-                            .font(.caption.weight(.semibold))
-                            .foregroundColor(.black)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(YGTheme.primary)
-                            .cornerRadius(8)
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(YGTheme.card)
-                    .overlay(Rectangle().frame(height: 1).foregroundColor(YGTheme.border), alignment: .bottom)
-                }
+                topActionBanner
 
                 TabView {
                     FeaturesView()
@@ -99,6 +39,11 @@ struct Yigitzra1nApp: App {
                     WallpapersView()
                         .tabItem {
                             Label("Wallpapers", systemImage: "photo.stack")
+                        }
+
+                    DeviceView()
+                        .tabItem {
+                            Label("Device", systemImage: "cpu")
                         }
 
                     UpdatesView()
@@ -131,6 +76,7 @@ struct Yigitzra1nApp: App {
             }
             .alert("Update Installed", isPresented: $state.showRestartAlert) {
                 Button("Restart Now") {
+                    YGHaptics.impact(.medium)
                     state.restartAppNow()
                 }
                 Button("Later", role: .cancel) {}
@@ -138,5 +84,89 @@ struct Yigitzra1nApp: App {
                 Text("yigitzra1n \(state.pendingRestartVersion ?? "") has been installed. Restart the app now to apply the update?")
             }
         }
+    }
+
+    @ViewBuilder
+    private var topActionBanner: some View {
+        if let pending = state.pendingRestartVersion {
+            bannerStrip(
+                icon: "arrow.triangle.2.circlepath.circle.fill",
+                tint: YGTheme.accent,
+                title: "App update ready (\(pending))",
+                subtitle: "Restart yigitzra1n before applying OTA patches.",
+                buttonTitle: "Restart",
+                isBusy: false
+            ) {
+                YGHaptics.impact(.medium)
+                state.restartAppNow()
+            }
+        } else if state.otaNeedsRespring {
+            bannerStrip(
+                icon: "checkmark.circle.fill",
+                tint: YGTheme.accent,
+                title: "Patches applied",
+                subtitle: "Respring to finish applying system changes.",
+                buttonTitle: "Respring",
+                isBusy: false
+            ) {
+                YGHaptics.impact(.medium)
+                state.otaNeedsRespring = false
+                state.triggerRespring(withBackboard: false)
+            }
+        } else if !state.pendingOtaPatches.isEmpty, state.otaZipAsset != nil, !state.hasPendingAppUpdate {
+            bannerStrip(
+                icon: "arrow.down.circle.fill",
+                tint: YGTheme.accent,
+                title: "\(state.pendingOtaPatches.count) patch update(s) ready",
+                subtitle: state.isApplyingOta ? (state.otaStatusText ?? "Applying patches...") : "Install all latest system patches on-device.",
+                buttonTitle: "Install",
+                isBusy: state.isApplyingOta
+            ) {
+                YGHaptics.impact(.medium)
+                state.applyOtaPatch(patchId: "all")
+            }
+        }
+    }
+
+    private func bannerStrip(
+        icon: String,
+        tint: Color,
+        title: String,
+        subtitle: String,
+        buttonTitle: String,
+        isBusy: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.title3)
+                .foregroundColor(tint)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(YGTheme.primary)
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundColor(YGTheme.secondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 6)
+            if isBusy {
+                ProgressView()
+                    .tint(YGTheme.primary)
+            } else {
+                Button(buttonTitle, action: action)
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.black)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(YGTheme.primary)
+                    .cornerRadius(8)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(YGTheme.cardElevated)
+        .overlay(Rectangle().frame(height: 0.5).foregroundColor(YGTheme.border), alignment: .bottom)
     }
 }
