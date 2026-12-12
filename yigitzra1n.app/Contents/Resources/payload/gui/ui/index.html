@@ -12,7 +12,7 @@
     <header class="titlebar">
       <div class="tb-brand">
         <img class="tb-logo" src="/assets/logo.png" alt="yigitzra1n">
-        <span class="mono muted" id="app-ver">v4.0</span>
+        <span class="mono muted" id="app-ver">v3.0</span>
         <span class="mono muted" id="app-plat"></span>
       </div>
 
@@ -60,7 +60,7 @@
             <div class="cmd-row">
               <div class="cmd-info">
                 <strong>Prepare</strong>
-                <span>Download stock IPSWs and build iOS 16.7.16 kernel, DeviceTree, RamDisk and v4.0 RootFS (Cellular, Siri, ElleKit &amp; yigitzra1n.app).</span>
+                <span>Download stock IPSWs and build iOS 16.7.16 kernel, DeviceTree, RamDisk and RootFS.</span>
               </div>
               <div class="cmd-act">
                 <button type="button" class="btn btn-accent" data-run="prepare">Prepare</button>
@@ -94,14 +94,14 @@
             <div class="cmd-row">
               <div class="cmd-info">
                 <strong>Patch</strong>
-                <span>Apply versioned USB SSH patches (Cellular Voice/SMS/LTE, 4-mic VPV4, Siri mic, Jetsam, ElleKit/Filza auto-sign, 3.5mm audio &amp; PMU). Requires DFU + Boot afterward.</span>
+                <span>Apply versioned USB SSH patches (CS42L71 3.5mm audio, PMU, Thermal, Sileo dpkg, Photos fix). Requires reboot via DFU + Boot afterward to apply.</span>
                 <div class="inline-opts">
                   <label class="chk"><input type="checkbox" id="opt-rebuild"> Force rebuild</label>
                   <label class="chk"><input type="checkbox" id="opt-restore"> Restore backups</label>
                 </div>
               </div>
               <div class="cmd-act">
-                <button type="button" class="btn btn-secondary" data-run="patch">Patch</button>
+                <button type="button" class="btn" data-run="patch">Patch</button>
               </div>
             </div>
 

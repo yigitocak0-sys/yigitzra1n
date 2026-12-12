@@ -2,8 +2,6 @@ import SwiftUI
 
 struct UpdatesView: View {
     @EnvironmentObject var state: AppState
-    @State private var showInstalledPatches = false
-    @State private var showOlderReleases = false
 
     private var latestAppAsset: (release: GitHubRelease, asset: GitHubAsset)? {
         for rel in state.releases {
@@ -14,35 +12,20 @@ struct UpdatesView: View {
         return nil
     }
 
-    private var installedOtaPatches: [OtaPatchItem] {
-        guard let m = state.otaManifest else { return [] }
-        return m.patches.filter { !state.isPatchOutdated(id: $0.id, remoteVersion: $0.version) }
-    }
-
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    HStack(spacing: 12) {
-                        YGIconBadge(systemName: "sparkles", color: YGTheme.accent)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("yigitzra1n v\(YIGITZRA1N_APP_VERSION)")
-                                .font(.headline)
-                                .foregroundColor(YGTheme.primary)
-                            if let st = state.status {
-                                Text("\(st.deviceDisplayName) · \(st.board) · iOS \(st.iosVersion)")
-                                    .font(.caption.monospaced())
-                                    .foregroundColor(YGTheme.secondary)
-                            }
-                        }
-                        Spacer()
+                Section("Installed Version") {
+                    rowItem("yigitzra1n App", "v\(YIGITZRA1N_APP_VERSION)")
+                    if let st = state.status {
+                        rowItem("System", "iOS \(st.iosVersion) (\(st.buildVersion))")
+                        rowItem("Hardware", "\(st.productType) · \(st.board)")
                     }
-                    .padding(.vertical, 3)
-                    .listRowBackground(YGTheme.card)
+                }
 
+                Section {
                     if let pending = state.pendingRestartVersion {
                         Button {
-                            YGHaptics.impact(.medium)
                             state.restartAppNow()
                         } label: {
                             HStack {
@@ -57,7 +40,6 @@ struct UpdatesView: View {
                         .listRowBackground(YGTheme.primary)
                     } else if let pair = latestAppAsset, state.isUpdateAvailable(release: pair.release, asset: pair.asset) {
                         Button {
-                            YGHaptics.impact(.medium)
                             state.performSelfUpdate(release: pair.release, asset: pair.asset, auto: false)
                         } label: {
                             HStack {
@@ -80,31 +62,36 @@ struct UpdatesView: View {
                         HStack(spacing: 10) {
                             Image(systemName: "checkmark.circle.fill")
                                 .foregroundColor(YGTheme.accent)
-                            Text("App is up to date (v\(YIGITZRA1N_APP_VERSION))")
+                            Text("Up to date (v\(YIGITZRA1N_APP_VERSION))")
                                 .font(.subheadline)
                                 .foregroundColor(YGTheme.primary)
                         }
                         .listRowBackground(YGTheme.card)
                     }
+
+                    Button {
+                        state.loadReleases()
+                    } label: {
+                        HStack {
+                            Label("Check GitHub Releases", systemImage: "arrow.clockwise")
+                                .foregroundColor(YGTheme.primary)
+                            Spacer()
+                            if state.isLoadingReleases {
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(state.isLoadingReleases)
+                    .listRowBackground(YGTheme.card)
                 } header: {
-                    Text("yigitzra1n App")
+                    Text("Auto-Update")
+                } footer: {
+                    Text("yigitzra1n checks for new app updates on launch and asks before restarting after an update is installed.")
                 }
 
                 Section {
-                    if state.hasPendingAppUpdate {
-                        HStack(spacing: 10) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundColor(YGTheme.warn)
-                            Text(state.pendingRestartVersion != nil
-                                 ? "Restart yigitzra1n.app above before applying the latest OTA patches."
-                                 : "Update and restart yigitzra1n.app first so the helper supports all latest OTA patches.")
-                                .font(.footnote)
-                                .foregroundColor(YGTheme.primary)
-                        }
-                        .listRowBackground(YGTheme.card)
-                    } else if state.otaNeedsRespring {
+                    if state.otaNeedsRespring {
                         Button {
-                            YGHaptics.impact(.medium)
                             state.otaNeedsRespring = false
                             state.triggerRespring(withBackboard: false)
                         } label: {
@@ -120,7 +107,6 @@ struct UpdatesView: View {
                         .listRowBackground(YGTheme.primary)
                     } else if !state.pendingOtaPatches.isEmpty, state.otaZipAsset != nil {
                         Button {
-                            YGHaptics.impact(.medium)
                             state.applyOtaPatch(patchId: "all")
                         } label: {
                             HStack {
@@ -145,17 +131,6 @@ struct UpdatesView: View {
                                 .foregroundColor(YGTheme.accent)
                             Text("All on-device OTA patches are up to date")
                                 .font(.subheadline)
-                                .foregroundColor(YGTheme.primary)
-                        }
-                        .listRowBackground(YGTheme.card)
-                    }
-
-                    if state.otaNeedsReboot {
-                        HStack(spacing: 8) {
-                            Image(systemName: "power.circle.fill")
-                                .foregroundColor(YGTheme.warn)
-                            Text("Full reboot (Power off -> DFU -> Boot) is recommended so Jetsam/system limits take full effect.")
-                                .font(.footnote)
                                 .foregroundColor(YGTheme.primary)
                         }
                         .listRowBackground(YGTheme.card)
@@ -187,73 +162,124 @@ struct UpdatesView: View {
                         .listRowBackground(YGTheme.card)
                     }
 
-                    if !state.pendingOtaPatches.isEmpty {
-                        ForEach(state.pendingOtaPatches) { p in
-                            otaPatchRow(p, isOutdated: true)
-                        }
-                    }
-
-                    if !installedOtaPatches.isEmpty {
-                        DisclosureGroup(isExpanded: $showInstalledPatches) {
-                            ForEach(installedOtaPatches) { p in
-                                otaPatchRow(p, isOutdated: false)
-                            }
-
-                            if state.otaZipAsset != nil {
-                                Button {
-                                    YGHaptics.impact(.medium)
-                                    state.applyOtaPatch(patchId: "force-all")
-                                } label: {
-                                    HStack {
-                                        Label("Force Re-Patch All OTA Patches", systemImage: "arrow.clockwise.circle")
-                                            .font(.subheadline)
-                                            .foregroundColor(YGTheme.primary)
-                                        Spacer()
-                                        if state.isApplyingOta {
-                                            ProgressView()
-                                        }
-                                    }
-                                }
-                                .disabled(state.isApplyingOta || state.hasPendingAppUpdate)
-                            }
-                        } label: {
+                    if let manifest = state.otaManifest {
+                        ForEach(manifest.patches) { p in
+                            let cur = state.installedPatchVersion(for: p.id)
+                            let outdated = state.isPatchOutdated(id: p.id, remoteVersion: p.version)
                             HStack(spacing: 10) {
-                                YGIconBadge(systemName: "checkmark.shield.fill", color: YGTheme.accent)
-                                Text("Installed OTA Patches (\(installedOtaPatches.count))")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundColor(YGTheme.primary)
-                            }
-                        }
-                        .listRowBackground(YGTheme.card)
-                    }
-
-                    if let desktopList = state.otaManifest?.desktopOnly, !desktopList.isEmpty {
-                        ForEach(desktopList) { dp in
-                            let cur = state.installedPatchVersion(for: dp.id)
-                            let outdated = state.isPatchOutdated(id: dp.id, remoteVersion: dp.version)
-                            HStack(spacing: 10) {
-                                YGIconBadge(systemName: "desktopcomputer", color: outdated ? YGTheme.warn : YGTheme.secondary)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(dp.title)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(p.title)
                                         .font(.subheadline.weight(.medium))
                                         .foregroundColor(YGTheme.primary)
-                                    Text(dp.note)
-                                        .font(.caption2)
+                                    Text(p.summary)
+                                        .font(.caption)
                                         .foregroundColor(YGTheme.secondary)
-                                    Text(cur.isEmpty ? "Not installed (target v\(dp.version))" : (outdated ? "v\(cur) -> v\(dp.version)" : "v\(cur)"))
+                                    Text(cur.isEmpty ? "Not recorded -> v\(p.version)" : (outdated ? "v\(cur) -> v\(p.version)" : "v\(cur)"))
                                         .font(.caption2.monospaced())
-                                        .foregroundColor(outdated ? YGTheme.warn : YGTheme.secondary)
+                                        .foregroundColor(outdated ? YGTheme.primary : YGTheme.secondary)
                                 }
-                                Spacer(minLength: 6)
-                                if !outdated {
+                                Spacer(minLength: 8)
+                                if state.otaZipAsset != nil {
+                                    if outdated {
+                                        Button("Install") {
+                                            state.applyOtaPatch(patchId: p.id)
+                                        }
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundColor(.black)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(YGTheme.primary)
+                                        .cornerRadius(8)
+                                        .buttonStyle(.plain)
+                                        .disabled(state.isApplyingOta)
+                                    } else {
+                                        Button("Re-apply") {
+                                            state.applyOtaPatch(patchId: p.id)
+                                        }
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundColor(YGTheme.primary)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 5)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 7)
+                                                .stroke(YGTheme.border, lineWidth: 1)
+                                        )
+                                        .buttonStyle(.plain)
+                                        .disabled(state.isApplyingOta)
+                                    }
+                                } else if !outdated {
                                     Image(systemName: "checkmark.circle.fill")
                                         .foregroundColor(YGTheme.accent)
                                 }
                             }
-                            .padding(.vertical, 2)
+                            .padding(.vertical, 3)
                             .listRowBackground(YGTheme.card)
                         }
-                    } else if state.otaManifest == nil && state.isLoadingOta {
+
+                        if state.otaZipAsset != nil {
+                            Button {
+                                state.applyOtaPatch(patchId: "force-all")
+                            } label: {
+                                HStack {
+                                    Label("Force Re-Patch All OTA Patches", systemImage: "arrow.clockwise.circle")
+                                        .foregroundColor(YGTheme.primary)
+                                    Spacer()
+                                    if state.isApplyingOta {
+                                        ProgressView()
+                                    }
+                                }
+                            }
+                            .disabled(state.isApplyingOta)
+                            .listRowBackground(YGTheme.card)
+                        }
+
+                        Button {
+                            state.refreshStatus()
+                            state.loadReleases()
+                        } label: {
+                            HStack {
+                                Label("Check for Patches", systemImage: "arrow.clockwise")
+                                    .foregroundColor(YGTheme.primary)
+                                Spacer()
+                                if state.isLoadingOta || state.isLoadingReleases {
+                                    ProgressView()
+                                }
+                            }
+                        }
+                        .disabled(state.isLoadingOta || state.isLoadingReleases)
+                        .listRowBackground(YGTheme.card)
+
+                        if let desktopList = manifest.desktopOnly, !desktopList.isEmpty {
+                            ForEach(desktopList) { dp in
+                                let cur = state.installedPatchVersion(for: dp.id)
+                                let outdated = state.isPatchOutdated(id: dp.id, remoteVersion: dp.version)
+                                HStack(spacing: 10) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(dp.title)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundColor(YGTheme.primary)
+                                        Text(dp.note)
+                                            .font(.caption)
+                                            .foregroundColor(YGTheme.secondary)
+                                        Text(cur.isEmpty ? "Not installed (target v\(dp.version))" : (outdated ? "v\(cur) -> v\(dp.version)" : "v\(cur)"))
+                                            .font(.caption2.monospaced())
+                                            .foregroundColor(YGTheme.secondary)
+                                    }
+                                    Spacer(minLength: 8)
+                                    if outdated {
+                                        Label("Mac/Linux", systemImage: "desktopcomputer")
+                                            .font(.caption2.monospaced())
+                                            .foregroundColor(YGTheme.secondary)
+                                    } else {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundColor(YGTheme.accent)
+                                    }
+                                }
+                                .padding(.vertical, 3)
+                                .listRowBackground(YGTheme.card)
+                            }
+                        }
+                    } else if state.isLoadingOta {
                         HStack(spacing: 10) {
                             ProgressView()
                             Text("Loading OTA patch catalog...")
@@ -261,8 +287,8 @@ struct UpdatesView: View {
                                 .foregroundColor(YGTheme.secondary)
                         }
                         .listRowBackground(YGTheme.card)
-                    } else if state.otaManifest == nil {
-                        Text("Pull down to check GitHub Releases for OTA patches.")
+                    } else {
+                        Text("No OTA patch catalog published on GitHub Releases yet. Tap Check GitHub Releases above to refresh.")
                             .font(.footnote)
                             .foregroundColor(YGTheme.secondary)
                             .listRowBackground(YGTheme.card)
@@ -270,7 +296,7 @@ struct UpdatesView: View {
                 } header: {
                     Text("System Patches (OTA)")
                 } footer: {
-                    Text("Daemon, baseband, audio, Siri and tweak patches install directly on-device. Kernel and IPSW patches require yigitzra1n patch on Mac or Linux followed by DFU + Boot.")
+                    Text("Install daemon, tweak, and system patches directly on-device without a computer. Kernel and IPSW-derived patches (such as the 3.5mm audio & PMU fix) require running yigitzra1n patch on Mac or Linux, followed by a full reboot (Power off -> DFU -> Boot) to take effect.")
                 }
 
                 if let err = state.releasesError {
@@ -286,21 +312,47 @@ struct UpdatesView: View {
                     }
                 }
 
-                if !state.releases.isEmpty {
-                    Section("Release Notes") {
-                        if let latest = state.releases.first {
-                            releaseBlock(latest)
+                if let banner = state.infoBanner {
+                    Section {
+                        HStack(spacing: 10) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundColor(YGTheme.accent)
+                            Text(banner)
+                                .font(.footnote)
+                                .foregroundColor(YGTheme.primary)
                         }
-                        if state.releases.count > 1 {
-                            DisclosureGroup(isExpanded: $showOlderReleases) {
-                                ForEach(Array(state.releases.dropFirst())) { rel in
-                                    releaseBlock(rel)
+                        .listRowBackground(YGTheme.card)
+                    }
+                }
+
+                Section("Release Notes") {
+                    if state.releases.isEmpty && !state.isLoadingReleases {
+                        Text("Release notes not loaded yet.")
+                            .font(.footnote)
+                            .foregroundColor(YGTheme.secondary)
+                            .listRowBackground(YGTheme.card)
+                    } else {
+                        ForEach(state.releases) { rel in
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text(rel.tagName)
+                                        .font(.headline.monospaced())
+                                        .foregroundColor(YGTheme.primary)
+                                    Spacer()
+                                    if let dt = rel.publishedAt {
+                                        Text(String(dt.prefix(10)))
+                                            .font(.caption.monospaced())
+                                            .foregroundColor(YGTheme.secondary)
+                                    }
                                 }
-                            } label: {
-                                Text("Previous Releases (\(state.releases.count - 1))")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundColor(YGTheme.secondary)
+                                if let body = rel.body, !body.isEmpty {
+                                    Text(cleanReleaseBody(body))
+                                        .font(.caption)
+                                        .foregroundColor(YGTheme.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
                             }
+                            .padding(.vertical, 6)
                             .listRowBackground(YGTheme.card)
                         }
                     }
@@ -309,28 +361,6 @@ struct UpdatesView: View {
             .scrollContentBackground(.hidden)
             .background(YGTheme.bg)
             .navigationTitle("Updates")
-            .navigationBarTitleDisplayMode(.inline)
-            .refreshable {
-                state.refreshStatus()
-                state.loadReleases()
-            }
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        YGHaptics.impact(.light)
-                        state.refreshStatus()
-                        state.loadReleases()
-                    } label: {
-                        if state.isLoadingReleases || state.isLoadingOta {
-                            ProgressView()
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                                .foregroundColor(YGTheme.secondary)
-                        }
-                    }
-                    .disabled(state.isLoadingReleases || state.isLoadingOta)
-                }
-            }
             .onAppear {
                 if state.releases.isEmpty {
                     state.loadReleases()
@@ -339,81 +369,15 @@ struct UpdatesView: View {
         }
     }
 
-    private func otaPatchRow(_ p: OtaPatchItem, isOutdated: Bool) -> some View {
-        let cur = state.installedPatchVersion(for: p.id)
-        return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(p.title)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundColor(YGTheme.primary)
-                Text(p.summary)
-                    .font(.caption2)
-                    .foregroundColor(YGTheme.secondary)
-                Text(cur.isEmpty ? "New -> v\(p.version)" : (isOutdated ? "v\(cur) -> v\(p.version)" : "v\(cur)"))
-                    .font(.caption2.monospaced())
-                    .foregroundColor(isOutdated ? YGTheme.accent : YGTheme.secondary)
-            }
-            Spacer(minLength: 8)
-            if state.otaZipAsset != nil {
-                if isOutdated {
-                    Button("Install") {
-                        YGHaptics.impact(.medium)
-                        state.applyOtaPatch(patchId: p.id)
-                    }
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(.black)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(YGTheme.primary)
-                    .cornerRadius(8)
-                    .buttonStyle(.plain)
-                    .disabled(state.isApplyingOta || state.hasPendingAppUpdate)
-                } else {
-                    Button("Re-apply") {
-                        YGHaptics.impact(.light)
-                        state.applyOtaPatch(patchId: p.id)
-                    }
-                    .font(.caption2.weight(.medium))
-                    .foregroundColor(YGTheme.primary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7)
-                            .stroke(YGTheme.border, lineWidth: 1)
-                    )
-                    .buttonStyle(.plain)
-                    .disabled(state.isApplyingOta || state.hasPendingAppUpdate)
-                }
-            } else if !isOutdated {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundColor(YGTheme.accent)
-            }
+    private func rowItem(_ k: String, _ v: String) -> some View {
+        HStack {
+            Text(k)
+                .foregroundColor(YGTheme.secondary)
+            Spacer()
+            Text(v)
+                .font(.system(.subheadline, design: .monospaced))
+                .foregroundColor(YGTheme.primary)
         }
-        .padding(.vertical, 3)
-        .listRowBackground(YGTheme.card)
-    }
-
-    private func releaseBlock(_ rel: GitHubRelease) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(rel.tagName)
-                    .font(.headline.monospaced())
-                    .foregroundColor(YGTheme.primary)
-                Spacer()
-                if let dt = rel.publishedAt {
-                    Text(String(dt.prefix(10)))
-                        .font(.caption.monospaced())
-                        .foregroundColor(YGTheme.secondary)
-                }
-            }
-            if let body = rel.body, !body.isEmpty {
-                Text(cleanReleaseBody(body))
-                    .font(.caption)
-                    .foregroundColor(YGTheme.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(.vertical, 4)
         .listRowBackground(YGTheme.card)
     }
 

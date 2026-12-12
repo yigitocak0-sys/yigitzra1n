@@ -17,7 +17,6 @@ struct WallpapersView: View {
             List {
                 Section {
                     Button {
-                        YGHaptics.impact(.light)
                         showPicker = true
                     } label: {
                         HStack {
@@ -56,40 +55,21 @@ struct WallpapersView: View {
                 }
 
                 if let pb = state.status?.posterboard {
-                    Section("Overview") {
-                        HStack(spacing: 0) {
-                            statTile("Collections", "\(pb.collectionsCount)")
-                            tileDivider
-                            statTile("Photos", "\(pb.photosCount)")
-                            tileDivider
-                            statTile("Mercury", "\(pb.mercuryCount)")
-                            tileDivider
-                            statTile("Cache", "\(pb.galleryCacheFiles)")
-                        }
-                        .padding(.vertical, 4)
-                        .listRowBackground(YGTheme.card)
-
-                        HStack(spacing: 11) {
-                            YGIconBadge(systemName: "folder.fill", color: pb.found ? YGTheme.accent : YGTheme.warn)
-                            Text("PosterBoard Store")
-                                .font(.subheadline)
-                                .foregroundColor(YGTheme.secondary)
-                            Spacer()
-                            Text(pb.found ? "Ready (v59)" : "Not Found")
-                                .font(.system(.subheadline, design: .monospaced))
-                                .foregroundColor(pb.found ? YGTheme.primary : YGTheme.warn)
-                        }
-                        .listRowBackground(YGTheme.card)
+                    Section("Status") {
+                        rowMetric("PosterBoard Container", pb.found ? "Found (v59)" : "Not Found")
+                        rowMetric("Collections", "\(pb.collectionsCount)")
+                        rowMetric("Photos", "\(pb.photosCount)")
+                        rowMetric("Mercury", "\(pb.mercuryCount)")
+                        rowMetric("Gallery Cache", "\(pb.galleryCacheFiles) files")
                     }
 
                     if !pb.installedDescriptors.isEmpty {
-                        Section {
+                        Section("Installed Descriptors (\(pb.installedDescriptors.count))") {
                             ForEach(pb.installedDescriptors) { item in
-                                HStack(spacing: 10) {
-                                    YGIconBadge(systemName: "photo.fill", color: YGTheme.indigo)
-                                    VStack(alignment: .leading, spacing: 2) {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 3) {
                                         Text(item.shortExt)
-                                            .font(.subheadline.weight(.medium))
+                                            .font(.subheadline.weight(.semibold))
                                             .foregroundColor(YGTheme.primary)
                                         Text(item.uuid)
                                             .font(.system(size: 11, design: .monospaced))
@@ -101,50 +81,44 @@ struct WallpapersView: View {
                                     Text("\(item.sizeKb) KB")
                                         .font(.caption.monospacedDigit())
                                         .foregroundColor(YGTheme.secondary)
-                                }
-                                .padding(.vertical, 2)
-                                .listRowBackground(YGTheme.card)
-                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                     Button(role: .destructive) {
-                                        YGHaptics.notify(.warning)
                                         deleteDescriptor(item)
                                     } label: {
-                                        Label("Delete", systemImage: "trash")
+                                        Image(systemName: "trash")
+                                            .foregroundColor(YGTheme.danger)
                                     }
+                                    .buttonStyle(.borderless)
                                 }
+                                .listRowBackground(YGTheme.card)
                             }
-                        } header: {
-                            Text("Installed Descriptors (\(pb.installedDescriptors.count))")
-                        } footer: {
-                            Text("Swipe left on a descriptor to delete it.")
                         }
                     }
                 }
 
                 Section("Maintenance & Reset") {
                     Button {
-                        YGHaptics.impact(.light)
                         runReset(mode: "gallery")
                     } label: {
-                        YGRowLabel("Refresh Gallery Cache", icon: "arrow.triangle.2.circlepath", color: YGTheme.blue)
+                        Label("Refresh Gallery Cache", systemImage: "arrow.triangle.2.circlepath")
+                            .foregroundColor(YGTheme.primary)
                     }
                     .listRowBackground(YGTheme.card)
 
                     Button(role: .destructive) {
-                        YGHaptics.notify(.warning)
                         pendingResetMode = "collections"
                         showResetConfirm = true
                     } label: {
-                        YGRowLabel("Clear Collection Descriptors", icon: "trash.fill", color: YGTheme.danger)
+                        Label("Clear Collection Descriptors", systemImage: "trash")
+                            .foregroundColor(YGTheme.danger)
                     }
                     .listRowBackground(YGTheme.card)
 
                     Button(role: .destructive) {
-                        YGHaptics.notify(.warning)
                         pendingResetMode = "all"
                         showResetConfirm = true
                     } label: {
-                        YGRowLabel("Clear All Custom Wallpapers", icon: "xmark.bin.fill", color: YGTheme.danger)
+                        Label("Clear All Custom Wallpapers", systemImage: "xmark.bin")
+                            .foregroundColor(YGTheme.danger)
                     }
                     .listRowBackground(YGTheme.card)
                 }
@@ -152,14 +126,9 @@ struct WallpapersView: View {
             .scrollContentBackground(.hidden)
             .background(YGTheme.bg)
             .navigationTitle("Wallpapers")
-            .navigationBarTitleDisplayMode(.inline)
-            .refreshable {
-                state.refreshStatus()
-            }
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
-                        YGHaptics.impact(.light)
                         state.refreshStatus()
                     } label: {
                         Image(systemName: "arrow.clockwise")
@@ -199,22 +168,16 @@ struct WallpapersView: View {
         }
     }
 
-    private var tileDivider: some View {
-        Rectangle()
-            .fill(YGTheme.border)
-            .frame(width: 0.5, height: 26)
-    }
-
-    private func statTile(_ label: String, _ value: String) -> some View {
-        VStack(spacing: 2) {
-            Text(value)
-                .font(.system(.headline, design: .monospaced))
-                .foregroundColor(YGTheme.primary)
-            Text(label)
-                .font(.caption2)
+    private func rowMetric(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title)
                 .foregroundColor(YGTheme.secondary)
+            Spacer()
+            Text(value)
+                .font(.system(.subheadline, design: .monospaced))
+                .foregroundColor(YGTheme.primary)
         }
-        .frame(maxWidth: .infinity)
+        .listRowBackground(YGTheme.card)
     }
 
     private func handleFileSelection(_ result: Result<[URL], Error>) {
@@ -256,7 +219,6 @@ struct WallpapersView: View {
                 }
                 try? FileManager.default.removeItem(atPath: path)
                 if res.ok {
-                    YGHaptics.notify(.success)
                     let cnt = res.installedCount ?? 0
                     self.feedback = cnt > 0
                         ? "Installed \(cnt) wallpaper(s) and refreshed PosterBoard."
@@ -264,7 +226,6 @@ struct WallpapersView: View {
                     self.isError = false
                     self.state.refreshStatus()
                 } else {
-                    YGHaptics.notify(.error)
                     self.feedback = res.error ?? "Installation failed"
                     self.isError = true
                 }
@@ -279,12 +240,10 @@ struct WallpapersView: View {
             DispatchQueue.main.async {
                 self.isWorking = false
                 if res.ok {
-                    YGHaptics.notify(.success)
                     self.feedback = "Descriptor deleted."
                     self.isError = false
                     self.state.refreshStatus()
                 } else {
-                    YGHaptics.notify(.error)
                     self.feedback = res.error ?? "Failed to delete"
                     self.isError = true
                 }
@@ -299,12 +258,10 @@ struct WallpapersView: View {
             DispatchQueue.main.async {
                 self.isWorking = false
                 if res.ok {
-                    YGHaptics.notify(.success)
                     self.feedback = "PosterBoard refreshed."
                     self.isError = false
                     self.state.refreshStatus()
                 } else {
-                    YGHaptics.notify(.error)
                     self.feedback = res.error ?? "Operation failed"
                     self.isError = true
                 }

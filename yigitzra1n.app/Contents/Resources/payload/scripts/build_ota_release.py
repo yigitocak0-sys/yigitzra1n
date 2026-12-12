@@ -54,7 +54,7 @@ def build_extra_ota_binaries(root: Path, sdk: Path, clang: Path, out_dir: Path) 
     )
     subprocess.run(
         [
-            "codesign", "-f", "-s", "-", "--pagesize", "4096",
+            "codesign", "-f", "-s", "-",
             "--entitlements", str(root / "entitlements/sn2400_charger_daemon.entitlements.plist"),
             str(charger_bin),
         ],
@@ -80,7 +80,7 @@ def build_extra_ota_binaries(root: Path, sdk: Path, clang: Path, out_dir: Path) 
         check=True,
         env=env,
     )
-    subprocess.run(["codesign", "-f", "-s", "-", "--pagesize", "4096", str(photos_dylib)], check=True)
+    subprocess.run(["codesign", "-f", "-s", "-", str(photos_dylib)], check=True)
     os.chmod(photos_dylib, 0o755)
 
     notes_dylib = out_dir / "libn71m_notesfix.dylib"
@@ -101,56 +101,13 @@ def build_extra_ota_binaries(root: Path, sdk: Path, clang: Path, out_dir: Path) 
         check=True,
         env=env,
     )
-    subprocess.run(["codesign", "-f", "-s", "-", "--pagesize", "4096", str(notes_dylib)], check=True)
+    subprocess.run(["codesign", "-f", "-s", "-", str(notes_dylib)], check=True)
     os.chmod(notes_dylib, 0o755)
-
-    bbvoice_dylib = out_dir / "libn71m_bbvoice.dylib"
-    print("[+] Building libn71m_bbvoice.dylib (arm64-apple-ios15.0)...")
-    subprocess.run(
-        [
-            str(clang),
-            "-isysroot", str(sdk),
-            "-target", "arm64-apple-ios15.0",
-            "-O2", "-Wall", "-Wextra",
-            "-dynamiclib",
-            "-Wl,-no_warn_inits",
-            "-install_name", "/usr/lib/libn71m_bbvoice.dylib",
-            str(root / "src/libn71m_bbvoice.c"),
-            "-o", str(bbvoice_dylib),
-        ],
-        check=True,
-        env=env,
-    )
-    subprocess.run(["codesign", "-f", "-s", "-", "--pagesize", "4096", str(bbvoice_dylib)], check=True)
-    os.chmod(bbvoice_dylib, 0o755)
-
-    vpfix_dylib = out_dir / "libn71m_vpfix.dylib"
-    print("[+] Building libn71m_vpfix.dylib (arm64-apple-ios15.0)...")
-    subprocess.run(
-        [
-            str(clang),
-            "-isysroot", str(sdk),
-            "-target", "arm64-apple-ios15.0",
-            "-O2", "-Wall", "-Wextra",
-            "-dynamiclib",
-            "-framework", "CoreFoundation",
-            "-Wl,-no_warn_inits",
-            "-install_name", "/usr/lib/libn71m_vpfix.dylib",
-            str(root / "src/libn71m_vpfix.c"),
-            "-o", str(vpfix_dylib),
-        ],
-        check=True,
-        env=env,
-    )
-    subprocess.run(["codesign", "-f", "-s", "-", "--pagesize", "4096", str(vpfix_dylib)], check=True)
-    os.chmod(vpfix_dylib, 0o755)
 
     return {
         "sn2400_charger_daemon": charger_bin,
         "libn71m_photosposterfix.dylib": photos_dylib,
         "libn71m_notesfix.dylib": notes_dylib,
-        "libn71m_bbvoice.dylib": bbvoice_dylib,
-        "libn71m_vpfix.dylib": vpfix_dylib,
     }
 
 
@@ -205,8 +162,6 @@ def main() -> None:
             "files/libyigitzra1n_sb.dylib": sb_src,
             "files/libn71m_photosposterfix.dylib": extras["libn71m_photosposterfix.dylib"],
             "files/libn71m_notesfix.dylib": extras["libn71m_notesfix.dylib"],
-            "files/libn71m_bbvoice.dylib": extras["libn71m_bbvoice.dylib"],
-            "files/libn71m_vpfix.dylib": extras["libn71m_vpfix.dylib"],
         }
 
         patches_list = [
@@ -231,7 +186,7 @@ def main() -> None:
                 "id": "sshd_launcher",
                 "version": pv["sshd_launcher"],
                 "title": "SSH, Boot & ElleKit Tweak Launcher",
-                "summary": "gmr v7.3 helper trust, dpkg self-heal, automatic Sileo app/tweak 4KB CS_ADHOC + DER re-signing hook & ElleKit tweak injection on boot.",
+                "summary": "gmr v7 helper trust, dpkg self-heal & automatic ElleKit tweak injection on boot (activates installed tweaks immediately).",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [
@@ -242,7 +197,7 @@ def main() -> None:
                         "sha256": sha256_file(ota_files["files/ios16_sshd_launcher"]),
                     }
                 ],
-                "actions": ["fix_jb_apps", "activate_ellekit"],
+                "actions": ["activate_ellekit"],
             },
             {
                 "id": "sb_tweak",
@@ -314,60 +269,6 @@ def main() -> None:
                 "requires_reboot": False,
                 "files": [],
                 "actions": ["repair_dpkg"],
-            },
-            {
-                "id": "bbvoice_fix",
-                "version": pv["bbvoice_fix"],
-                "title": "Cellular Voice, SMS & LTE Data Fix",
-                "summary": "Installs libn71m_bbvoice.dylib into CommCenter (Mav13 D20/J128 hybrid) and cleans incompatible 15.8.8 carrier overrides so calls, SMS and LTE mobile data work together.",
-                "requires_respring": False,
-                "requires_reboot": False,
-                "files": [
-                    {
-                        "src": "files/libn71m_bbvoice.dylib",
-                        "dst": "/usr/lib/libn71m_bbvoice.dylib",
-                        "mode": "0755",
-                        "sha256": sha256_file(ota_files["files/libn71m_bbvoice.dylib"]),
-                    }
-                ],
-                "actions": ["patch_commcenter_bbvoice"],
-            },
-            {
-                "id": "vp_audio_fix",
-                "version": pv["vp_audio_fix"],
-                "title": "Call Microphone Gain & VoiceProcessorV4 Fix",
-                "summary": "Installs libn71m_vpfix.dylib into mediaserverd and generates d20-* VPV4/AU tuning plists so call microphone volume, 4-mic beamforming and echo cancellation work properly.",
-                "requires_respring": False,
-                "requires_reboot": False,
-                "files": [
-                    {
-                        "src": "files/libn71m_vpfix.dylib",
-                        "dst": "/usr/lib/libn71m_vpfix.dylib",
-                        "mode": "0755",
-                        "sha256": sha256_file(ota_files["files/libn71m_vpfix.dylib"]),
-                    }
-                ],
-                "actions": ["patch_mediaserverd_vpfix"],
-            },
-            {
-                "id": "siri_mic_fix",
-                "version": pv["siri_mic_fix"],
-                "title": "Siri & Keyboard Dictation Built-In Mic Fix",
-                "summary": "Patches VirtualAudio.plugin so CS42L71 codec microphone power ('iend') activates for SpeechDetection (vspd), fixing built-in mic Siri and Dictation with zero idle battery drain.",
-                "requires_respring": False,
-                "requires_reboot": False,
-                "files": [],
-                "actions": ["patch_virtualaudio_vspd"],
-            },
-            {
-                "id": "jetsam_stability",
-                "version": pv["jetsam_stability"],
-                "title": "2 GB RAM Jetsam Stability Tuning",
-                "summary": "Raises tight per-process Jetsam limits for TrustedPeersHelper, lock screen poster extensions, accessoryupdaterd, CommCenter, mediaserverd and corespeechd.",
-                "requires_respring": False,
-                "requires_reboot": True,
-                "files": [],
-                "actions": ["patch_jetsam_stability"],
             },
         ]
 

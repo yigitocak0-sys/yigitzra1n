@@ -14,11 +14,11 @@
 		</data>
 		<key>Resources/payload/README.md</key>
 		<data>
-		yoHrYpV3qZ8Qujdo7G41gBO2SLw=
+		syZ936Yib003zedSogYu5kgsbYk=
 		</data>
 		<key>Resources/payload/VERSION</key>
 		<data>
-		BVcE/D9xRMpbWnkymIOJNkQyxlM=
+		yh5KToMsG5H4rTsAIi60Wuq68e4=
 		</data>
 		<key>Resources/payload/config/firmware_urls.env</key>
 		<data>
@@ -46,7 +46,7 @@
 		</data>
 		<key>Resources/payload/gui/ui/app.js</key>
 		<data>
-		xis3mpA6eUS+Yqprsj9pKoeST68=
+		86L5tbFFgot/eRyTTp1i9Bz3xEw=
 		</data>
 		<key>Resources/payload/gui/ui/icon.png</key>
 		<data>
@@ -54,7 +54,7 @@
 		</data>
 		<key>Resources/payload/gui/ui/index.html</key>
 		<data>
-		lhr1Spray/SS/cah118waEcb/wY=
+		p4cRhQKaLRf/J4GI016k9yqS9JA=
 		</data>
 		<key>Resources/payload/gui/ui/iphone6s.png</key>
 		<data>
@@ -66,7 +66,7 @@
 		</data>
 		<key>Resources/payload/gui/ui/style.css</key>
 		<data>
-		8NhM/RDFePICmslkdXTonguFVpU=
+		NL9nAHMpgTLlI4BrLgxmAvLd3ZE=
 		</data>
 		<key>Resources/payload/scripts/00_check_env.sh</key>
 		<data>
@@ -94,11 +94,11 @@
 		</data>
 		<key>Resources/payload/scripts/06_build_rootfs.sh</key>
 		<data>
-		HRBWgqR/2gmH8E4RFXVE5UGIvEw=
+		vxf15HCna0MQTKSjbZaLPumPIzc=
 		</data>
 		<key>Resources/payload/scripts/build_all.sh</key>
 		<data>
-		On3ABViHfQ7unrnEaER5GXsFrTI=
+		PkhZgMmjOH0ZUt6Mc7dv4G0xpOk=
 		</data>
 		<key>Resources/payload/scripts/build_health_support.py</key>
 		<data>
@@ -106,7 +106,7 @@
 		</data>
 		<key>Resources/payload/scripts/build_ota_release.py</key>
 		<data>
-		0L29K8nyUp6ojdQGuSxQskMFz20=
+		XYPgJK1yiTjYiBto7BFL6zik40s=
 		</data>
 		<key>Resources/payload/scripts/build_statusbar_overrides.py</key>
 		<data>
@@ -118,7 +118,7 @@
 		</data>
 		<key>Resources/payload/scripts/build_yigitzra1n_app.py</key>
 		<data>
-		c2EgUrl8YErgh49N/qpY8fBkcvk=
+		Eb2Rz3/Q8HVv/Lm1jIVgSYOzkHo=
 		</data>
 		<key>Resources/payload/scripts/cs42l71_symbol_map.json</key>
 		<data>
@@ -136,10 +136,6 @@
 		<data>
 		a9QdloQCaPiGDCy2W4iZT4uVEpI=
 		</data>
-		<key>Resources/payload/scripts/gen_vpv4_d20_tunings.py</key>
-		<data>
-		lFlxWWJci3EcZc30hz612gZfB7Y=
-		</data>
 		<key>Resources/payload/scripts/gui_bridge.py</key>
 		<data>
 		DC17ndUcRgfcT+LEeuWw6s8wRCc=
@@ -154,7 +150,7 @@
 		</data>
 		<key>Resources/payload/scripts/linux_build_rootfs.py</key>
 		<data>
-		OkKayduxnf/JaOb3PTUFQBIBcCQ=
+		cITm8GhCTE/lsrQR5h7GrvUYL2w=
 		</data>
 		<key>Resources/payload/scripts/panic_tools.py</key>
 		<data>
@@ -168,25 +164,17 @@
 		<data>
 		bTRwbewPNbH7RXbfbd4ZedozVN0=
 		</data>
-		<key>Resources/payload/scripts/patch_jetsam_stability.py</key>
-		<data>
-		skik139utza691UM2tMZTHOs3hE=
-		</data>
 		<key>Resources/payload/scripts/patch_locationd.py</key>
 		<data>
 		NFbw0qMgj6HSaAP/5k7JVoEOz8w=
 		</data>
 		<key>Resources/payload/scripts/patch_pmu.py</key>
 		<data>
-		g9qylRFMfxuxktt+mtIO6byrhAw=
+		bgVUY1aFf/PT/fUvfuPJ0V80f9M=
 		</data>
 		<key>Resources/payload/scripts/patch_thermal_plist.py</key>
 		<data>
 		8O6v3jTlFWMZ8Q3+aQHzqJv7CL0=
-		</data>
-		<key>Resources/payload/scripts/patch_virtualaudio_vspd.py</key>
-		<data>
-		JEn4tMKy6Xw/Lvl6WKHOUQBAp38=
 		</data>
 		<key>Resources/payload/scripts/patch_watchdogd.py</key>
 		<data>
@@ -218,11 +206,11 @@
 		</data>
 		<key>Resources/payload/scripts/resolve_procursus_debs.py</key>
 		<data>
-		B3JEzrguFR+BW7bMhEipgTwRGFg=
+		9Oktx5L2Qc15+93amWheBEx6r7g=
 		</data>
 		<key>Resources/payload/scripts/self_update.py</key>
 		<data>
-		+wE5ICg/0gKOuQ2kDjLWpmCitt0=
+		eAqw49ytXYhkEc7GOBXS8F2f6qg=
 		</data>
 		<key>Resources/payload/scripts/shc_block.py</key>
 		<data>
@@ -234,7 +222,7 @@
 		</data>
 		<key>Resources/payload/scripts/stage_procursus_debs.py</key>
 		<data>
-		YP4/ZfMgi3qzZKnUCxckHd5qza0=
+		+vjH4r2TohMcfFJduBMhuU14Isw=
 		</data>
 		<key>Resources/payload/scripts/telemetry.sh</key>
 		<data>
@@ -298,15 +286,11 @@
 		</data>
 		<key>Resources/payload/src/ios16_sshd_launcher.c</key>
 		<data>
-		fQbCAJCOc5f6jwYMWMK0G+OL0sE=
+		VqbxfaRh3xi9+CVK+3nuNL41EN0=
 		</data>
 		<key>Resources/payload/src/libn71m_avgestalt.m</key>
 		<data>
 		FMfV3bg1L3PoD1Z4F0Eyp1n9F3I=
-		</data>
-		<key>Resources/payload/src/libn71m_bbvoice.c</key>
-		<data>
-		KEcYrviRWeidafdhFh1e2dqAEQg=
 		</data>
 		<key>Resources/payload/src/libn71m_notesfix.m</key>
 		<data>
@@ -327,10 +311,6 @@
 		<key>Resources/payload/src/libn71m_tipsmodel.m</key>
 		<data>
 		mhbCeShnLWrYnqias6FQld8pKm8=
-		</data>
-		<key>Resources/payload/src/libn71m_vpfix.c</key>
-		<data>
-		D7VgjeXsF9mjKM3lcT27+ZR7JXM=
 		</data>
 		<key>Resources/payload/src/libyigitzra1n_sb.m</key>
 		<data>
@@ -358,19 +338,15 @@
 		</data>
 		<key>Resources/payload/src/yigitzra1n_app/AppModels.swift</key>
 		<data>
-		EPXfkpGAdVSX9vGK+J2ApNRRDpk=
+		pTqxvTBwapQUzxUnzwE9Hd2sVyc=
 		</data>
 		<key>Resources/payload/src/yigitzra1n_app/AppState.swift</key>
 		<data>
-		nT2upQGCI7MMHQvhHBK4ZeoZ3Pk=
-		</data>
-		<key>Resources/payload/src/yigitzra1n_app/DeviceView.swift</key>
-		<data>
-		bOwc/U3j3hYhwEKDM+UJHm7ZwXw=
+		DyJEoB7TlVX9jND/A8Ui7GxeXqg=
 		</data>
 		<key>Resources/payload/src/yigitzra1n_app/FeaturesView.swift</key>
 		<data>
-		CUhLQV3za9SfhemLs2MZtBG0xYY=
+		7ZaurqlCCTf07UUxrsF0Xfyzwug=
 		</data>
 		<key>Resources/payload/src/yigitzra1n_app/HelperBridge.swift</key>
 		<data>
@@ -378,7 +354,7 @@
 		</data>
 		<key>Resources/payload/src/yigitzra1n_app/MessagesView.swift</key>
 		<data>
-		poKXJ1KKOcp7Exq2u4ci+VjPvpU=
+		2halr0Ik9nAnURcBXMf1Vcmz8Wo=
 		</data>
 		<key>Resources/payload/src/yigitzra1n_app/NetworkService.swift</key>
 		<data>
@@ -386,19 +362,19 @@
 		</data>
 		<key>Resources/payload/src/yigitzra1n_app/UpdatesView.swift</key>
 		<data>
-		hdhuPjDrZLiM8/NT6J4iPCrMB/Q=
+		iWq+Zx8nM+IU0UFNUqmQWTjl/Fk=
 		</data>
 		<key>Resources/payload/src/yigitzra1n_app/WallpapersView.swift</key>
 		<data>
-		Y4thefc0BkR7WNI+9ao8SRYLvz0=
+		JzeRCcyGSFDhyNCUS7+vw38bqoM=
 		</data>
 		<key>Resources/payload/src/yigitzra1n_app/Yigitzra1nApp.swift</key>
 		<data>
-		9vPzaiHjtYzo3mYImXtoMUq6rKk=
+		7LYp5rP+w2PZKjNdu4eRfxAQpk0=
 		</data>
 		<key>Resources/payload/src/yigitzra1n_app/yigitzra1n_helper.m</key>
 		<data>
-		ANOyG7+VIas6AJ3QvFtCdGIEA/s=
+		5gqnZ5kIkXb30NkGT/RBQruckTQ=
 		</data>
 		<key>Resources/payload/src/yigitzra1n_givemeroot.c</key>
 		<data>
@@ -458,7 +434,7 @@
 		</data>
 		<key>Resources/payload/yigitzra1n.sh</key>
 		<data>
-		KCwlrtj1+CI79SypHv8Y+VhUpHg=
+		jgDWTgjwmIjA5z+2ZCMGFGiC4hU=
 		</data>
 	</dict>
 	<key>files2</key>
@@ -481,14 +457,14 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			C6mqegOsubmVmyTMQYjHucAoEejoFjT/yOAHtx5jEjc=
+			9lkXmOvvpMccPplMUoAmCgVaGlfVJDH0B9kemaPmSYc=
 			</data>
 		</dict>
 		<key>Resources/payload/VERSION</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			XKeXdA6TLdg2IG0rS+qCXIO8R+JeRQBtCiti/nG+QLY=
+			CEI8HuSIF29kVmmJ5N3dFXCTsClMFuDJBvHL0jusqhE=
 			</data>
 		</dict>
 		<key>Resources/payload/config/firmware_urls.env</key>
@@ -537,7 +513,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			VhAGlCz26JXldYE7MITZick3JDWSx7a4EzuqHsPNmI0=
+			91vxt2BnyLta/er6BZMhD5FWBzEJA6Tuv4TPRWD96TE=
 			</data>
 		</dict>
 		<key>Resources/payload/gui/ui/icon.png</key>
@@ -551,7 +527,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			Aa5XRo5P/N6JgoY9cOi0RxZmGvhu6rhmpFsS9EUGqXA=
+			7ggmJERFBbYZa93d8FmzHHFavtg3cnIMCWRCm3+3jKE=
 			</data>
 		</dict>
 		<key>Resources/payload/gui/ui/iphone6s.png</key>
@@ -572,7 +548,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			KHkRJAjFPA9vTB7QPJYm9vhH3k25dxCqxj7X6V69i1E=
+			R7OPnQCkzcr5+0XnpczdlMACw/8UbbHubRC5XH0Honc=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/00_check_env.sh</key>
@@ -621,14 +597,14 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			thp7/Aa3HBk33SuSBWW6fsvLuH+hi6FJ41IencmsNpw=
+			KqIGImZq/IrNn7sFwG37THOf+Q7cK8F5AYrukIz7Kmc=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/build_all.sh</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			7W40INEr1BjPD3wGM4z6P5quUVtMQTd6Q+aft6xe2Qg=
+			UF7n/fuanSeC2Sm0OBrVgshDKcCr00ogu4uXOoqjB1I=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/build_health_support.py</key>
@@ -642,7 +618,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			RQMpth5nm8f6/3wntCFVgodhwprxzrhwbRwEraCN4sA=
+			u0Ea26hyoYkCh3126LpN9YvlchvztA1L55X+EVGVTrc=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/build_statusbar_overrides.py</key>
@@ -663,7 +639,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			8asZArML0JAcH8cTdcCNmsVvZDxvH5goE64ipfTNdws=
+			+306//KUP7ldQEQLOrVNair1RYr4Yqo7OWYA1CzuoZE=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/cs42l71_symbol_map.json</key>
@@ -694,13 +670,6 @@
 			PH0VhHEZ9YU3eU8zailJDzPetOZF0NppnLkcNyZ5chk=
 			</data>
 		</dict>
-		<key>Resources/payload/scripts/gen_vpv4_d20_tunings.py</key>
-		<dict>
-			<key>hash2</key>
-			<data>
-			iDwwXshU/j1Dc+4sw9sVUvpr3V3yBv83iwAXNzULQHA=
-			</data>
-		</dict>
 		<key>Resources/payload/scripts/gui_bridge.py</key>
 		<dict>
 			<key>hash2</key>
@@ -726,7 +695,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			vKu6sxGgMvnPu6HJb6J1vQimmAR4HaksKXPIGWtZ93Y=
+			qr8VNXRfoYmCX/IKRgrLc/ZzNFYOffgXGzA8wtIaMcQ=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/panic_tools.py</key>
@@ -750,13 +719,6 @@
 			opC/9p+uzJyTpLvmFbOstrVOz/0y0t3rTs6YRJ3tEXo=
 			</data>
 		</dict>
-		<key>Resources/payload/scripts/patch_jetsam_stability.py</key>
-		<dict>
-			<key>hash2</key>
-			<data>
-			eJbytgFfOZd+YfNk7JwxQDSK1GI7ZWOVaa1MpJidBJ8=
-			</data>
-		</dict>
 		<key>Resources/payload/scripts/patch_locationd.py</key>
 		<dict>
 			<key>hash2</key>
@@ -768,7 +730,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			kyHEwQ0yGVFTR06tSXq6/CUrUoizwsV7NP2M/g58IcI=
+			FmHKBPEJCZq3J1TmoNMNNZL2+aj+48SqVUo6ABIoqbA=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/patch_thermal_plist.py</key>
@@ -776,13 +738,6 @@
 			<key>hash2</key>
 			<data>
 			pdnxPneG/54iJ8b69JH3KZPIrxFz/jbVZG/CbGJ0MJ0=
-			</data>
-		</dict>
-		<key>Resources/payload/scripts/patch_virtualaudio_vspd.py</key>
-		<dict>
-			<key>hash2</key>
-			<data>
-			5ko3+5+bvXtactYPOnOgm75Od1T5CP2GqTRoxDmi6DU=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/patch_watchdogd.py</key>
@@ -838,14 +793,14 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			7oYo057bkX7PngJIV+gKqvT5qrc3c5XlKJ3rVzWkYkM=
+			rOqOI1aiXiRMs+bYkEfhrCXcAWyQbZOo8mPCQP5gIIg=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/self_update.py</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			O9Z/cPCXU1mh4s6oSOSC5IOdSV38i6vh4rsn4TjXenY=
+			IEaNBQutoveMZW4SHbTyuwGCOlJl7fZSAInnBKOde+g=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/shc_block.py</key>
@@ -866,7 +821,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			9lzyLdGe+CmjCGYVm3ofQ5dIE3FhPbY/arWQTYPOYQw=
+			qvruemr8GBJZfiTO9OPNyvw+nv/CNNMVUZs0z1Y9CBM=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/telemetry.sh</key>
@@ -978,7 +933,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			vUFH1qA/YZ1Cq3JThwPlPVOlPoCaT14AQaOESTCOjDA=
+			BQtMen+yvDNEK00U9+21Vq2vx4nPWg4Uj8ApUczEC2M=
 			</data>
 		</dict>
 		<key>Resources/payload/src/libn71m_avgestalt.m</key>
@@ -986,13 +941,6 @@
 			<key>hash2</key>
 			<data>
 			6LpFQzKb03Gj+vOjFC5ZexBxkRIqsSWP373jyvLB8fk=
-			</data>
-		</dict>
-		<key>Resources/payload/src/libn71m_bbvoice.c</key>
-		<dict>
-			<key>hash2</key>
-			<data>
-			XzM0q17xq4grAH79dnrDwrjdE15Hj14uOezphEez9HQ=
 			</data>
 		</dict>
 		<key>Resources/payload/src/libn71m_notesfix.m</key>
@@ -1028,13 +976,6 @@
 			<key>hash2</key>
 			<data>
 			wqlhBtWP1+RVFQjqkoI6bTUXGZbSu/i9E+hyiA20Gkw=
-			</data>
-		</dict>
-		<key>Resources/payload/src/libn71m_vpfix.c</key>
-		<dict>
-			<key>hash2</key>
-			<data>
-			kfdWezdY3RR+ja3ipD7O39RBvftszTIAEVJ7ZLZfu6Y=
 			</data>
 		</dict>
 		<key>Resources/payload/src/libyigitzra1n_sb.m</key>
@@ -1083,28 +1024,21 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			7fboluEY3vktuT+afKH/fDnejU6C8qMhVNb5Yh3m49I=
+			M9f687voHbm2+Ua4VZ/2l0k/qLp0zFRLniH259gfkqI=
 			</data>
 		</dict>
 		<key>Resources/payload/src/yigitzra1n_app/AppState.swift</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			1xH4ELztyyhnHnKnKUOg4GnS7pmhBoty6xD/ek8MlOQ=
-			</data>
-		</dict>
-		<key>Resources/payload/src/yigitzra1n_app/DeviceView.swift</key>
-		<dict>
-			<key>hash2</key>
-			<data>
-			Nca4qa0/lCncdB1rrVcdJa8jPXL4fOyJDXe6FYijqD0=
+			mHg5Fxj47JVzMFnJD1oCF4P947BShaDTJOoEY+Zy0GE=
 			</data>
 		</dict>
 		<key>Resources/payload/src/yigitzra1n_app/FeaturesView.swift</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			8mFG7v1b4ZuF3G1LgioN97IjAxFn0wIq20KDd+dzTdE=
+			uP6deNwT7pe8g8JxNE6Nw6h7CZ22nAPOB9+vhkFERDM=
 			</data>
 		</dict>
 		<key>Resources/payload/src/yigitzra1n_app/HelperBridge.swift</key>
@@ -1118,7 +1052,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			pynb47TApLZQs4f4gmqpJIvUWe4Ujpbof2fSBqRyLn0=
+			h3cgmf5lKXzKb9PL/6N488J5reARWjCcOkb/KyZy6Lk=
 			</data>
 		</dict>
 		<key>Resources/payload/src/yigitzra1n_app/NetworkService.swift</key>
@@ -1132,28 +1066,28 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			+YwJK3R2h2Av4xp9qQmykDlDbrbyneOEBbJ+KxVq3BY=
+			tqexlHUoEvoLHhadDsYBJMGzgwZhs935rM2CaYe8t4o=
 			</data>
 		</dict>
 		<key>Resources/payload/src/yigitzra1n_app/WallpapersView.swift</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			pA1EfknNgJO2HiYpQHuaQHHzVGs2hhsEA5RZd/LVYqw=
+			qFSjUwn5azGi4OMEiGpixhj5kk3hNq+UP0EzWwOaj88=
 			</data>
 		</dict>
 		<key>Resources/payload/src/yigitzra1n_app/Yigitzra1nApp.swift</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			NgPXm68iH1ihI8jyFtdGKOFS2ndc74Hd5+sCG+sb4S8=
+			FzAe49l3Mio9ooGWzDxiB9N6+HqWLEdByKbQJDC9x1o=
 			</data>
 		</dict>
 		<key>Resources/payload/src/yigitzra1n_app/yigitzra1n_helper.m</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			iQ3cvFLpxDR9+4ZiG+eeHarDzwXWYTI6a+aCIRrKvuM=
+			6yGDktg/Hj+Y+weX7YnOav/gz8pOtX+jE3h3883Y0RQ=
 			</data>
 		</dict>
 		<key>Resources/payload/src/yigitzra1n_givemeroot.c</key>
@@ -1258,7 +1192,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			V33zkppTwuNyemsp17YNP+/TBLqNR3NKfyW7PvQgq30=
+			0z3eHS7vtzKk5yMV31UDfbWlQNqd2N1TfltGjJaA/ks=
 			</data>
 		</dict>
 	</dict>

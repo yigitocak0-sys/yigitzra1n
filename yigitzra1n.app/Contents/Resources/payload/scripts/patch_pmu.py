@@ -18,10 +18,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 import usb_ssh
 from inject_dylib import inject_dylib
-from gen_vpv4_d20_tunings import generate_d20_tunings
-from patch_jetsam_stability import patch_jetsam_file
 from patch_thermal_plist import patch_thermal_bytes
-from patch_virtualaudio_vspd import patch_virtualaudio_vspd
 
 WIFI_ORIG_CBZ = (0x1DB1C94, bytes.fromhex("800000b4"))
 WIFI_ORIG_LDR = (0x1DB1D98, bytes.fromhex("680240f9084140f9"))
@@ -37,34 +34,16 @@ PHOTOS_POSTER_BAK = "/usr/local/share/backups/PhotosPosterProvider.orig"
 PHOTOS_POSTER_DYLIB = "/usr/lib/libn71m_photosposterfix.dylib"
 PHOTOS_POSTER_BID = "com.apple.PhotosUIPrivate.PhotosPosterProvider"
 
-COMMCENTER_BIN = "/System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter"
-COMMCENTER_BAK = "/usr/local/share/backups/CommCenter.orig"
-BBVOICE_DYLIB = "/usr/lib/libn71m_bbvoice.dylib"
-COMMCENTER_BID = "com.apple.commcenter"
-
-MEDIASERVERD_BIN = "/usr/sbin/mediaserverd"
-MEDIASERVERD_BAK = "/usr/local/share/backups/mediaserverd.orig"
-VPFIX_DYLIB = "/usr/lib/libn71m_vpfix.dylib"
-MEDIASERVERD_BID = "com.apple.mediaserverd"
-
-VIRTUALAUDIO_BIN = "/Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio"
-VIRTUALAUDIO_BAK = "/usr/local/share/backups/VirtualAudio.orig"
-VIRTUALAUDIO_BID = "com.apple.audio.CoreAudio.VirtualAudio"
-
 PATCH_VERSIONS: dict[str, str] = {
     "pmu_kernel_dt": "2.4.0",
     "thermal_relief": "2.0",
-    "sshd_launcher": "7.3",
+    "sshd_launcher": "7.2",
     "sileo_dpkg_krw0": "1.0",
     "photos_poster_fix": "1.0",
     "notes_fix": "1.0",
     "adhoc_sign_fix": "1.0",
     "sn2400_charger": "10.0",
     "health_support": "1.1",
-    "bbvoice_fix": "1.0",
-    "vp_audio_fix": "1.0",
-    "siri_mic_fix": "1.0",
-    "jetsam_stability": "1.0",
 }
 
 ADHOC_SIGN_TARGETS: tuple[tuple[str, str], ...] = (
@@ -80,9 +59,6 @@ ADHOC_SIGN_TARGETS: tuple[tuple[str, str], ...] = (
     ("/System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd", "com.apple.corespeechd"),
     ("/System/Library/PrivateFrameworks/PhotosUIPrivate.framework/PlugIns/PhotosPosterProvider.appex/PhotosPosterProvider", "com.apple.PhotosUIPrivate.PhotosPosterProvider"),
     ("/System/Library/CoreServices/SpringBoard.app/SpringBoard", "com.apple.springboard"),
-    ("/System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter", "com.apple.commcenter"),
-    ("/usr/sbin/mediaserverd", "com.apple.mediaserverd"),
-    ("/Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio", "com.apple.audio.CoreAudio.VirtualAudio"),
     ("/usr/libexec/backboardd", "com.apple.backboardd"),
     ("/usr/libexec/locationd", "com.apple.locationd"),
     ("/usr/libexec/watchdogd", "com.apple.watchdogd"),
@@ -92,8 +68,6 @@ ADHOC_SIGN_TARGETS: tuple[tuple[str, str], ...] = (
     ("/usr/lib/libn71m_sirifix.dylib", "libn71m_sirifix.dylib"),
     ("/usr/lib/libn71m_notesfix.dylib", "libn71m_notesfix.dylib"),
     ("/usr/lib/libn71m_photosposterfix.dylib", "libn71m_photosposterfix.dylib"),
-    ("/usr/lib/libn71m_bbvoice.dylib", "libn71m_bbvoice.dylib"),
-    ("/usr/lib/libn71m_vpfix.dylib", "libn71m_vpfix.dylib"),
     ("/usr/lib/libyigitzra1n_sb.dylib", "libyigitzra1n_sb.dylib"),
     ("/usr/local/libexec/sn2400_charger_daemon", "sn2400_charger_daemon"),
     ("/usr/local/libexec/ios16_sshd_launcher", "ios16_sshd_launcher"),
@@ -661,7 +635,7 @@ def _sign_injected_macho(root_dir: Path, orig_bin: Path, patched_bin: Path, bund
             ["codesign", "-d", "--entitlements", "-", "--xml", str(orig_bin)],
             capture_output=True,
         )
-        cs_cmd = ["codesign", "-f", "-s", "-", "--pagesize", "4096", "-i", bundle_id]
+        cs_cmd = ["codesign", "-f", "-s", "-", "-i", bundle_id]
         if ent_r.stdout.strip():
             ent_file.write_bytes(ent_r.stdout)
             cs_cmd += ["--entitlements", str(ent_file)]
@@ -734,7 +708,7 @@ def _sign_adhoc_file(root_dir: Path, target_bin: Path, bundle_id: str, ent_xml: 
     if ent_xml:
         ent_file.write_bytes(ent_xml)
     if os.uname().sysname == "Darwin":
-        cs_cmd = ["codesign", "-f", "-s", "-", "--pagesize", "4096", "-i", bundle_id]
+        cs_cmd = ["codesign", "-f", "-s", "-", "-i", bundle_id]
         if ent_xml:
             cs_cmd += ["--entitlements", str(ent_file)]
         cs_cmd.append(str(target_bin))
@@ -949,314 +923,6 @@ def apply_notes_fix_ssh(
         return f"Patched {patched_cnt}/{len(bins)} MobileNotes binary(s) with weak libn71m_notesfix.dylib"
     return f"All {len(bins)} MobileNotes binary(s) already weak-injected with libn71m_notesfix.dylib"
 
-def is_bbvoice_fix_installed_ssh(host: str, pw: str, opts: list[str]) -> bool:
-    r = ssh_run(
-        host,
-        pw,
-        opts,
-        f'[ -f "{BBVOICE_DYLIB}" ] && [ -f "{COMMCENTER_BIN}" ] && '
-        f'grep -ao "libn71m_bbvoice.dylib" "{COMMCENTER_BIN}" 2>/dev/null | head -n 1 | grep -q "libn71m_bbvoice.dylib"',
-        timeout=15,
-    )
-    return r.returncode == 0
-
-
-def apply_bbvoice_fix_ssh(
-    host: str, pw: str, opts: list[str], root_dir: Path, dylib_path: Path
-) -> str:
-    if not dylib_path.is_file():
-        raise RuntimeError(f"Missing baseband voice/LTE fix dylib: {dylib_path}")
-    ssh_run(host, pw, opts, "mount -uw / 2>/dev/null || true; mkdir -p /usr/lib /usr/local/share/backups", timeout=20)
-    scp_put(host, pw, opts, dylib_path, f"{BBVOICE_DYLIB}.new")
-    r_lib = ssh_run(
-        host,
-        pw,
-        opts,
-        f'chmod 755 "{BBVOICE_DYLIB}.new" && chown 0:0 "{BBVOICE_DYLIB}.new" && mv -f "{BBVOICE_DYLIB}.new" "{BBVOICE_DYLIB}"',
-        timeout=20,
-    )
-    if r_lib.returncode != 0:
-        raise RuntimeError(f"Failed installing {BBVOICE_DYLIB}: {r_lib.stderr.strip()}")
-
-    r_ref = ssh_run(
-        host,
-        pw,
-        opts,
-        f'grep -Eao "libn71m_bbvoice(_test)?\\.dylib" "{COMMCENTER_BIN}" 2>/dev/null | tr "\\n" " "',
-        timeout=15,
-    )
-    refs = r_ref.stdout
-    needs_inject = ("libn71m_bbvoice.dylib" not in refs) or ("libn71m_bbvoice_test.dylib" in refs)
-    injected = False
-    if needs_inject:
-        ssh_run(
-            host,
-            pw,
-            opts,
-            f'[ -f "{COMMCENTER_BAK}" ] || cp -p "{COMMCENTER_BIN}" "{COMMCENTER_BAK}"',
-            timeout=20,
-        )
-        with tempfile.TemporaryDirectory(prefix="yg_bbv_") as td_s:
-            td = Path(td_s)
-            bin_in = td / "CommCenter"
-            bin_out = td / "CommCenter.patched"
-            scp_get(host, pw, opts, COMMCENTER_BAK, bin_in)
-            inject_dylib(str(bin_in), BBVOICE_DYLIB, str(bin_out), weak=True)
-            _sign_injected_macho(root_dir, bin_in, bin_out, COMMCENTER_BID, td)
-            scp_put(host, pw, opts, bin_out, f"{COMMCENTER_BIN}.new")
-        r_mv = ssh_run(
-            host,
-            pw,
-            opts,
-            f'chmod 755 "{COMMCENTER_BIN}.new" && chown 0:0 "{COMMCENTER_BIN}.new" && mv -f "{COMMCENTER_BIN}.new" "{COMMCENTER_BIN}"',
-            timeout=20,
-        )
-        if r_mv.returncode != 0:
-            raise RuntimeError(f"Failed replacing CommCenter: {r_mv.stderr.strip()}")
-        injected = True
-
-    r_clean = ssh_run(
-        host,
-        pw,
-        opts,
-        'rm -f /usr/lib/libn71m_bbvoice_test.dylib 2>/dev/null || true; '
-        'CNT=0; '
-        'if [ -d "/System/Library/Carrier Bundles/iPhone" ]; then '
-        '  CNT=$(find "/System/Library/Carrier Bundles/iPhone" -maxdepth 3 -type f '
-        '    \\( -name "overrides_N71*" -o -name "overrides_n71*" \\) '
-        '    -print -delete 2>/dev/null | wc -l | tr -d " "); '
-        'fi; '
-        'if [ ! -e "/System/Library/CountryBundles/iPhone" ] && [ -d "/System/Library/CountryBundles/iPad" ]; then '
-        '  ln -sfn iPad "/System/Library/CountryBundles/iPhone"; '
-        'fi; '
-        'killall -9 CommCenter 2>/dev/null || true; sync; echo "CLEANED=$CNT"',
-        timeout=30,
-    )
-    cleaned_m = re.search(r"CLEANED=(\d+)", r_clean.stdout)
-    cleaned = int(cleaned_m.group(1)) if cleaned_m else 0
-    if injected:
-        return f"Installed {BBVOICE_DYLIB}, weak-injected CommCenter & removed {cleaned} foreign 15.8.8 carrier override(s)"
-    return f"Updated {BBVOICE_DYLIB} (CommCenter already weak-injected; removed {cleaned} foreign carrier override(s))"
-
-
-def is_vp_audio_fix_installed_ssh(host: str, pw: str, opts: list[str]) -> bool:
-    r = ssh_run(
-        host,
-        pw,
-        opts,
-        f'[ -f "{VPFIX_DYLIB}" ] && [ -f "{MEDIASERVERD_BIN}" ] && '
-        f'grep -ao "libn71m_vpfix.dylib" "{MEDIASERVERD_BIN}" 2>/dev/null | head -n 1 | grep -q "libn71m_vpfix.dylib" && '
-        f'ls /Library/Audio/Tunings/N71/VPV4/d20-* >/dev/null 2>&1',
-        timeout=15,
-    )
-    return r.returncode == 0
-
-
-def apply_vp_audio_fix_ssh(
-    host: str, pw: str, opts: list[str], root_dir: Path, dylib_path: Path
-) -> str:
-    if not dylib_path.is_file():
-        raise RuntimeError(f"Missing VoiceProcessorV4 fix dylib: {dylib_path}")
-    ssh_run(host, pw, opts, "mount -uw / 2>/dev/null || true; mkdir -p /usr/lib /usr/local/share/backups", timeout=20)
-    scp_put(host, pw, opts, dylib_path, f"{VPFIX_DYLIB}.new")
-    r_lib = ssh_run(
-        host,
-        pw,
-        opts,
-        f'chmod 755 "{VPFIX_DYLIB}.new" && chown 0:0 "{VPFIX_DYLIB}.new" && mv -f "{VPFIX_DYLIB}.new" "{VPFIX_DYLIB}"',
-        timeout=20,
-    )
-    if r_lib.returncode != 0:
-        raise RuntimeError(f"Failed installing {VPFIX_DYLIB}: {r_lib.stderr.strip()}")
-
-    r_ref = ssh_run(
-        host,
-        pw,
-        opts,
-        f'grep -Eao "libn71m_vp(fix|_test)\\.dylib" "{MEDIASERVERD_BIN}" 2>/dev/null | tr "\\n" " "',
-        timeout=15,
-    )
-    refs = r_ref.stdout
-    needs_inject = ("libn71m_vpfix.dylib" not in refs) or ("libn71m_vp_test.dylib" in refs)
-    injected = False
-    if needs_inject:
-        ssh_run(
-            host,
-            pw,
-            opts,
-            f'[ -f "{MEDIASERVERD_BAK}" ] || cp -p "{MEDIASERVERD_BIN}" "{MEDIASERVERD_BAK}"',
-            timeout=20,
-        )
-        with tempfile.TemporaryDirectory(prefix="yg_vp_") as td_s:
-            td = Path(td_s)
-            bin_in = td / "mediaserverd"
-            bin_out = td / "mediaserverd.patched"
-            scp_get(host, pw, opts, MEDIASERVERD_BAK, bin_in)
-            inject_dylib(str(bin_in), VPFIX_DYLIB, str(bin_out), weak=True)
-            _sign_injected_macho(root_dir, bin_in, bin_out, MEDIASERVERD_BID, td)
-            scp_put(host, pw, opts, bin_out, f"{MEDIASERVERD_BIN}.new")
-        r_mv = ssh_run(
-            host,
-            pw,
-            opts,
-            f'chmod 755 "{MEDIASERVERD_BIN}.new" && chown 0:0 "{MEDIASERVERD_BIN}.new" && mv -f "{MEDIASERVERD_BIN}.new" "{MEDIASERVERD_BIN}"',
-            timeout=20,
-        )
-        if r_mv.returncode != 0:
-            raise RuntimeError(f"Failed replacing mediaserverd: {r_mv.stderr.strip()}")
-        injected = True
-
-    d20_total = 0
-    r_has_n71 = ssh_run(host, pw, opts, '[ -d "/Library/Audio/Tunings/N71" ] && [ ! -L "/Library/Audio/Tunings/N71" ]', timeout=15)
-    if r_has_n71.returncode == 0:
-        with tempfile.TemporaryDirectory(prefix="yg_tun_n71_") as td_s:
-            td = Path(td_s)
-            src_tgz = td / "src.tgz"
-            dst_tgz = td / "d20.tgz"
-            r_pack = ssh_run(
-                host,
-                pw,
-                opts,
-                'rm -f /tmp/yg_tun_src.tgz && '
-                'tar -czf /tmp/yg_tun_src.tgz -C "/Library/Audio/Tunings/N71" VPV4 AU 2>/dev/null || '
-                'tar -czf /tmp/yg_tun_src.tgz -C "/Library/Audio/Tunings/N71" VPV4',
-                timeout=30,
-            )
-            if r_pack.returncode == 0:
-                scp_get(host, pw, opts, "/tmp/yg_tun_src.tgz", src_tgz)
-                ssh_run(host, pw, opts, "rm -f /tmp/yg_tun_src.tgz", timeout=15)
-                stage = td / "N71"
-                stage.mkdir(parents=True, exist_ok=True)
-                subprocess.run(["tar", "-xzf", str(src_tgz), "-C", str(stage)], check=True)
-                for sub in ("VPV4", "AU"):
-                    sd = stage / sub
-                    if sd.is_dir():
-                        for p in sd.glob("d20-*"):
-                            p.unlink(missing_ok=True)
-                cnt = generate_d20_tunings(stage, "n71")
-                if cnt > 0:
-                    d20_stage = td / "d20_out"
-                    for sub in ("VPV4", "AU"):
-                        sd = stage / sub
-                        if not sd.is_dir():
-                            continue
-                        out_sd = d20_stage / sub
-                        for p in sd.glob("d20-*"):
-                            out_sd.mkdir(parents=True, exist_ok=True)
-                            shutil.copy2(p, out_sd / p.name)
-                    env = os.environ.copy()
-                    env["COPYFILE_DISABLE"] = "1"
-                    subprocess.run(["tar", "-czf", str(dst_tgz), "-C", str(d20_stage), "."], check=True, env=env)
-                    scp_put(host, pw, opts, dst_tgz, "/tmp/yg_tun_d20.tgz")
-                    ssh_run(
-                        host,
-                        pw,
-                        opts,
-                        'rm -f "/Library/Audio/Tunings/N71/VPV4"/d20-* "/Library/Audio/Tunings/N71/AU"/d20-* 2>/dev/null || true; '
-                        'tar -xzf /tmp/yg_tun_d20.tgz -C "/Library/Audio/Tunings/N71" && '
-                        'rm -f /tmp/yg_tun_d20.tgz && '
-                        'chown -R 0:0 "/Library/Audio/Tunings/N71/VPV4"/d20-* "/Library/Audio/Tunings/N71/AU"/d20-* 2>/dev/null || true; '
-                        'chmod 644 "/Library/Audio/Tunings/N71/VPV4"/d20-* "/Library/Audio/Tunings/N71/AU"/d20-* 2>/dev/null || true',
-                        timeout=30,
-                    )
-                    d20_total += cnt
-
-    ssh_run(host, pw, opts, "rm -f /usr/lib/libn71m_vp_test.dylib /tmp/n71_vp_test.log 2>/dev/null || true; killall -9 mediaserverd 2>/dev/null || true; sync", timeout=20)
-    if injected:
-        return f"Installed {VPFIX_DYLIB}, weak-injected mediaserverd & generated {d20_total} d20-* VPV4/AU binary plist(s)"
-    return f"Updated {VPFIX_DYLIB} & refreshed {d20_total} d20-* VPV4/AU binary plist(s) (mediaserverd already weak-injected)"
-
-
-def is_siri_mic_fix_installed_ssh(host: str, pw: str, opts: list[str]) -> bool:
-    r = ssh_run(
-        host,
-        pw,
-        opts,
-        f'dd if="{VIRTUALAUDIO_BIN}" bs=1 skip=1854376 count=4 2>/dev/null | od -An -tx1 | tr -d " \\n"',
-        timeout=15,
-    )
-    return r.returncode == 0 and r.stdout.strip().lower() == "64015f7a"
-
-
-def apply_siri_mic_fix_ssh(
-    host: str, pw: str, opts: list[str], root_dir: Path
-) -> str:
-    ssh_run(
-        host,
-        pw,
-        opts,
-        f'mount -uw / 2>/dev/null || true; mkdir -p /usr/local/share/backups; '
-        f'[ -f "{VIRTUALAUDIO_BAK}" ] || cp -p "{VIRTUALAUDIO_BIN}" "{VIRTUALAUDIO_BAK}"',
-        timeout=20,
-    )
-    with tempfile.TemporaryDirectory(prefix="yg_va_vspd_") as td_s:
-        td = Path(td_s)
-        va_orig = td / "VirtualAudio.orig"
-        va_out = td / "VirtualAudio.patched"
-        scp_get(host, pw, opts, VIRTUALAUDIO_BAK, va_orig)
-        shutil.copy2(va_orig, va_out)
-        changed = patch_virtualaudio_vspd(va_out)
-        _sign_injected_macho(root_dir, va_orig, va_out, VIRTUALAUDIO_BID, td)
-        scp_put(host, pw, opts, va_out, f"{VIRTUALAUDIO_BIN}.new")
-    r_mv = ssh_run(
-        host,
-        pw,
-        opts,
-        f'chmod 755 "{VIRTUALAUDIO_BIN}.new" && chown 0:0 "{VIRTUALAUDIO_BIN}.new" && '
-        f'mv -f "{VIRTUALAUDIO_BIN}.new" "{VIRTUALAUDIO_BIN}" && '
-        f'killall -9 mediaserverd 2>/dev/null || true; sync',
-        timeout=25,
-    )
-    if r_mv.returncode != 0:
-        raise RuntimeError(f"Failed replacing VirtualAudio: {r_mv.stderr.strip()}")
-    if changed:
-        return "Patched VirtualAudio.plugin (vspd CS42L71 mic power enabled) & restarted mediaserverd"
-    return "Verified VirtualAudio.plugin vspd mic-power patch & restarted mediaserverd"
-
-
-def apply_jetsam_stability_ssh(host: str, pw: str, opts: list[str]) -> str:
-    ssh_run(host, pw, opts, "mount -uw / 2>/dev/null || true; mkdir -p /usr/local/share/backups", timeout=20)
-    r_ls = ssh_run(
-        host,
-        pw,
-        opts,
-        'for m in N71 N71m; do '
-        'p="/System/Library/LaunchDaemons/com.apple.jetsamproperties.${m}.plist"; '
-        '[ -f "$p" ] && echo "$p"; done',
-        timeout=15,
-    )
-    paths = [ln.strip() for ln in r_ls.stdout.splitlines() if ln.strip()]
-    if not paths:
-        return "No N71/N71m jetsamproperties plists found on device"
-    updated_files = 0
-    total_fields = 0
-    with tempfile.TemporaryDirectory(prefix="yg_jet_") as td_s:
-        td = Path(td_s)
-        for rp in paths:
-            bn = Path(rp).name
-            bak = f"/usr/local/share/backups/{bn}.orig"
-            ssh_run(host, pw, opts, f'[ -f "{bak}" ] || cp -p "{rp}" "{bak}"', timeout=15)
-            lp = td / bn
-            scp_get(host, pw, opts, rp, lp)
-            c = patch_jetsam_file(lp)
-            if c > 0:
-                scp_put(host, pw, opts, lp, f"{rp}.new")
-                r_mv = ssh_run(
-                    host,
-                    pw,
-                    opts,
-                    f'chmod 644 "{rp}.new" && chown 0:0 "{rp}.new" && mv -f "{rp}.new" "{rp}"',
-                    timeout=15,
-                )
-                if r_mv.returncode != 0:
-                    raise RuntimeError(f"Failed replacing {rp}: {r_mv.stderr.strip()}")
-                updated_files += 1
-                total_fields += c
-    ssh_run(host, pw, opts, "sync", timeout=15)
-    if updated_files > 0:
-        return f"Updated {total_fields} Jetsam limit(s) across {updated_files} plist(s) (applies cleanly on next reboot)"
-    return f"All {len(paths)} Jetsam plist(s) already have v4.0 2 GB RAM stability limits"
-
 def restore_photos_poster_fix_ssh(host: str, pw: str, opts: list[str]) -> bool:
     ssh_run(host, pw, opts, "mount -uw / 2>/dev/null || true", timeout=20)
     r = ssh_run(
@@ -1391,8 +1057,6 @@ def apply_pmu_patch(args: argparse.Namespace) -> None:
     launcher_path = Path(args.launcher) if args.launcher else (root_dir / "build/bin/ios16_sshd_launcher")
     photos_dylib_path = Path(args.photos_dylib) if args.photos_dylib else (root_dir / "build/bin/libn71m_photosposterfix.dylib")
     notes_dylib_path = Path(args.notes_dylib) if args.notes_dylib else (root_dir / "build/bin/libn71m_notesfix.dylib")
-    bbvoice_dylib_path = Path(args.bbvoice_dylib) if args.bbvoice_dylib else (root_dir / "build/bin/libn71m_bbvoice.dylib")
-    vpfix_dylib_path = Path(args.vpfix_dylib) if args.vpfix_dylib else (root_dir / "build/bin/libn71m_vpfix.dylib")
     charger_path = Path(args.charger_daemon) if args.charger_daemon else (root_dir / "build/bin/sn2400_charger_daemon")
 
     if args.restore:
@@ -1434,12 +1098,6 @@ def apply_pmu_patch(args: argparse.Namespace) -> None:
             r_l = ssh_run(host, pw, opts, "[ -x /usr/local/libexec/ios16_sshd_launcher ]", timeout=15)
             if r_l.returncode != 0:
                 plan["sshd_launcher"] = (True, plan["sshd_launcher"][1], PATCH_VERSIONS["sshd_launcher"])
-        if not plan["bbvoice_fix"][0] and not is_bbvoice_fix_installed_ssh(host, pw, opts):
-            plan["bbvoice_fix"] = (True, plan["bbvoice_fix"][1], PATCH_VERSIONS["bbvoice_fix"])
-        if not plan["vp_audio_fix"][0] and not is_vp_audio_fix_installed_ssh(host, pw, opts):
-            plan["vp_audio_fix"] = (True, plan["vp_audio_fix"][1], PATCH_VERSIONS["vp_audio_fix"])
-        if not plan["siri_mic_fix"][0] and not is_siri_mic_fix_installed_ssh(host, pw, opts):
-            plan["siri_mic_fix"] = (True, plan["siri_mic_fix"][1], PATCH_VERSIONS["siri_mic_fix"])
 
         print("[2/3] Patch version plan:")
         for name, (need, cur, target) in plan.items():
@@ -1653,38 +1311,6 @@ def apply_pmu_patch(args: argparse.Namespace) -> None:
         else:
             skipped_names.append("health_support")
 
-        if plan["bbvoice_fix"][0]:
-            b_msg = apply_bbvoice_fix_ssh(host, pw, opts, root_dir, bbvoice_dylib_path)
-            print(f"  [+] bbvoice_fix v{PATCH_VERSIONS['bbvoice_fix']}: {b_msg}")
-            applied_names.append("bbvoice_fix")
-            record_patch("bbvoice_fix")
-        else:
-            skipped_names.append("bbvoice_fix")
-
-        if plan["vp_audio_fix"][0]:
-            v_msg = apply_vp_audio_fix_ssh(host, pw, opts, root_dir, vpfix_dylib_path)
-            print(f"  [+] vp_audio_fix v{PATCH_VERSIONS['vp_audio_fix']}: {v_msg}")
-            applied_names.append("vp_audio_fix")
-            record_patch("vp_audio_fix")
-        else:
-            skipped_names.append("vp_audio_fix")
-
-        if plan["siri_mic_fix"][0]:
-            s_msg = apply_siri_mic_fix_ssh(host, pw, opts, root_dir)
-            print(f"  [+] siri_mic_fix v{PATCH_VERSIONS['siri_mic_fix']}: {s_msg}")
-            applied_names.append("siri_mic_fix")
-            record_patch("siri_mic_fix")
-        else:
-            skipped_names.append("siri_mic_fix")
-
-        if plan["jetsam_stability"][0]:
-            j_msg = apply_jetsam_stability_ssh(host, pw, opts)
-            print(f"  [+] jetsam_stability v{PATCH_VERSIONS['jetsam_stability']}: {j_msg}")
-            applied_names.append("jetsam_stability")
-            record_patch("jetsam_stability")
-        else:
-            skipped_names.append("jetsam_stability")
-
         if manifest_dirty:
             write_patch_manifest_ssh(host, pw, opts, manifest, root_dir)
             print(f"  [+] Saved versioned patch manifest: {PATCH_MANIFEST_REMOTE}")
@@ -1717,8 +1343,6 @@ def main() -> None:
     ap.add_argument("--launcher", default="")
     ap.add_argument("--photos-dylib", default="")
     ap.add_argument("--notes-dylib", default="")
-    ap.add_argument("--bbvoice-dylib", default="")
-    ap.add_argument("--vpfix-dylib", default="")
     ap.add_argument("--charger-daemon", default="")
     ap.add_argument("--ipsw-dir", default="")
     ap.add_argument("--host", default="127.0.0.1")

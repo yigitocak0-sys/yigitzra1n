@@ -717,12 +717,7 @@
     const feed = document.getElementById("msg-stream");
     feed.replaceChildren();
     if (!chatItems.length) {
-      const empty = el("div", "chat-empty");
-      empty.append(
-        el("strong", "", "No messages yet"),
-        el("span", "muted", "Send a bug report, feedback, or question directly to Yigit. Replies appear here in order.")
-      );
-      feed.append(empty);
+      feed.append(el("div", "muted", "No messages yet."));
       return;
     }
     let lastDay = "";
@@ -734,37 +729,18 @@
         feed.append(el("div", "chat-day", dayS));
       }
       const isDev = it.sender === "dev";
-      const row = el("div", `chat-row ${isDev ? "from-dev" : "from-user"}`);
-      const stack = el("div", "chat-stack");
-      if (isDev) {
-        stack.append(el("span", "chat-sender", "Yigit"));
-      }
-      const bubble = el("div", "chat-bubble");
+      const entry = el("div", `chat-entry ${isDev ? "from-dev" : "from-user"}`);
+      const head = el("div", "chat-entry-head");
+      const who = isDev ? "Yigit" : ((wsStatus && wsStatus.sender_name) || "You");
+      head.append(el("strong", "", who), el("span", "mono muted", ts ? timeFmt.format(new Date(ts * 1000)) : ""));
       const body = el("div", "chat-entry-body");
       appendLinkified(body, it.text);
-      bubble.append(body);
+      entry.append(head, body);
       if (it.attachment && it.attachment.name) {
-        const pill = el("div", "chat-attach-pill mono");
-        const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-        icon.setAttribute("viewBox", "0 0 16 16");
-        icon.setAttribute("width", "12");
-        icon.setAttribute("height", "12");
-        icon.setAttribute("fill", "none");
-        icon.setAttribute("stroke", "currentColor");
-        icon.setAttribute("stroke-width", "1.4");
-        icon.setAttribute("aria-hidden", "true");
-        const pth = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        pth.setAttribute("d", "M4 2.25h5.25L12.5 5.5v8.25a.75.75 0 0 1-.75.75H4a.75.75 0 0 1-.75-.75V3A.75.75 0 0 1 4 2.25Z");
-        icon.append(pth);
-        pill.append(icon, el("span", "chat-attach-name", `${it.attachment.name} (${fmtSize(it.attachment.size)})`));
-        bubble.append(pill);
+        const pill = el("div", "chat-attach-pill mono", `File: ${it.attachment.name} (${fmtSize(it.attachment.size)})`);
+        entry.append(pill);
       }
-      stack.append(bubble);
-      if (ts) {
-        stack.append(el("span", "chat-time mono", timeFmt.format(new Date(ts * 1000))));
-      }
-      row.append(stack);
-      feed.append(row);
+      feed.append(entry);
     }
     feed.scrollTop = feed.scrollHeight;
   };

@@ -41,7 +41,6 @@ final class AppState: ObservableObject {
     @Published var otaStatusText: String?
     @Published var otaError: String?
     @Published var otaNeedsRespring: Bool = false
-    @Published var otaNeedsReboot: Bool = false
 
     private var lastAutoCheckDate: Date = .distantPast
 
@@ -466,16 +465,6 @@ final class AppState: ObservableObject {
         return compareVersions(remoteVersion, cur) > 0
     }
 
-    var hasPendingAppUpdate: Bool {
-        if pendingRestartVersion != nil { return true }
-        for rel in releases {
-            if let asset = rel.assets.first(where: { $0.name == "yigitzra1n-app.zip" }) {
-                return isUpdateAvailable(release: rel, asset: asset)
-            }
-        }
-        return false
-    }
-
     var pendingOtaPatches: [OtaPatchItem] {
         guard let m = otaManifest else { return [] }
         return m.patches.filter { isPatchOutdated(id: $0.id, remoteVersion: $0.version) }
@@ -512,12 +501,6 @@ final class AppState: ObservableObject {
     }
 
     func applyOtaPatch(patchId: String = "all") {
-        if hasPendingAppUpdate {
-            otaError = pendingRestartVersion != nil
-                ? "Restart yigitzra1n.app to finish the app update before applying OTA patches."
-                : "Update & restart yigitzra1n.app first before applying the latest OTA patches."
-            return
-        }
         guard !isApplyingOta, let zipAsset = otaZipAsset else { return }
         let expectedSha = otaManifest?.archiveSha256 ?? ""
         isApplyingOta = true
@@ -554,9 +537,6 @@ final class AppState: ObservableObject {
                             }
                             if res.needsRespring == true {
                                 self.otaNeedsRespring = true
-                            }
-                            if res.needsReboot == true {
-                                self.otaNeedsReboot = true
                             }
                             if appliedList.isEmpty {
                                 self.otaStatusText = "All OTA patches are already up to date."

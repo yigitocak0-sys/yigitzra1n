@@ -113,26 +113,26 @@ PY
   return 0
 }
 
-CURRENT_STEP="1/20 fast_dns.dylib"
+CURRENT_STEP="1/18 fast_dns.dylib"
 if [[ "$HOST_OS" == "Darwin" ]]; then
   if is_up_to_date "$BIN_DIR/fast_dns.dylib" "$ROOT_DIR/src/fast_dns.c"; then
-    echo "[1/20] fast_dns.dylib up to date."
+    echo "[1/18] fast_dns.dylib up to date."
   else
-    echo "[1/20] Building fast_dns.dylib (macOS local DNS + TSS RootTicket hash interposer)..."
+    echo "[1/18] Building fast_dns.dylib (macOS local DNS + TSS RootTicket hash interposer)..."
     run_logged "$LINENO" clang -O2 -dynamiclib -Wall -Wextra \
       "$ROOT_DIR/src/fast_dns.c" -lcurl \
       -o "$BIN_DIR/fast_dns.dylib"
     codesign -f -s - "$BIN_DIR/fast_dns.dylib" 2>/dev/null || true
   fi
 else
-  echo "[1/20] Skipping fast_dns.dylib on Linux (static turdus_merula uses local_server TSS proxy)..."
+  echo "[1/18] Skipping fast_dns.dylib on Linux (static turdus_merula uses local_server TSS proxy)..."
 fi
 
-CURRENT_STEP="2/20 hw_init_probe.bin"
+CURRENT_STEP="2/18 hw_init_probe.bin"
 if is_up_to_date "$BIN_DIR/hw_init_probe.bin" "$ROOT_DIR/src/hw_init_probe.c"; then
-  echo "[2/20] hw_init_probe.bin up to date."
+  echo "[2/18] hw_init_probe.bin up to date."
 else
-  echo "[2/20] Building hw_init_probe.bin (PongoOS ARM64 kext bundle: Touch+WLAN+BT+CamLDO+SN2400+BootLogo)..."
+  echo "[2/18] Building hw_init_probe.bin (PongoOS ARM64 kext bundle: Touch+WLAN+BT+CamLDO+SN2400+BootLogo)..."
   if [[ "$HOST_OS" == "Darwin" ]]; then
     run_logged "$LINENO" clang -target arm64-apple-darwin -Os -mkernel -ffreestanding -fno-stack-protector \
       -Wall -Wextra -Wl,-kext -Wl,-undefined,dynamic_lookup -nostdlib \
@@ -166,22 +166,22 @@ else
   CLANG=(clang -isysroot "$IOS_SDK" -target arm64-apple-ios15.0 -fuse-ld=lld -O2 -Wall -Wextra)
 fi
 
-CURRENT_STEP="3/20 sn2400_charger_daemon"
+CURRENT_STEP="3/18 sn2400_charger_daemon"
 if is_up_to_date "$BIN_DIR/sn2400_charger_daemon" "$ROOT_DIR/src/sn2400_charger_daemon.c" "$ROOT_DIR/entitlements/sn2400_charger_daemon.entitlements.plist"; then
-  echo "[3/20] sn2400_charger_daemon up to date."
+  echo "[3/18] sn2400_charger_daemon up to date."
 else
-  echo "[3/20] Building sn2400_charger_daemon (v10: boot clock, D2255 rails, AOP, thermal-aware adaptive 1.5A, low-wakeup)..."
+  echo "[3/18] Building sn2400_charger_daemon (v10: boot clock, D2255 rails, AOP, thermal-aware adaptive 1.5A, low-wakeup)..."
   run_logged "$LINENO" "${CLANG[@]}" -framework CoreFoundation \
     "$ROOT_DIR/src/sn2400_charger_daemon.c" \
     -o "$BIN_DIR/sn2400_charger_daemon"
   run_logged "$LINENO" sign_ios_bin "$BIN_DIR/sn2400_charger_daemon" "$ROOT_DIR/entitlements/sn2400_charger_daemon.entitlements.plist"
 fi
 
-CURRENT_STEP="4/20 libn71m_avgestalt.dylib"
+CURRENT_STEP="4/18 libn71m_avgestalt.dylib"
 if is_up_to_date "$BIN_DIR/libn71m_avgestalt.dylib" "$ROOT_DIR/src/libn71m_avgestalt.m"; then
-  echo "[4/20] libn71m_avgestalt.dylib up to date."
+  echo "[4/18] libn71m_avgestalt.dylib up to date."
 else
-  echo "[4/20] Building libn71m_avgestalt.dylib (Camera & Preferences N71/N71m capability fix)..."
+  echo "[4/18] Building libn71m_avgestalt.dylib (Camera & Preferences N71/N71m capability fix)..."
   run_logged "$LINENO" "${CLANG[@]}" -dynamiclib -framework Foundation \
     -install_name /usr/lib/libn71m_avgestalt.dylib \
     "$ROOT_DIR/src/libn71m_avgestalt.m" \
@@ -189,11 +189,11 @@ else
   run_logged "$LINENO" sign_ios_bin "$BIN_DIR/libn71m_avgestalt.dylib"
 fi
 
-CURRENT_STEP="5/20 libn71m_tipsmodel.dylib"
+CURRENT_STEP="5/18 libn71m_tipsmodel.dylib"
 if is_up_to_date "$BIN_DIR/libn71m_tipsmodel.dylib" "$ROOT_DIR/src/libn71m_tipsmodel.m"; then
-  echo "[5/20] libn71m_tipsmodel.dylib up to date."
+  echo "[5/18] libn71m_tipsmodel.dylib up to date."
 else
-  echo "[5/20] Building libn71m_tipsmodel.dylib (Tips.app / tipsd A1905 model hook)..."
+  echo "[5/18] Building libn71m_tipsmodel.dylib (Tips.app / tipsd A1905 model hook)..."
   run_logged "$LINENO" "${CLANG[@]}" -dynamiclib -framework Foundation \
     -install_name /usr/lib/libn71m_tipsmodel.dylib \
     "$ROOT_DIR/src/libn71m_tipsmodel.m" \
@@ -201,56 +201,56 @@ else
   run_logged "$LINENO" sign_ios_bin "$BIN_DIR/libn71m_tipsmodel.dylib"
 fi
 
-CURRENT_STEP="6/20 sleepd_stub"
+CURRENT_STEP="6/18 sleepd_stub"
 if is_up_to_date "$BIN_DIR/sleepd_stub" "$ROOT_DIR/src/sleepd_stub.c" "$ROOT_DIR/entitlements/sleepd_stub.entitlements.plist"; then
-  echo "[6/20] sleepd_stub up to date."
+  echo "[6/18] sleepd_stub up to date."
 else
-  echo "[6/20] Building sleepd_stub..."
+  echo "[6/18] Building sleepd_stub..."
   run_logged "$LINENO" "${CLANG[@]}" "$ROOT_DIR/src/sleepd_stub.c" -o "$BIN_DIR/sleepd_stub"
   run_logged "$LINENO" sign_ios_bin "$BIN_DIR/sleepd_stub" "$ROOT_DIR/entitlements/sleepd_stub.entitlements.plist"
 fi
 
-CURRENT_STEP="7/20 ios16_sshd_launcher"
+CURRENT_STEP="7/18 ios16_sshd_launcher"
 if is_up_to_date "$BIN_DIR/ios16_sshd_launcher" "$ROOT_DIR/src/ios16_sshd_launcher.c" "$ROOT_DIR/entitlements/sshd_launcher.entitlements.plist"; then
-  echo "[7/20] ios16_sshd_launcher up to date."
+  echo "[7/18] ios16_sshd_launcher up to date."
 else
-  echo "[7/20] Building ios16_sshd_launcher (native Mach-O OpenSSH bootstrapper, zero /bin/sh dependency)..."
+  echo "[7/18] Building ios16_sshd_launcher (native Mach-O OpenSSH bootstrapper, zero /bin/sh dependency)..."
   run_logged "$LINENO" "${CLANG[@]}" "$ROOT_DIR/src/ios16_sshd_launcher.c" -o "$BIN_DIR/ios16_sshd_launcher"
   run_logged "$LINENO" sign_ios_bin "$BIN_DIR/ios16_sshd_launcher" "$ROOT_DIR/entitlements/sshd_launcher.entitlements.plist"
 fi
 
-CURRENT_STEP="8/20 ssh_rd_init"
+CURRENT_STEP="8/18 ssh_rd_init"
 if is_up_to_date "$BIN_DIR/ssh_rd_init" "$ROOT_DIR/src/ssh_rd_init.c" "$ROOT_DIR/entitlements/sshd_launcher.entitlements.plist"; then
-  echo "[8/20] ssh_rd_init up to date."
+  echo "[8/18] ssh_rd_init up to date."
 else
-  echo "[8/20] Building ssh_rd_init (native Mach-O Maintenance SSH RamDisk supervisor)..."
+  echo "[8/18] Building ssh_rd_init (native Mach-O Maintenance SSH RamDisk supervisor)..."
   run_logged "$LINENO" "${CLANG[@]}" "$ROOT_DIR/src/ssh_rd_init.c" -o "$BIN_DIR/ssh_rd_init"
   run_logged "$LINENO" sign_ios_bin "$BIN_DIR/ssh_rd_init" "$ROOT_DIR/entitlements/sshd_launcher.entitlements.plist"
 fi
 
-CURRENT_STEP="9/20 rd_reset_apfs"
+CURRENT_STEP="9/18 rd_reset_apfs"
 if is_up_to_date "$BIN_DIR/rd_reset_apfs" "$ROOT_DIR/src/rd_reset_apfs.c" "$ROOT_DIR/entitlements/sshd_launcher.entitlements.plist"; then
-  echo "[9/20] rd_reset_apfs up to date."
+  echo "[9/18] rd_reset_apfs up to date."
 else
-  echo "[9/20] Building rd_reset_apfs (native SSH RamDisk unmount + APFS container reset helper)..."
+  echo "[9/18] Building rd_reset_apfs (native SSH RamDisk unmount + APFS container reset helper)..."
   run_logged "$LINENO" "${CLANG[@]}" "$ROOT_DIR/src/rd_reset_apfs.c" -o "$BIN_DIR/rd_reset_apfs"
   run_logged "$LINENO" sign_ios_bin "$BIN_DIR/rd_reset_apfs" "$ROOT_DIR/entitlements/sshd_launcher.entitlements.plist"
 fi
 
-CURRENT_STEP="10/20 yigitzra1n_givemeroot"
+CURRENT_STEP="10/18 yigitzra1n_givemeroot"
 if is_up_to_date "$BIN_DIR/yigitzra1n_givemeroot" "$ROOT_DIR/src/yigitzra1n_givemeroot.c" "$ROOT_DIR/entitlements/givemeroot.entitlements.plist"; then
-  echo "[10/20] yigitzra1n_givemeroot up to date."
+  echo "[10/18] yigitzra1n_givemeroot up to date."
 else
-  echo "[10/20] Building yigitzra1n_givemeroot (Sileo root bridge for nosuid RootFS)..."
+  echo "[10/18] Building yigitzra1n_givemeroot (Sileo root bridge for nosuid RootFS)..."
   run_logged "$LINENO" "${CLANG[@]}" "$ROOT_DIR/src/yigitzra1n_givemeroot.c" -o "$BIN_DIR/yigitzra1n_givemeroot"
   run_logged "$LINENO" sign_ios_bin "$BIN_DIR/yigitzra1n_givemeroot" "$ROOT_DIR/entitlements/givemeroot.entitlements.plist"
 fi
 
-CURRENT_STEP="11/20 bbupdaterpatch_n71"
+CURRENT_STEP="11/18 bbupdaterpatch_n71"
 if is_up_to_date "$BIN_DIR/bbupdaterpatch_n71" "$ROOT_DIR/src/bbupdaterpatch_n71.c"; then
-  echo "[11/20] bbupdaterpatch_n71 up to date."
+  echo "[11/18] bbupdaterpatch_n71 up to date."
 else
-  echo "[11/20] Building bbupdaterpatch_n71 (host RamDisk Mav13 telephony profile patcher)..."
+  echo "[11/18] Building bbupdaterpatch_n71 (host RamDisk Mav13 telephony profile patcher)..."
   run_logged "$LINENO" clang -O2 -Wall -Wextra \
     "$ROOT_DIR/src/bbupdaterpatch_n71.c" \
     -o "$BIN_DIR/bbupdaterpatch_n71"
@@ -259,11 +259,11 @@ else
   fi
 fi
 
-CURRENT_STEP="12/20 dscpatch_n71"
+CURRENT_STEP="12/18 dscpatch_n71"
 if is_up_to_date "$BIN_DIR/dscpatch_n71" "$ROOT_DIR/src/dscpatch_n71.c"; then
-  echo "[12/20] dscpatch_n71 up to date."
+  echo "[12/18] dscpatch_n71 up to date."
 else
-  echo "[12/20] Building dscpatch_n71 (host ARM64 DSC Mav13 telephony profile + SHA256 CD patcher)..."
+  echo "[12/18] Building dscpatch_n71 (host ARM64 DSC Mav13 telephony profile + SHA256 CD patcher)..."
   if [[ "$HOST_OS" == "Darwin" ]]; then
     run_logged "$LINENO" clang -O2 -Wall -Wextra \
       "$ROOT_DIR/src/dscpatch_n71.c" \
@@ -276,11 +276,11 @@ else
   fi
 fi
 
-CURRENT_STEP="13/20 libn71m_pridefix.dylib"
+CURRENT_STEP="13/18 libn71m_pridefix.dylib"
 if is_up_to_date "$BIN_DIR/libn71m_pridefix.dylib" "$ROOT_DIR/src/libn71m_pridefix.m"; then
-  echo "[13/20] libn71m_pridefix.dylib up to date."
+  echo "[13/18] libn71m_pridefix.dylib up to date."
 else
-  echo "[13/20] Building libn71m_pridefix.dylib (A9 Metal non-uniform threadgroup guard for PridePosterExtension)..."
+  echo "[13/18] Building libn71m_pridefix.dylib (A9 Metal non-uniform threadgroup guard for PridePosterExtension)..."
   run_logged "$LINENO" "${CLANG[@]}" -dynamiclib -framework Foundation \
     -install_name /usr/lib/libn71m_pridefix.dylib \
     "$ROOT_DIR/src/libn71m_pridefix.m" \
@@ -288,11 +288,11 @@ else
   run_logged "$LINENO" sign_ios_bin "$BIN_DIR/libn71m_pridefix.dylib"
 fi
 
-CURRENT_STEP="14/20 libn71m_sirifix.dylib"
+CURRENT_STEP="14/18 libn71m_sirifix.dylib"
 if is_up_to_date "$BIN_DIR/libn71m_sirifix.dylib" "$ROOT_DIR/src/libn71m_sirifix.m"; then
-  echo "[14/20] libn71m_sirifix.dylib up to date."
+  echo "[14/18] libn71m_sirifix.dylib up to date."
 else
-  echo "[14/20] Building libn71m_sirifix.dylib (corespeechd ADAMSRSensorWriter weak-SensorKit NULL guard)..."
+  echo "[14/18] Building libn71m_sirifix.dylib (corespeechd ADAMSRSensorWriter weak-SensorKit NULL guard)..."
   run_logged "$LINENO" "${CLANG[@]}" -dynamiclib -framework Foundation \
     -install_name /usr/lib/libn71m_sirifix.dylib \
     "$ROOT_DIR/src/libn71m_sirifix.m" \
@@ -300,11 +300,11 @@ else
   run_logged "$LINENO" sign_ios_bin "$BIN_DIR/libn71m_sirifix.dylib"
 fi
 
-CURRENT_STEP="15/20 libn71m_notesfix.dylib"
+CURRENT_STEP="15/18 libn71m_notesfix.dylib"
 if is_up_to_date "$BIN_DIR/libn71m_notesfix.dylib" "$ROOT_DIR/src/libn71m_notesfix.m"; then
-  echo "[15/20] libn71m_notesfix.dylib up to date."
+  echo "[15/18] libn71m_notesfix.dylib up to date."
 else
-  echo "[15/20] Building libn71m_notesfix.dylib (MobileNotes Coherence CRAssetManager createDirectoryAtURL fallback)..."
+  echo "[15/18] Building libn71m_notesfix.dylib (MobileNotes Coherence CRAssetManager createDirectoryAtURL fallback)..."
   run_logged "$LINENO" "${CLANG[@]}" -dynamiclib -framework Foundation \
     -install_name /usr/lib/libn71m_notesfix.dylib \
     "$ROOT_DIR/src/libn71m_notesfix.m" \
@@ -312,11 +312,11 @@ else
   run_logged "$LINENO" sign_ios_bin "$BIN_DIR/libn71m_notesfix.dylib"
 fi
 
-CURRENT_STEP="16/20 libyigitzra1n_sb.dylib"
+CURRENT_STEP="16/18 libyigitzra1n_sb.dylib"
 if is_up_to_date "$BIN_DIR/libyigitzra1n_sb.dylib" "$ROOT_DIR/src/libyigitzra1n_sb.m"; then
-  echo "[16/20] libyigitzra1n_sb.dylib up to date."
+  echo "[16/18] libyigitzra1n_sb.dylib up to date."
 else
-  echo "[16/20] Building libyigitzra1n_sb.dylib (SpringBoard Dynamic Island, DynamicSplit status bar & AOD LCD tweak)..."
+  echo "[16/18] Building libyigitzra1n_sb.dylib (SpringBoard Dynamic Island, DynamicSplit status bar & AOD LCD tweak)..."
   run_logged "$LINENO" "${CLANG[@]}" -dynamiclib -fobjc-arc -framework Foundation \
     -Wl,-no_warn_inits \
     -install_name /usr/lib/libyigitzra1n_sb.dylib \
@@ -325,11 +325,11 @@ else
   run_logged "$LINENO" sign_ios_bin "$BIN_DIR/libyigitzra1n_sb.dylib"
 fi
 
-CURRENT_STEP="17/20 libn71m_photosposterfix.dylib"
+CURRENT_STEP="17/18 libn71m_photosposterfix.dylib"
 if is_up_to_date "$BIN_DIR/libn71m_photosposterfix.dylib" "$ROOT_DIR/src/libn71m_photosposterfix.m"; then
-  echo "[17/20] libn71m_photosposterfix.dylib up to date."
+  echo "[17/18] libn71m_photosposterfix.dylib up to date."
 else
-  echo "[17/20] Building libn71m_photosposterfix.dylib (A9 Photos wallpaper HEIC -> JPEG/PNG archiver fix)..."
+  echo "[17/18] Building libn71m_photosposterfix.dylib (A9 Photos wallpaper HEIC -> JPEG/PNG archiver fix)..."
   run_logged "$LINENO" "${CLANG[@]}" -dynamiclib -fobjc-arc -framework Foundation \
     -Wl,-no_warn_inits \
     -install_name /usr/lib/libn71m_photosposterfix.dylib \
@@ -338,42 +338,16 @@ else
   run_logged "$LINENO" sign_ios_bin "$BIN_DIR/libn71m_photosposterfix.dylib"
 fi
 
-CURRENT_STEP="18/20 libn71m_bbvoice.dylib"
-if is_up_to_date "$BIN_DIR/libn71m_bbvoice.dylib" "$ROOT_DIR/src/libn71m_bbvoice.c"; then
-  echo "[18/20] libn71m_bbvoice.dylib up to date."
-else
-  echo "[18/20] Building libn71m_bbvoice.dylib (CommCenter Mav13 hybrid Voice/SMS + LTE bearer fix)..."
-  run_logged "$LINENO" "${CLANG[@]}" -dynamiclib \
-    -Wl,-no_warn_inits \
-    -install_name /usr/lib/libn71m_bbvoice.dylib \
-    "$ROOT_DIR/src/libn71m_bbvoice.c" \
-    -o "$BIN_DIR/libn71m_bbvoice.dylib"
-  run_logged "$LINENO" sign_ios_bin "$BIN_DIR/libn71m_bbvoice.dylib"
-fi
-
-CURRENT_STEP="19/20 libn71m_vpfix.dylib"
-if is_up_to_date "$BIN_DIR/libn71m_vpfix.dylib" "$ROOT_DIR/src/libn71m_vpfix.c"; then
-  echo "[19/20] libn71m_vpfix.dylib up to date."
-else
-  echo "[19/20] Building libn71m_vpfix.dylib (mediaserverd libAudioDSP VoiceProcessorV4 4-mic gain/AEC fix)..."
-  run_logged "$LINENO" "${CLANG[@]}" -dynamiclib -framework CoreFoundation \
-    -Wl,-no_warn_inits \
-    -install_name /usr/lib/libn71m_vpfix.dylib \
-    "$ROOT_DIR/src/libn71m_vpfix.c" \
-    -o "$BIN_DIR/libn71m_vpfix.dylib"
-  run_logged "$LINENO" sign_ios_bin "$BIN_DIR/libn71m_vpfix.dylib"
-fi
-
-CURRENT_STEP="20/20 yigitzra1n.app"
+CURRENT_STEP="18/18 yigitzra1n.app"
 if [[ "$HOST_OS" == "Darwin" && "${YIGITZRA1N_FORCE_CLT_SDK:-0}" != "1" ]] && \
    is_up_to_date "$BUILD_DIR/yigitzra1n.app/yigitzra1n" "$ROOT_DIR/scripts/build_yigitzra1n_app.py" "$ROOT_DIR/VERSION" "$ROOT_DIR/src/yigitzra1n_app/"* && \
    [[ -x "$BUILD_DIR/yigitzra1n.app/yigitzra1n-helper" ]]; then
-  echo "[20/20] yigitzra1n.app up to date."
+  echo "[18/18] yigitzra1n.app up to date."
 elif [[ "$HOST_OS" == "Darwin" && "${YIGITZRA1N_FORCE_CLT_SDK:-0}" != "1" ]] && \
      python3 "$ROOT_DIR/scripts/build_yigitzra1n_app.py" --root "$ROOT_DIR" --out-app "$BUILD_DIR/yigitzra1n.app" --zip-out "$BUILD_DIR/yigitzra1n-app.zip" >/dev/null 2>&1; then
-  echo "[20/20] Built yigitzra1n.app from source with Xcode iPhoneOS SDK"
+  echo "[18/18] Built yigitzra1n.app from source with Xcode iPhoneOS SDK"
 else
-  echo "[20/20] Preparing yigitzra1n.app (checking GitHub Releases for latest prebuilt yigitzra1n-app.zip)..."
+  echo "[18/18] Preparing yigitzra1n.app (checking GitHub Releases for latest prebuilt yigitzra1n-app.zip)..."
   python3 - "$BUILD_DIR" <<'PY' || echo "[!] Warning: could not fetch prebuilt yigitzra1n-app.zip (continuing with existing/none)"
 import json, pathlib, shutil, tempfile, urllib.request, zipfile, sys
 build_dir = pathlib.Path(sys.argv[1])
@@ -420,7 +394,7 @@ print(f"[+] Fetched prebuilt yigitzra1n.app ({remote_tag}) -> {dst}")
 PY
 fi
 
-for f in sn2400_charger_daemon libn71m_avgestalt.dylib libn71m_tipsmodel.dylib libn71m_pridefix.dylib libn71m_sirifix.dylib libn71m_notesfix.dylib libn71m_photosposterfix.dylib libn71m_bbvoice.dylib libn71m_vpfix.dylib libyigitzra1n_sb.dylib sleepd_stub ios16_sshd_launcher ssh_rd_init rd_reset_apfs hw_init_probe.bin fast_dns.dylib yigitzra1n_givemeroot bbupdaterpatch_n71 dscpatch_n71; do
+for f in sn2400_charger_daemon libn71m_avgestalt.dylib libn71m_tipsmodel.dylib libn71m_pridefix.dylib libn71m_sirifix.dylib libn71m_notesfix.dylib libn71m_photosposterfix.dylib libyigitzra1n_sb.dylib sleepd_stub ios16_sshd_launcher ssh_rd_init rd_reset_apfs hw_init_probe.bin fast_dns.dylib yigitzra1n_givemeroot bbupdaterpatch_n71 dscpatch_n71; do
   if [[ -f "$BIN_DIR/$f" ]]; then
     ln -sf "bin/$f" "$BUILD_DIR/$f"
   fi

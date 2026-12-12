@@ -49,7 +49,7 @@ def sign_binary(binary_path: Path, ent_path: Path = None) -> None:
         return
 
     subprocess.run(["/usr/bin/xattr", "-c", str(binary_path)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    cmd = ["codesign", "-f", "-s", "-", "--pagesize", "4096"]
+    cmd = ["codesign", "-f", "-s", "-"]
     if binary_path.name == "Sileo":
         cmd += ["--identifier", "org.coolstar.SileoStore"]
     if ent_path is not None:
@@ -65,7 +65,7 @@ def sign_binary(binary_path: Path, ent_path: Path = None) -> None:
             shutil.copyfile(binary_path, tmp_bin)
             shutil.copymode(binary_path, tmp_bin)
             subprocess.run(["/usr/bin/xattr", "-c", str(tmp_bin)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            tmp_cmd = ["codesign", "-f", "-s", "-", "--pagesize", "4096"]
+            tmp_cmd = ["codesign", "-f", "-s", "-"]
             if binary_path.name == "Sileo":
                 tmp_cmd += ["--identifier", "org.coolstar.SileoStore"]
             if ent_path is not None:
@@ -435,12 +435,6 @@ def main() -> int:
             'Dir::Bin::zstd "/var/jb/usr/bin/zstd";\n',
             encoding="utf-8",
         )
-        hook_p = apt_conf_d / "99yigitzra1n"
-        hook_p.write_text(
-            'DPkg::Post-Invoke { "if [ -x /Applications/yigitzra1n.app/yigitzra1n-helper ]; then /Applications/yigitzra1n.app/yigitzra1n-helper fix-jb-apps >/dev/null 2>&1 || true; fi"; };\n',
-            encoding="utf-8",
-        )
-        os.chmod(hook_p, 0o644)
 
     if platform.system() == "Darwin":
         subprocess.run(["/usr/bin/xattr", "-cr", str(jb_root)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -366,9 +366,6 @@ def main() -> int:
         "Applications/MobileNotes.app/MobileNotes",
         "System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd",
         "System/Library/PrivateFrameworks/PhotosUIPrivate.framework/PlugIns/PhotosPosterProvider.appex/PhotosPosterProvider",
-        "System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter",
-        "usr/sbin/mediaserverd",
-        "Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio",
         "usr/libexec/backboardd",
         "usr/libexec/locationd",
         "usr/libexec/watchdogd",
@@ -424,6 +421,8 @@ def main() -> int:
         "System/Library/PrivateFrameworks/CMCapture.framework/N71",
         "System/Library/PrivateFrameworks/CMCapture.framework/N71m",
         "Library/Audio/Tunings/N71",
+        "System/Library/Carrier Bundles/iPhone/",
+        "System/Library/CountryBundles/iPhone/",
     )
     i15_want_exact = {
         "System/Library/ThermalMonitor/N71AP-Info.plist",
@@ -434,7 +433,11 @@ def main() -> int:
     i15_subset = []
     for p in i15_nodes:
         if p in i15_want_exact or any(p.startswith(pref) for pref in i15_want_prefixes):
-            i15_subset.append(p)
+            if p.startswith(("System/Library/Carrier Bundles/iPhone/", "System/Library/CountryBundles/iPhone/")):
+                if "n71" in Path(p).name.lower():
+                    i15_subset.append(p)
+            else:
+                i15_subset.append(p)
         elif p.startswith("System/Library/ProductDocuments/RegulatoryImages/") and "N71" in Path(p).name:
             i15_subset.append(p)
     i15_img.extract_subset(i15_inv_json, i15_subset, mnt_r15)
@@ -470,10 +473,6 @@ def main() -> int:
         av_p = stage_r16 / f"System/Library/PrivateFrameworks/CMCapture.framework/{cam_model}/AVCaptureSession.plist"
         if av_p.is_file():
             subprocess.run([args.venv_py, str(root_dir / "scripts/patch_cmcapture_plist.py"), str(av_p)], check=True)
-
-    tun_dir = stage_r16 / "Library/Audio/Tunings/N71"
-    if tun_dir.is_dir():
-        subprocess.run([args.venv_py, str(root_dir / "scripts/gen_vpv4_d20_tunings.py"), str(tun_dir), "n71"], check=True)
 
     (stage_r16 / "usr/local/share/backups").mkdir(parents=True, exist_ok=True)
     for tm_board in ("N71AP", "N71mAP"):
@@ -716,12 +715,33 @@ def main() -> int:
     if pruned_lt:
         print(f"  [+] Pruned {pruned_lt} unmodified iPad .loctable file(s) from overlay (preserving stock APFS inodes).")
 
-    print("  [*] Upgrading N71/N71m PosterKit jetsam limits (preserving clean iOS 16.7.16 Carrier Bundle signatures)...")
-    cb_cn_iphone = stage_r16 / "System/Library/CountryBundles/iPhone"
-    if not cb_cn_iphone.exists() and not cb_cn_iphone.is_symlink() and "System/Library/CountryBundles/iPhone" not in r16_all_paths:
-        if "System/Library/CountryBundles/iPad" in r16_dirs or (stage_r16 / "System/Library/CountryBundles/iPad").is_dir():
-            cb_cn_iphone.parent.mkdir(parents=True, exist_ok=True)
-            os.symlink("iPad", cb_cn_iphone)
+    print("  [*] Staging 15.8.8 N71 carrier overrides & PosterKit jetsam limits...")
+    copied_cb = 0
+    for sub in ("System/Library/Carrier Bundles/iPhone", "System/Library/CountryBundles/iPhone"):
+        src_base = mnt_r15 / sub
+        dst_base = stage_r16 / sub
+        if not src_base.is_dir():
+            continue
+        for cur_root, _, files in os.walk(src_base):
+            rel_dir = Path(cur_root).relative_to(src_base)
+            if not rel_dir.parts:
+                continue
+            top_rel = f"{sub}/{rel_dir.parts[0]}"
+            top_node = r16_nodes.get(top_rel)
+            top_exists = (top_node and top_node["is_dir"]) or (dst_base / rel_dir.parts[0]).is_dir()
+            if not top_exists or (top_node and top_node["is_link"]):
+                continue
+            for fn in files:
+                if "n71" not in fn.lower():
+                    continue
+                full_rel = f"{sub}/{(rel_dir / fn).as_posix()}"
+                dst_f = dst_base / rel_dir / fn
+                if full_rel in r16_all_paths or dst_f.exists():
+                    continue
+                dst_f.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(Path(cur_root) / fn, dst_f)
+                os.chmod(dst_f, 0o644)
+                copied_cb += 1
 
     d20_p = mnt_ip8 / "System/Library/LaunchDaemons/com.apple.jetsamproperties.D20.plist"
     j72_p = stage_r16 / "System/Library/LaunchDaemons/com.apple.jetsamproperties.J72t.plist"
@@ -754,16 +774,7 @@ def main() -> int:
                             m_ovr[k] = entry
             jp.write_bytes(plistlib.dumps(merged, fmt=plistlib.FMT_BINARY))
             os.chmod(jp, 0o644)
-    print("[+] Upgraded N71/N71m jetsam plists to iOS 16.7.16 D20+J72t base")
-    subprocess.run(
-        [
-            args.venv_py,
-            str(root_dir / "scripts/patch_jetsam_stability.py"),
-            str(stage_r16 / "System/Library/LaunchDaemons/com.apple.jetsamproperties.N71.plist"),
-            str(stage_r16 / "System/Library/LaunchDaemons/com.apple.jetsamproperties.N71m.plist"),
-        ],
-        check=True,
-    )
+    print(f"[+] Merged {copied_cb} N71 carrier/country override files & upgraded N71/N71m jetsam plists")
 
     ip8_ld = mnt_ip8 / "System/Library/xpc/launchd.plist"
     ip8_exts = plistlib.loads(ip8_ld.read_bytes()).get("AppExtensions", {})
@@ -791,8 +802,6 @@ def main() -> int:
         ("libn71m_sirifix.dylib", "usr/lib/libn71m_sirifix.dylib"),
         ("libn71m_notesfix.dylib", "usr/lib/libn71m_notesfix.dylib"),
         ("libn71m_photosposterfix.dylib", "usr/lib/libn71m_photosposterfix.dylib"),
-        ("libn71m_bbvoice.dylib", "usr/lib/libn71m_bbvoice.dylib"),
-        ("libn71m_vpfix.dylib", "usr/lib/libn71m_vpfix.dylib"),
     ):
         dp = stage_r16 / dst_rel
         dp.parent.mkdir(parents=True, exist_ok=True)
@@ -842,8 +851,6 @@ def main() -> int:
         ("Applications/MobileNotes.app/MobileNotes", "MobileNotes.orig", "/usr/lib/libn71m_notesfix.dylib", "com.apple.mobilenotes", True),
         ("System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd", "corespeechd.orig", "/usr/lib/libn71m_sirifix.dylib", "com.apple.corespeechd", False),
         ("System/Library/PrivateFrameworks/PhotosUIPrivate.framework/PlugIns/PhotosPosterProvider.appex/PhotosPosterProvider", "PhotosPosterProvider.orig", "/usr/lib/libn71m_photosposterfix.dylib", "com.apple.PhotosUIPrivate.PhotosPosterProvider", True),
-        ("System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter", "CommCenter.orig", "/usr/lib/libn71m_bbvoice.dylib", "com.apple.commcenter", True),
-        ("usr/sbin/mediaserverd", "mediaserverd.orig", "/usr/lib/libn71m_vpfix.dylib", "com.apple.mediaserverd", True),
     ]
     if (stage_r16 / "usr/lib/libyigitzra1n_sb.dylib").is_file():
         patch_targets.append(("System/Library/CoreServices/SpringBoard.app/SpringBoard", "SpringBoard.orig", "/usr/lib/libyigitzra1n_sb.dylib", "com.apple.springboard", True))
@@ -890,22 +897,6 @@ def main() -> int:
         bb_ent.unlink(missing_ok=True)
         shutil.move(str(bb_pat), str(bb_path))
         os.chmod(bb_path, 0o755)
-
-    va_path = stage_r16 / "Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio"
-    if va_path.is_file():
-        print("  [*] Patching VirtualAudio.plugin (Siri & Dictation vspd built-in mic power fix)...")
-        shutil.copy2(va_path, stage_r16 / "usr/local/share/backups/VirtualAudio.orig")
-        va_ent_bytes = extract_entitlements_ldid(ldid_bin, va_path)
-        va_pat = work / "VirtualAudio.patched"
-        shutil.copy2(va_path, va_pat)
-        subprocess.run([args.venv_py, str(root_dir / "scripts/patch_virtualaudio_vspd.py"), str(va_pat)], check=True)
-        va_ent = work / "VirtualAudio.ent.plist"
-        if va_ent_bytes:
-            va_ent.write_bytes(va_ent_bytes)
-        sign_with_ldid(ldid_bin, va_pat, "com.apple.audio.CoreAudio.VirtualAudio", va_ent if va_ent_bytes else None)
-        va_ent.unlink(missing_ok=True)
-        shutil.move(str(va_pat), str(va_path))
-        os.chmod(va_path, 0o755)
 
     loc_path = stage_r16 / "usr/libexec/locationd"
     if loc_path.is_file():
