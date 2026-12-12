@@ -391,6 +391,19 @@ def update_zip_install(
             print("[!] Downloaded archive does not look like yigitzra1n.", file=sys.stderr)
             return EXIT_ERR if explicit else EXIT_OK
 
+        if not force:
+            def _ver_tuple(p: pathlib.Path) -> tuple[int, ...]:
+                if not p.is_file():
+                    return (0,)
+                nums = [int(x) for x in re.findall(r"\d+", p.read_text(encoding="utf-8", errors="ignore"))]
+                return tuple(nums) if nums else (0,)
+            loc_v = _ver_tuple(root / "VERSION")
+            rem_v = _ver_tuple(src_root / "VERSION")
+            if loc_v > rem_v:
+                if explicit or check_only:
+                    print(f"[+] Local version ({'.'.join(map(str, loc_v))}) is newer than remote ({'.'.join(map(str, rem_v))}); skipping update.")
+                return EXIT_OK
+
         if not force and tree_matches_source(src_root, root):
             commit_file.write_text(remote_sha + "\n", encoding="utf-8")
             if explicit or check_only:

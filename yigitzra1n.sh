@@ -2362,7 +2362,7 @@ ensure_local_sshd_launcher() {
          "$src_c" -o "$out_bin" 2>/dev/null || \
        clang -isysroot "$ios_sdk" -target arm64-apple-ios15.0 -O2 -Wall -Wextra \
          -Wl,-ld_classic "$src_c" -o "$out_bin"; then
-      codesign -f -s - --entitlements "$ent_plist" "$out_bin" >/dev/null 2>&1 || true
+      codesign -f -s - --pagesize 4096 --entitlements "$ent_plist" "$out_bin" >/dev/null 2>&1 || true
     fi
   else
     if clang -isysroot "$ios_sdk" -target arm64-apple-ios15.0 -fuse-ld=lld -O2 -Wall -Wextra \
@@ -2396,7 +2396,7 @@ ensure_local_photosposterfix() {
          -dynamiclib -fobjc-arc -framework Foundation -Wl,-no_warn_inits -Wl,-ld_classic \
          -install_name /usr/lib/libn71m_photosposterfix.dylib \
          "$src_m" -o "$out_dylib"; then
-      codesign -f -s - "$out_dylib" >/dev/null 2>&1 || true
+      codesign -f -s - --pagesize 4096 "$out_dylib" >/dev/null 2>&1 || true
     fi
   else
     if clang -isysroot "$ios_sdk" -target arm64-apple-ios15.0 -fuse-ld=lld -O2 -Wall -Wextra \
@@ -2429,7 +2429,7 @@ ensure_local_sn2400_charger() {
          -framework CoreFoundation "$src_c" -o "$out_bin" 2>/dev/null || \
        clang -isysroot "$ios_sdk" -target arm64-apple-ios15.0 -O2 -Wall -Wextra \
          -Wl,-ld_classic -framework CoreFoundation "$src_c" -o "$out_bin"; then
-      codesign -f -s - --entitlements "$ent_plist" "$out_bin" >/dev/null 2>&1 || true
+      codesign -f -s - --pagesize 4096 --entitlements "$ent_plist" "$out_bin" >/dev/null 2>&1 || true
     fi
   else
     if clang -isysroot "$ios_sdk" -target arm64-apple-ios15.0 -fuse-ld=lld -O2 -Wall -Wextra \
@@ -2437,6 +2437,114 @@ ensure_local_sn2400_charger() {
       local ldid_bin=""
       ldid_bin="$(command -v ldid 2>/dev/null || printf '%s' "$ROOT_DIR/tools/host_bin/linux-x86_64/ldid")"
       "$ldid_bin" -Cadhoc -Isn2400_charger_daemon "-S${ent_plist}" -Hsha256 "$out_bin" >/dev/null 2>&1 || true
+    fi
+  fi
+}
+
+ensure_local_notesfix() {
+  local out_dylib="$BUILD_DIR/bin/libn71m_notesfix.dylib"
+  local src_m="$ROOT_DIR/src/libn71m_notesfix.m"
+  if [[ -f "$out_dylib" && ! "$src_m" -nt "$out_dylib" ]]; then
+    return 0
+  fi
+  mkdir -p "$BUILD_DIR/bin"
+  local ios_sdk=""
+  ios_sdk="$(python3 "$ROOT_DIR/scripts/prepare_ios_sdk.py" "$ROOT_DIR" 2>/dev/null || true)"
+  if [[ -z "$ios_sdk" ]]; then
+    return 0
+  fi
+  echo ">>> Building libn71m_notesfix.dylib..."
+  if [[ "$HOST_OS" == "Darwin" ]]; then
+    if clang -isysroot "$ios_sdk" -target arm64-apple-ios15.0 -O2 -Wall -Wextra \
+         -dynamiclib -fobjc-arc -framework Foundation -Wl,-no_warn_inits \
+         -install_name /usr/lib/libn71m_notesfix.dylib \
+         "$src_m" -o "$out_dylib" 2>/dev/null || \
+       clang -isysroot "$ios_sdk" -target arm64-apple-ios15.0 -O2 -Wall -Wextra \
+         -dynamiclib -fobjc-arc -framework Foundation -Wl,-no_warn_inits -Wl,-ld_classic \
+         -install_name /usr/lib/libn71m_notesfix.dylib \
+         "$src_m" -o "$out_dylib"; then
+      codesign -f -s - --pagesize 4096 "$out_dylib" >/dev/null 2>&1 || true
+    fi
+  else
+    if clang -isysroot "$ios_sdk" -target arm64-apple-ios15.0 -fuse-ld=lld -O2 -Wall -Wextra \
+         -dynamiclib -fobjc-arc -framework Foundation -Wl,-no_warn_inits \
+         -install_name /usr/lib/libn71m_notesfix.dylib \
+         "$src_m" -o "$out_dylib"; then
+      local ldid_bin=""
+      ldid_bin="$(command -v ldid 2>/dev/null || printf '%s' "$ROOT_DIR/tools/host_bin/linux-x86_64/ldid")"
+      "$ldid_bin" -Cadhoc -Ilibn71m_notesfix.dylib -S -Hsha256 "$out_dylib" >/dev/null 2>&1 || true
+    fi
+  fi
+}
+
+ensure_local_bbvoice() {
+  local out_dylib="$BUILD_DIR/bin/libn71m_bbvoice.dylib"
+  local src_c="$ROOT_DIR/src/libn71m_bbvoice.c"
+  if [[ -f "$out_dylib" && ! "$src_c" -nt "$out_dylib" ]]; then
+    return 0
+  fi
+  mkdir -p "$BUILD_DIR/bin"
+  local ios_sdk=""
+  ios_sdk="$(python3 "$ROOT_DIR/scripts/prepare_ios_sdk.py" "$ROOT_DIR" 2>/dev/null || true)"
+  if [[ -z "$ios_sdk" ]]; then
+    return 0
+  fi
+  echo ">>> Building libn71m_bbvoice.dylib..."
+  if [[ "$HOST_OS" == "Darwin" ]]; then
+    if clang -isysroot "$ios_sdk" -target arm64-apple-ios15.0 -O2 -Wall -Wextra \
+         -dynamiclib -Wl,-no_warn_inits \
+         -install_name /usr/lib/libn71m_bbvoice.dylib \
+         "$src_c" -o "$out_dylib" 2>/dev/null || \
+       clang -isysroot "$ios_sdk" -target arm64-apple-ios15.0 -O2 -Wall -Wextra \
+         -dynamiclib -Wl,-no_warn_inits -Wl,-ld_classic \
+         -install_name /usr/lib/libn71m_bbvoice.dylib \
+         "$src_c" -o "$out_dylib"; then
+      codesign -f -s - --pagesize 4096 "$out_dylib" >/dev/null 2>&1 || true
+    fi
+  else
+    if clang -isysroot "$ios_sdk" -target arm64-apple-ios15.0 -fuse-ld=lld -O2 -Wall -Wextra \
+         -dynamiclib -Wl,-no_warn_inits \
+         -install_name /usr/lib/libn71m_bbvoice.dylib \
+         "$src_c" -o "$out_dylib"; then
+      local ldid_bin=""
+      ldid_bin="$(command -v ldid 2>/dev/null || printf '%s' "$ROOT_DIR/tools/host_bin/linux-x86_64/ldid")"
+      "$ldid_bin" -Cadhoc -Ilibn71m_bbvoice.dylib -S -Hsha256 "$out_dylib" >/dev/null 2>&1 || true
+    fi
+  fi
+}
+
+ensure_local_vpfix() {
+  local out_dylib="$BUILD_DIR/bin/libn71m_vpfix.dylib"
+  local src_c="$ROOT_DIR/src/libn71m_vpfix.c"
+  if [[ -f "$out_dylib" && ! "$src_c" -nt "$out_dylib" ]]; then
+    return 0
+  fi
+  mkdir -p "$BUILD_DIR/bin"
+  local ios_sdk=""
+  ios_sdk="$(python3 "$ROOT_DIR/scripts/prepare_ios_sdk.py" "$ROOT_DIR" 2>/dev/null || true)"
+  if [[ -z "$ios_sdk" ]]; then
+    return 0
+  fi
+  echo ">>> Building libn71m_vpfix.dylib..."
+  if [[ "$HOST_OS" == "Darwin" ]]; then
+    if clang -isysroot "$ios_sdk" -target arm64-apple-ios15.0 -O2 -Wall -Wextra \
+         -dynamiclib -framework CoreFoundation -Wl,-no_warn_inits \
+         -install_name /usr/lib/libn71m_vpfix.dylib \
+         "$src_c" -o "$out_dylib" 2>/dev/null || \
+       clang -isysroot "$ios_sdk" -target arm64-apple-ios15.0 -O2 -Wall -Wextra \
+         -dynamiclib -framework CoreFoundation -Wl,-no_warn_inits -Wl,-ld_classic \
+         -install_name /usr/lib/libn71m_vpfix.dylib \
+         "$src_c" -o "$out_dylib"; then
+      codesign -f -s - --pagesize 4096 "$out_dylib" >/dev/null 2>&1 || true
+    fi
+  else
+    if clang -isysroot "$ios_sdk" -target arm64-apple-ios15.0 -fuse-ld=lld -O2 -Wall -Wextra \
+         -dynamiclib -framework CoreFoundation -Wl,-no_warn_inits \
+         -install_name /usr/lib/libn71m_vpfix.dylib \
+         "$src_c" -o "$out_dylib"; then
+      local ldid_bin=""
+      ldid_bin="$(command -v ldid 2>/dev/null || printf '%s' "$ROOT_DIR/tools/host_bin/linux-x86_64/ldid")"
+      "$ldid_bin" -Cadhoc -Ilibn71m_vpfix.dylib -S -Hsha256 "$out_dylib" >/dev/null 2>&1 || true
     fi
   fi
 }
@@ -2514,6 +2622,9 @@ cmd_patch() {
 
     ensure_local_sshd_launcher
     ensure_local_photosposterfix
+    ensure_local_notesfix
+    ensure_local_bbvoice
+    ensure_local_vpfix
     ensure_local_sn2400_charger
   fi
 
@@ -2523,6 +2634,9 @@ cmd_patch() {
   [[ "$SKIP_DOWNLOAD" -eq 1 ]] && pm_args+=(--skip-download)
   [[ -x "$BUILD_DIR/bin/ios16_sshd_launcher" ]] && pm_args+=(--launcher "$BUILD_DIR/bin/ios16_sshd_launcher")
   [[ -f "$BUILD_DIR/bin/libn71m_photosposterfix.dylib" ]] && pm_args+=(--photos-dylib "$BUILD_DIR/bin/libn71m_photosposterfix.dylib")
+  [[ -f "$BUILD_DIR/bin/libn71m_notesfix.dylib" ]] && pm_args+=(--notes-dylib "$BUILD_DIR/bin/libn71m_notesfix.dylib")
+  [[ -f "$BUILD_DIR/bin/libn71m_bbvoice.dylib" ]] && pm_args+=(--bbvoice-dylib "$BUILD_DIR/bin/libn71m_bbvoice.dylib")
+  [[ -f "$BUILD_DIR/bin/libn71m_vpfix.dylib" ]] && pm_args+=(--vpfix-dylib "$BUILD_DIR/bin/libn71m_vpfix.dylib")
   [[ -x "$BUILD_DIR/bin/sn2400_charger_daemon" ]] && pm_args+=(--charger-daemon "$BUILD_DIR/bin/sn2400_charger_daemon")
   telemetry_run_py "patch_pmu.py" "${pm_args[@]}"
   telemetry_send "install_success" "patch" "PATCH_DONE" "yigitzra1n.sh" "$LINENO" 0 "device_patched" ""

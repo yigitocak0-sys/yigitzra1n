@@ -1,65 +1,63 @@
-# yigitzra1n v3.0
+# yigitzra1n v4.0
 
-**iOS 16.7.16 for iPhone 6s — macOS & Linux (`x86_64`) Desktop GUI + CLI, Real SEP, AppleD2255PMU, Baseband & On-Device `yigitzra1n.app`**
+**iOS 16.7.16 for iPhone 6s — macOS & Linux (`x86_64`) Desktop App + CLI, Baseband.**
 
-> [English](#whats-new-in-v30) · [Türkçe](#türkçe)
+> [English](#whats-new-in-v40) · [Türkçe](#türkçe)
 
-yigitzra1n v3.0 is an open-source tool that installs and tethered-boots iOS 16.7.16 on the 4.7-inch iPhone 6s, which Apple officially dropped after iOS 15.
+I built yigitzra1n to install and tethered-boot iOS 16.7.16 on the 4.7-inch iPhone 6s, which Apple dropped after iOS 15.
 
-It runs on both **macOS (Apple Silicon & Intel)** and **Linux (`x86_64`)**, with a native cross-platform desktop GUI (`yigitzra1n.app` on macOS, `yigitzra1n-gui` on Linux) alongside the full terminal CLI. You get real SEP, real `AppleD2255PMU`, real baseband, official Apple activation, and the native on-device `yigitzra1n.app` for Dynamic Island, Always On Display, `.tendies` wallpapers, system tweaks, self-updates, and direct two-way chat. All patches are baked straight into the RootFS and kernelcache during image preparation, so you set it up like a regular iPhone.
+It runs on macOS (Apple Silicon and Intel, macOS 11+) and Linux (`x86_64`), with both a desktop app and a terminal CLI. I bake all the patches into the system image while you prepare it, so once the phone boots, you set it up and activate it just like a regular iPhone.
 
-## What's New in v3.0
+## What's new in v4.0
 
-- **Full Linux (`x86_64`) Support:** Complete `prepare`, `install`, `boot`, `patch`, `install-app`, `sideload`, `ssh-ramdisk`, and `uninstall` support on Linux (`x86_64`, Ubuntu 24.04/26.04 and Debian-based distros), including user-space APFS RootFS building (no `sudo` required for `prepare`), automatic iOS SDK setup, and non-root USB access via `udev`.
-- **Cross-Platform Desktop GUI (`yigitzra1n.app` & `yigitzra1n-gui`):** Unified 1:1 desktop utility for macOS (Universal `arm64 + x86_64` `yigitzra1n.app`, self-installed into `~/Library/Application Support/yigitzra1n` with a `/Applications/yigitzra1n.app` shortcut) and Linux (`x86_64` `yigitzra1n-gui`, self-installed into `~/.local/share/yigitzra1n` with desktop menu integration). Includes script-synchronized Guided DFU, an always-open resizable debug console with interactive stdin, automatic privilege prompts, and built-in developer chat — while keeping the CLI completely intact.
-- **Photos Wallpaper Black-Screen Fix (`libn71m_photosposterfix.dylib`):** Fixes the A9 HEIC hardware-encoding issue in `PhotosPosterProvider` that caused custom Photos wallpapers to render black on iPhone 6s. Baked into new RootFS builds and applied to existing devices via `patch`.
-- **Versioned Selective Patching (`patches.json`):** Device patches are now tracked in `/usr/local/share/yigitzra1n/patches.json` (`pmu_kernel_dt`, `thermal_relief`, `sshd_launcher`, `sileo_dpkg_krw0`, `photos_poster_fix`). Running `patch` only applies outdated or missing components instead of rebuilding everything every time (pass `--force` to reapply all or `--restore` to revert).
-- **Two-Way Chat Messaging:** Chronological chat history shared across the macOS/Linux desktop app, CLI (`message` / `messages`), and on-device iOS `yigitzra1n.app`, with optional sender handle (`--name`), 1500-character messages, and unread indicators.
+- With the yigitzra1n 4.0 patches, cellular calls, SMS, 4G/LTE mobile data, and Personal Hotspot all work together natively.
+- I fixed the call microphone volume and echo cancellation, so people can hear you clearly at normal distance instead of having to talk right into the mic.
+- I fixed Siri and Keyboard Dictation on the built-in microphones. AirPods already worked before, and now the phone's own mics work too.
+- I tuned the 2 GB RAM memory limits so lock screen extensions and background system services stop getting killed randomly.
+- I automated signing and setup for Sileo apps and ElleKit tweaks, so apps like Filza and your tweaks install and open properly.
+- I redesigned both the on-device `yigitzra1n.app` and the desktop app, added a new **Device** tab for live battery health and hardware info, and made upgrading from v3 to v4 safer.
 
 ## What works
 
-- **Real Secure Enclave (SEP):** Passcode, Keychain, App Store, iCloud, and official Apple services run on real SEP.
-- **Real PMU & Hardware RTC (`AppleD2255PMU`):** ~3x faster boot, clean shutdown without `Halt/Restart Timed Out` panics, accurate hardware clock from boot, and ThermalMonitor throttling relief.
-- **Native `yigitzra1n.app`:** On-device Dynamic Island (with compact island, rounded corners, home safe-area & DynamicSplit status bar), Always On Display (with LCD Flipbook fix), Photos & persistent `.tendies` wallpaper collections, Thermal throttling toggle, automatic self-updates, and two-way chat with the developer.
-- **Baseband:** You can insert a SIM card and get cellular signal. Mobile data works fine; calls and SMS have known issues.
-- **Hardware & Apps:** Wi-Fi, Bluetooth, camera, display, touch, speaker, mic, Taptic Engine, battery percentage/charging, location services, and `Health.app` all work.
-- **Pre-installed offline:** `yigitzra1n.app`, Sileo, OpenSSH, and all system patches are embedded during setup.
+- Real Secure Enclave: passcode, Keychain, iCloud, App Store, and official Apple activation.
+- Full cellular: voice calls, SMS, 4G/LTE mobile data, Personal Hotspot, call waiting, and call forwarding.
+- Siri and Keyboard Dictation on both the built-in microphones and Bluetooth/AirPods.
+- Fast boot, clean shutdown without panics, accurate hardware clock, and a fix for thermal throttling.
+- Wi-Fi, Bluetooth, 3.5mm headphone jack, camera, display, touch, speakers, microphones, Taptic Engine, battery charging and percentage, location services, and the Health app.
+- My on-device `yigitzra1n.app` (Dynamic Island, Always On Display, Photos and persistent wallpapers, live battery/device stats, OTA updates, and a built-in chat with me), plus Sileo and OpenSSH pre-installed.
 
-## What doesn't work & known issues
+## What doesn't work
 
-- **No untethered boot:** yigitzra1n is tethered. Every time the phone fully powers off, you need to boot it from your Mac or Linux PC using the desktop app or `yigitzra1n boot`.
-- **4.7-inch iPhone 6s only:** iPhone 6s Plus and iPhone SE (1st gen) are not supported.
-- **Touch ID does not work.**
+- No untethered boot. Every time the phone powers off completely, you need to boot it from your Mac or Linux PC.
+- Only the 4.7-inch iPhone 6s is supported right now. iPhone 6s Plus and iPhone SE (1st gen) are not supported.
+- Touch ID does not work.
 
-## Requirements
+## Before you start
 
-- **Computer:**
-  - **macOS:** Any Apple Silicon or Intel Mac with Xcode Command Line Tools (`xcode-select --install`) and Homebrew (or install the required CLI tools manually).
-  - **Linux (`x86_64`):** Ubuntu 24.04+ / 26.04 (or Debian-based distro with `glibc >= 2.38`), `usbmuxd`, and the packages listed below.
-- **Cable:** Use a USB-A to Lightning cable. Direct USB-C to Lightning cables often cause issues during A9 DFU.
-- **Device version:** Your iPhone 6s must be on **stock iOS 15.8.8** before installing. If you're currently on yigitzra1n 1.25, restore back to 15.8.8 first.
-- **Storage:** At least 30 GB of free disk space.
-- **Backup:** Installation wipes all data on the device. Back up anything important — you can restore your backup once you're on iOS 16.
+- **macOS:** Any Apple Silicon or Intel Mac on macOS 11+ with Xcode Command Line Tools (`xcode-select --install`). You don't need Homebrew anymore; I bundle the required tools inside the release.
+- **Linux (`x86_64`):** Ubuntu 24.04+ / 26.04 (or a Debian/Arch/Fedora distro with `glibc >= 2.38`). Missing packages and USB permissions are installed automatically on first run.
+- **Cable:** Use a USB-A to Lightning cable. Direct USB-C to Lightning cables often get stuck during A9 DFU.
+- **iOS version:** Your iPhone 6s must be on stock **iOS 15.8.8** before installing. If you're on yigitzra1n 1.25, restore back to 15.8.8 first.
+- **Storage:** At least 30 GB of free space.
+- **Backup:** Installing wipes the phone. Back up your data first so you can restore it once iOS 16 boots.
 
-## Installation Guide
+## How to install
 
-### 1. Prepare your environment
+### 1. Download and open
 
-Download the latest **`yigitzra1n-v3.0.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) (contains both the macOS & Linux desktop apps and the CLI), or clone the repository:
+Grab **`yigitzra1n-v4.0.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) (includes both the macOS and Linux desktop apps plus the CLI), or clone the repo:
 
 **macOS:**
 ```bash
 git clone https://github.com/yigitocak0-sys/yigitzra1n.git
 cd yigitzra1n
 xattr -dr com.apple.quarantine .
-brew install libirecovery libimobiledevice libusbmuxd zstd
-brew install hudochenkov/sshpass/sshpass
 ./yigitzra1n.sh doctor
 ```
-- **Desktop GUI (macOS):** Open **`yigitzra1n.app`** (after `xattr -dr com.apple.quarantine .`). On first launch it installs itself into `~/Library/Application Support/yigitzra1n` and creates a shortcut at `/Applications/yigitzra1n.app`. Missing Homebrew and required formulas are also offered for automatic installation on first `prepare` / `install`.
+If you prefer the GUI, run `xattr -dr com.apple.quarantine .` on the extracted folder and open **`yigitzra1n.app`**. On first launch it copies itself to `~/Library/Application Support/yigitzra1n` and creates a shortcut in `/Applications`.
 
-**Linux (`x86_64`, Ubuntu/Debian/Mint, Arch, Fedora):**
-Missing packages (`apt`, `pacman`, `dnf`) and non-root USB `udev` rules (`/etc/udev/rules.d/99-yigitzra1n.rules`) are installed automatically on first `prepare` / `install` / `boot`. If you prefer installing them manually:
+**Linux (`x86_64`):**
+Run **`./yigitzra1n-gui`** for the desktop app (it installs itself into `~/.local/share/yigitzra1n` and adds a menu entry), or use the CLI. Missing packages and USB `udev` rules are handled automatically, or you can install them manually on Ubuntu/Debian:
 ```bash
 git clone https://github.com/yigitocak0-sys/yigitzra1n.git
 cd yigitzra1n
@@ -71,62 +69,53 @@ sudo apt update && sudo apt install -y \
 sudo apt install -y 7zip || sudo apt install -y p7zip-full
 ./yigitzra1n.sh doctor
 ```
-- **Desktop GUI (Linux):** Run **`./yigitzra1n-gui`**. On first launch it installs itself into `~/.local/share/yigitzra1n` and registers an application menu entry (`yigitzra1n`).
 
-To allow non-root USB access in DFU, Recovery, and PongoOS modes on Linux, add a one-time `udev` rule:
-```bash
-sudo tee /etc/udev/rules.d/99-yigitzra1n.rules >/dev/null <<'EOF'
-SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1227", MODE="0666"
-SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1281", MODE="0666"
-SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="4141", MODE="0666"
-EOF
-sudo udevadm control --reload-rules && sudo udevadm trigger
-```
+> On first run, `./yigitzra1n.sh` also adds a global `yigitzra1n` command, so you can run `yigitzra1n boot` from anywhere.
 
-> On first run, `./yigitzra1n.sh` also installs a global `yigitzra1n` command, so you can run `yigitzra1n boot` from anywhere later.
+### 2. Prepare the image
 
-### 2. Build the system image (`prepare`)
-
-Click **Run Prepare** in the desktop app, or run:
+Click **Prepare** in the desktop app, or run:
 
 ```bash
 ./yigitzra1n.sh prepare
 ```
 
-This downloads the 3 stock Apple IPSWs (or reuses them if you already placed them in `ipsw/`), compiles the helper binaries, and builds the patched iOS 16.7.16 RootFS. On macOS it asks for `sudo` once for RootFS mounting; on Linux it builds the APFS RootFS completely in user-space without `sudo`.
+This downloads the 3 stock Apple IPSWs (or reuses them if you already put them in `ipsw/`), builds the helper tools, and creates the patched iOS 16.7.16 image. On macOS it asks for `sudo` once to mount the image; on Linux it runs without `sudo`.
 
-### 3. Install to the device (`install`)
+### 3. Install to your iPhone 6s
 
-Make sure your phone is on iOS 15.8.8, plug it in, and click **Start Install** in the desktop app or run:
+Make sure your phone is on iOS 15.8.8, plug it in, and click **Install** in the desktop app or run:
 
 ```bash
 ./yigitzra1n.sh install
 ```
 
-The tool walks you through 3 short guided DFU steps:
-1. **STEP 1/3:** Captures your device-specific SHC block.
-2. **STEP 2/3:** Flashes hybrid iOS 16.7.16, real SEP, and baseband to NAND.
-3. **STEP 3/3:** Saves your device-specific `pteblock` for future boots.
+Follow the 3 short DFU prompts on screen:
+1. **STEP 1/3:** Captures your device-specific block.
+2. **STEP 2/3:** Flashes iOS 16.7.16, real SEP, and baseband.
+3. **STEP 3/3:** Saves your boot block for future boots.
 
-> If DFU gets stuck on `Checkmate?` or `Sending pongo image` for more than 5 seconds, unplug the Lightning cable for 1 second and plug it back in.
+> If DFU gets stuck on `Checkmate?` or `Sending pongo image` for more than 5 seconds, unplug the cable for 1 second and plug it back in.
 
-When installation finishes, hit `Enter` at **"Boot into iOS 16.7.16 now?"**. Once it boots, go through the normal iOS setup screen and activate with Apple like any regular iPhone.
+When it finishes, press `Enter` to boot into iOS 16.7.16, then go through the normal iPhone setup screen.
 
-### 4. Booting after a shutdown (`boot`)
+### 4. Booting after a shutdown
 
-Whenever the phone powers off completely, put it into DFU mode and click **Boot iOS 16** in the desktop app or run:
+Whenever the phone fully shuts down, put it into DFU mode and click **Boot** in the desktop app, or run:
 
 ```bash
 ./yigitzra1n.sh boot
 ```
 
-- Clean logo boot (no verbose kernel text) is the default.
-- Show verbose kernel boot text: `./yigitzra1n.sh boot --verbose`
+- Clean logo boot is the default.
+- Show verbose boot text: `./yigitzra1n.sh boot --verbose`
 - Boot with a read-only sealed SSV snapshot: `./yigitzra1n.sh boot --sealed-ssv`
 
-### Upgrading an existing v2.x device (`patch` & `install-app`)
+## Updating from an older version
 
-If you already installed yigitzra1n v2.0–v2.3.1, you don't need to wipe or reinstall to get all v3.0 system patches (`AppleD2255PMU` + Site5 kernel fix, ThermalMonitor relief, Sileo/`dpkg` + `libkrw0-tfp0`, updated launcher, and the new Photos wallpaper fix) or the updated `yigitzra1n.app`. Update the tool, plug in your booted iOS 16 iPhone 6s over USB, and run:
+If you're already on yigitzra1n v3.x, you don't need to wipe your phone. Open **`yigitzra1n.app`** on the phone, go to the **Updates** tab, update the app first, and apply the v4.0 patches. Once it finishes, reboot via DFU + **Boot** from your computer so the new patches take effect.
+
+You can also update over USB from your computer (works for v2.x too):
 
 ```bash
 ./yigitzra1n.sh update
@@ -134,49 +123,46 @@ If you already installed yigitzra1n v2.0–v2.3.1, you don't need to wipe or rei
 ./yigitzra1n.sh install-app
 ```
 
-- `patch` checks `/usr/local/share/yigitzra1n/patches.json` on the phone and selectively updates only outdated/missing patch components over USB SSH (keeping Preboot and `.orig` backups). Pass `--force` to reapply all components, `--rebuild` to force a fresh local rebuild, or `--restore` to revert backups.
-- `install-app` installs or updates `yigitzra1n.app`, `libyigitzra1n_sb.dylib` (weak-injected into SpringBoard with backup), `ios16_sshd_launcher` v7, host-synced anonymous message ID, and ThermalMonitor relief.
+## Other useful commands
 
-## Other Commands
+- `./yigitzra1n.sh patch` — Apply or update system patches over USB (`--force`, `--rebuild`, `--restore`).
+- `./yigitzra1n.sh install-app` — Install or update `yigitzra1n.app` over USB.
+- `./yigitzra1n.sh export-block` — Back up your device boot block *(good idea to keep a copy)*.
+- `./yigitzra1n.sh import-block <file.bin>` — Restore a saved boot block.
+- `./yigitzra1n.sh sideload <app.ipa>` — Sideload `.ipa` files over USB (`--list`, `--uninstall <id>`).
+- `./yigitzra1n.sh panic-check` / `panic-send` — Pull panic logs to your computer or send them to me.
+- `./yigitzra1n.sh ssh-ramdisk` — Boot the recovery SSH RamDisk (`root@127.0.0.1 -p 2222`, password: `alpine`).
+- `./yigitzra1n.sh message "your message" [--name handle]` — Send me a message or bug report directly (`messages` shows your chat history).
+- `./yigitzra1n.sh clean` — Deletes the local `build/` folder (keeps your IPSWs and doesn't touch the phone).
 
-- `./yigitzra1n.sh patch` — Version-gated USB SSH patcher (PMU/Site5 kernel, DeviceTree, Thermal, Sileo/dpkg, launcher & Photos wallpaper fix; `--force`, `--rebuild`, `--restore`).
-- `./yigitzra1n.sh install-app` — Install or update `yigitzra1n.app` and the SpringBoard companion tweak over USB SSH.
-- `./yigitzra1n.sh export-block` — Back up your device-specific boot block *(recommended)*.
-- `./yigitzra1n.sh import-block <file.bin>` — Restore a backed-up boot block.
-- `./yigitzra1n.sh sideload <app.ipa>` — Sideload `.ipa` files directly over USB (`--list`, `--uninstall <id>`).
-- `./yigitzra1n.sh panic-check` / `panic-send` — Pull device panic logs to your computer or send them to the developer.
-- `./yigitzra1n.sh ssh-ramdisk` — Boot the maintenance SSH RamDisk (`root@127.0.0.1 -p 2222`, password: `alpine`).
-- `./yigitzra1n.sh message "your message" [--name handle]` — Send a message or bug report directly to the developer (`messages` opens your full chat thread).
-- `./yigitzra1n.sh clean` — Deletes `build/` on your computer (keeps your IPSWs and doesn't touch the phone).
+## Going back to iOS 15.8.8
 
-## Returning to Stock iOS 15.8.8
-
-Restoring straight to 15.8.8 in Finder/iTunes while iOS 16 is installed will fail with **Error 9**. Reset the APFS container first:
+Restoring straight to 15.8.8 in Finder or iTunes while iOS 16 is installed fails with **Error 9**. Run this first to reset the partition:
 
 ```bash
 ./yigitzra1n.sh uninstall
 ```
 
-Once it finishes and reboots into Recovery mode, restore stock iOS 15.8.8 cleanly using Finder/iTunes (`Option + Restore`) or `idevicerestore`.
+When it drops into Recovery mode, restore stock iOS 15.8.8 cleanly using Finder/iTunes (`Option + Restore`) or `idevicerestore`.
 
-## Disclaimer & Contact
+## Note & Contact
 
-Use at your own risk — always back up your data first.
+Use this at your own risk and always back up your data first. If you run into a bug or want to reach me, you can message me directly from the app or find me here:
 
 - **Instagram:** `@ygtxzra1n`
 - **X (Twitter):** `@springboard_app`
 
-## Credits & Special Thanks
+## Credits
 
-This project didn't happen in isolation — huge thanks to the researchers, developers, and testers behind the exploits, tools, and testing work:
+I didn't build all of this from scratch. Big thanks to everyone whose tools, exploits, and testing made it possible:
 
-- **Yusuf Aker** ([TikTok: @yusuftech.ipsw](https://www.tiktok.com/@yusuftech.ipsw)) — Thanks for testing on a real Samsung A9 device, dumping logs/keys, and directly pushing Samsung A9 support forward.
-- **drift0x / plusra1n** ([GitHub: drift0x/plusra1n](https://github.com/drift0x/plusra1n)) — Thanks for the `AppleD2255PMU` kernel transplant reference.
-- **checkm8 BootROM Exploit:** [axi0mX](https://github.com/axi0mX)
-- **blackbird SEPROM Exploit:** Pangu Team & [littlelailo](https://github.com/littlelailo)
+- **Yusuf Aker** ([TikTok: @yusuftech.ipsw](https://www.tiktok.com/@yusuftech.ipsw)) for testing on a real Samsung A9 device, dumping logs/keys, and helping get Samsung A9 working.
+- **drift0x / plusra1n** ([GitHub: drift0x/plusra1n](https://github.com/drift0x/plusra1n)) for the PMU transplant reference.
+- **checkm8:** [axi0mX](https://github.com/axi0mX)
+- **blackbird:** Pangu Team & [littlelailo](https://github.com/littlelailo)
 - **PongoOS & checkra1n:** checkra1n team
 - **turdus_merula / SEP racer / KPF:** `sep.lol` (`kok3shidoll`, `Clarity`, `Mineek`, and contributors)
-- **Device & Patch Tools:** `libimobiledevice` (`idevicerestore`, `libirecovery`, `libtatsu`), `img4`, `iBootpatch2`, `Kernel64Patcher`
+- **Tools:** `libimobiledevice` (`idevicerestore`, `libirecovery`, `libtatsu`), `img4`, `iBootpatch2`, `Kernel64Patcher`
 - **Bootstrap & Package Manager:** Procursus & Sileo
 
 ---
@@ -184,64 +170,62 @@ This project didn't happen in isolation — huge thanks to the researchers, deve
 <a id="türkçe"></a>
 # Türkçe
 
-**iPhone 6s için iOS 16.7.16 — macOS ve Linux (`x86_64`) Masaüstü Uygulaması + CLI, Gerçek SEP, AppleD2255PMU, Baseband ve Cihaz İçi `yigitzra1n.app`**
+**iPhone 6s için iOS 16.7.16 — macOS ve Linux (`x86_64`) Masaüstü Uygulaması + CLI, Baseband.**
 
-yigitzra1n v3.0, resmi olarak iOS 15'te kalan 4.7 inç iPhone 6s cihazınıza iOS 16.7.16 kurup tethered şekilde açmanızı sağlayan açık kaynaklı bir araçtır.
+iPhone 6s'e Apple'ın iOS 15'ten sonra desteğini kestiği iOS 16.7.16'yı kurup tethered şekilde açabilmek için yigitzra1n'i yazdım.
 
-Artık hem **macOS (Apple Silicon & Intel)** hem de **Linux (`x86_64`)** üzerinde, tam terminal CLI deneyiminin yanında birebir aynı yerel masaüstü uygulamasıyla (`yigitzra1n.app` / `yigitzra1n-gui`) çalışır. Gerçek SEP, gerçek `AppleD2255PMU`, gerçek baseband, resmi Apple aktivasyonu ve Dinamik Ada, Hep Açık Ekran (AOD), `.tendies` duvar kağıtları, sistem ayarları ile güncellemeler için yerel `yigitzra1n.app` uygulaması gelir. Tüm yamalar daha imaj hazırlanırken RootFS ve çekirdeğe baştan gömülü şekilde gelir; telefonu sıradan bir iPhone gibi kurarsınız.
+Hem macOS (Apple Silicon ve Intel, macOS 11+) hem de Linux (`x86_64`) üzerinde çalışıyor; masaüstü uygulamasını da terminal komutlarını da kullanabilirsin. Tüm yamaları imajı hazırlarken sisteme baştan gömüyorum, telefon açıldığında normal bir iPhone gibi kurup geçiyorsun.
 
-## v3.0 ile Neler Yeni?
+## v4.0 ile neler yeni?
 
-- **Tam Linux (`x86_64`) Desteği:** Ubuntu 24.04/26.04 ve Debian tabanlı `x86_64` sistemlerde `prepare`, `install`, `boot`, `patch`, `install-app`, `sideload`, `ssh-ramdisk` ve `uninstall` uçtan uca çalışır. APFS RootFS tamamen kullanıcı alanında `sudo` gerektirmeden oluşturulur; iOS SDK otomatik hazırlanır ve `udev` kuralı ile `sudo`'suz USB erişimi sağlanır.
-- **macOS & Linux Masaüstü GUI Uygulaması (`yigitzra1n.app` ve `yigitzra1n-gui`):** İki işletim sisteminde birebir aynı arayüze sahip yerel masaüstü uygulaması eklendi (macOS'ta Universal `arm64 + x86_64` `yigitzra1n.app`, ilk açılışta `~/Library/Application Support/yigitzra1n` içine kurulur ve `/Applications/yigitzra1n.app` kısayolu oluşturur; Linux'ta `yigitzra1n-gui`, `~/.local/share/yigitzra1n` içine kurulur ve uygulama menüsüne eklenir). Betikle birebir senkronize Guided DFU ekranı, altta her zaman açık boyutlandırılabilir debug konsolu ve canlı `stdin`, otomatik yönetici parolası penceresi ve uygulama içi sohbet içerir; terminal CLI aynen korunur.
-- **Fotoğraflar Duvar Kağıdı Siyah Ekran Düzeltmesi (`libn71m_photosposterfix.dylib`):** iPhone 6s'te (A9) `PhotosPosterProvider` içindeki donanımsal HEIC kodlama hatasından kaynaklanan siyah duvar kağıdı sorununu çözer; yeni kurulumlarda RootFS'e gömülü gelir, mevcut cihazlara `patch` komutuyla eklenir.
-- **Sürüm Takipli Seçici Yama Mimarisi (`patches.json`):** Cihazdaki yama sürümleri artık `/usr/local/share/yigitzra1n/patches.json` dosyasında tutulur (`pmu_kernel_dt`, `thermal_relief`, `sshd_launcher`, `sileo_dpkg_krw0`, `photos_poster_fix`). `patch` çalıştırıldığında yalnızca sürümü eski veya eksik yamalar güncellenir (`--force` ile tümünü yeniden uygulayabilir, `--restore` ile yedeklere dönebilirsiniz).
-- **İki Yönlü Sohbet Mesajlaşması:** macOS/Linux masaüstü uygulaması, CLI (`message` / `messages`) ve cihaz içi iOS `yigitzra1n.app` arasında ortak kronolojik sohbet geçmişi, isteğe bağlı kullanıcı adı (`--name`), 1500 karakter mesaj desteği ve okunmamış bildirimleri.
+- yigitzra1n 4.0 yamaları sayesinde arama, SMS, 4G/LTE internet ve Kişisel Erişim Noktası bir arada doğal şekilde çalışıyor.
+- Aramalardaki kısık mikrofon sesini ve yankı sorununu çözdüm; artık mikrofonun dibine girmeden normal mesafeden rahatça konuşabiliyorsun.
+- Dahili mikrofonla Siri ve Klavye Dikte sorununu düzelttim. Daha önce sadece AirPods ile çalışıyordu, artık telefonun kendi mikrofonuyla da çalışıyor.
+- 2 GB RAM bellek limitlerini elden geçirdim; kilit ekranı ve arka plandaki sistem servisleri artık durduk yere kapanmıyor.
+- Sileo'dan kurulan Filza gibi uygulamaların ve ElleKit tweak'lerinin imzalama ve kurulum sorunlarını otomatik hale getirdim; kurduğun gibi açılıp çalışıyorlar.
+- Hem telefondaki `yigitzra1n.app` uygulamasının hem de masaüstü uygulamasının arayüzünü yeniledim. Canlı pil sağlığı ve donanım bilgilerini gösteren yeni bir **Device** sekmesi ekledim, v3'ten v4'e güncelleme sürecini de çok daha güvenli hale getirdim.
 
 ## Ne çalışıyor?
 
-- **Gerçek Secure Enclave (SEP):** Parola, Keychain, App Store, iCloud ve resmi Apple servisleri gerçek SEP ile çalışıyor.
-- **Gerçek PMU ve Donanımsal RTC (`AppleD2255PMU`):** ~3 kat daha hızlı açılış, `Halt/Restart Timed Out` paniği olmadan temiz kapanma, açılıştan itibaren doğru donanım saati ve termal kısma düzeltmesi.
-- **Yerel `yigitzra1n.app`:** Cihaz içi Dinamik Ada (kompakt ada, oval köşeler, ana ekran üst boşluğu ve DynamicSplit durum çubuğu), Hep Açık Ekran (LCD Flipbook yaması), Fotoğraflar ve kalıcı `.tendies` duvar kağıdı koleksiyonları, termal kısıtlama anahtarı, otomatik uygulama güncellemesi ve geliştiriciyle iki yönlü sohbet.
-- **Baseband:** SIM kart takılıp şebeke alınabiliyor, mobil internet sorunsuz çalışıyor. Arama ve SMS tarafında bilinen sorunlar var.
-- **Donanım ve Uygulamalar:** Wi-Fi, Bluetooth, kamera, ekran, dokunmatik, hoparlör, mikrofon, Taptic Engine, pil yüzdesi/şarj, konum servisleri ve Sağlık (`Health.app`) çalışıyor.
-- **Offline gömülü gelenler:** `yigitzra1n.app`, Sileo, OpenSSH ve tüm sistem yamaları kurulum imajına baştan işleniyor.
+- Gerçek Secure Enclave: parola, Keychain, iCloud, App Store ve resmi Apple aktivasyonu.
+- Tam hücresel: sesli arama, SMS, 4G/LTE mobil veri, Kişisel Erişim Noktası, arama bekletme ve yönlendirme.
+- Hem dahili mikrofonlarda hem Bluetooth/AirPods ile Siri ve Klavye Dikte.
+- Hızlı açılış, panik olmadan temiz kapanma, doğru donanım saati ve ısınma kaynaklı performans kısma düzeltmesi.
+- Wi-Fi, Bluetooth, 3.5 mm kulaklık jakı, kamera, ekran, dokunmatik, hoparlör, mikrofonlar, Taptic Engine, pil yüzdesi/şarj, konum servisleri ve Sağlık uygulaması.
+- Kendi yazdığım `yigitzra1n.app` (Dinamik Ada, Hep Açık Ekran, Fotoğraflar ve kalıcı duvar kağıtları, canlı pil/donanım bilgileri, cihaz içi güncelleme ve benimle doğrudan sohbet), ayrıca Sileo ve OpenSSH hazır kurulu geliyor.
 
-## Çalışmayanlar ve bilinen sorunlar
+## Ne çalışmıyor?
 
-- **Bilgisayarsız boot yok:** yigitzra1n tethered çalışır. Telefon tamamen kapanıp açıldığında Mac veya Linux bilgisayarınızdan masaüstü uygulaması ya da `yigitzra1n boot` ile açmanız gerekir.
-- **Sadece 4.7 inç iPhone 6s:** iPhone 6s Plus ve iPhone SE (1. nesil) desteklenmiyor.
-- **Touch ID çalışmıyor.**
+- Bilgisayarsız boot yok. Telefon tamamen kapandığında Mac veya Linux bilgisayarından açman gerekiyor.
+- Şu an sadece 4.7 inç iPhone 6s destekliyorum. iPhone 6s Plus ve iPhone SE (1. nesil) desteklenmiyor.
+- Touch ID çalışmıyor.
 
-## Gereksinimler
+## Başlamadan önce
 
-- **Bilgisayar:**
-  - **macOS:** Apple Silicon veya Intel bir Mac, Xcode Command Line Tools (`xcode-select --install`) ve Homebrew (veya gerekli paketleri elle kurabilirsiniz).
-  - **Linux (`x86_64`):** Ubuntu 24.04+ / 26.04 (veya `glibc >= 2.38` tabanlı Debian dağıtımı), `usbmuxd` ve aşağıdaki paketler.
-- **Kablo:** USB-A -> Lightning kablo kullanın. Doğrudan USB-C -> Lightning kablolar A9 DFU aşamasında sıkça sorun çıkarıyor.
-- **Cihaz sürümü:** iPhone 6s kurulumdan önce mutlaka **stok iOS 15.8.8** sürümünde olmalı. Eğer yigitzra1n 1.25 kullanıyorsanız önce cihazı 15.8.8'e geri düşürün.
-- **Disk:** En az 30 GB boş alan.
-- **Yedek:** Kurulum sırasında cihazdaki tüm veriler silinir. Önemli verilerinizi yedekleyin; iOS 16 açıldıktan sonra yedeğinizi geri kurabilirsiniz.
+- **macOS:** macOS 11+ yüklü herhangi bir Apple Silicon veya Intel Mac ve Xcode Command Line Tools (`xcode-select --install`). Artık Homebrew kurmana gerek yok; gerekli araçları paketin içine koydum.
+- **Linux (`x86_64`):** Ubuntu 24.04+ / 26.04 (veya `glibc >= 2.38` kullanan Debian/Arch/Fedora dağıtımı). Eksik paketleri ve USB izinlerini ilk çalıştırmada kendisi hallediyor.
+- **Kablo:** USB-A -> Lightning kablo kullan. Doğrudan USB-C -> Lightning kablolar A9 DFU aşamasında sıkça takılıyor.
+- **iOS sürümü:** Kurulumdan önce iPhone 6s mutlaka stok **iOS 15.8.8** sürümünde olmalı. yigitzra1n 1.25 kullanıyorsan önce 15.8.8'e dön.
+- **Boş alan:** En az 30 GB boş disk alanı.
+- **Yedek:** Kurulum telefonu sıfırlıyor. Önemli verilerini yedekle; iOS 16 açılınca yedeğini geri yükleyebilirsin.
 
-## Kurulum Rehberi
+## Kurulum
 
-### 1. Ortamı hazırlayın
+### 1. İndir ve aç
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından hem macOS hem Linux uygulamasını içeren **`yigitzra1n-v3.0.zip`** paketini indirin veya depoyu klonlayın:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından hem macOS hem Linux uygulamasını içeren **`yigitzra1n-v4.0.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash
 git clone https://github.com/yigitocak0-sys/yigitzra1n.git
 cd yigitzra1n
 xattr -dr com.apple.quarantine .
-brew install libirecovery libimobiledevice libusbmuxd zstd
-brew install hudochenkov/sshpass/sshpass
 ./yigitzra1n.sh doctor
 ```
-- **Masaüstü GUI (macOS):** `xattr -dr com.apple.quarantine .` sonrası **`yigitzra1n.app`** uygulamasına çift tıklayın. İlk açılışta kendini `~/Library/Application Support/yigitzra1n` içine kurar ve `/Applications/yigitzra1n.app` kısayolunu ekler. Eksik Homebrew ve gerekli paketler de ilk `prepare` / `install` sırasında otomatik kurulum olarak sunulur.
+Masaüstü uygulamasını kullanacaksan çıkardığın klasörde `xattr -dr com.apple.quarantine .` çalıştırıp **`yigitzra1n.app`** uygulamasına çift tıkla. İlk açılışta kendini `~/Library/Application Support/yigitzra1n` içine kopyalayıp `/Applications` altına kısayol ekler.
 
-**Linux (`x86_64`, Ubuntu/Debian/Mint, Arch, Fedora):**
-Eksik paketler (`apt`, `pacman`, `dnf`) ve `sudo`'suz USB erişimi için `udev` kuralları (`/etc/udev/rules.d/99-yigitzra1n.rules`) ilk `prepare` / `install` / `boot` sırasında otomatik kurulur. Elle kurmak isterseniz:
+**Linux (`x86_64`):**
+Masaüstü uygulaması için **`./yigitzra1n-gui`** dosyasını çalıştır (kendini `~/.local/share/yigitzra1n` içine kurup uygulama menüsüne ekler) ya da doğrudan terminalden devam et. Eksik paketler ve USB `udev` kuralları otomatik kurulur; Ubuntu/Debian'da elle kurmak istersen:
 ```bash
 git clone https://github.com/yigitocak0-sys/yigitzra1n.git
 cd yigitzra1n
@@ -253,62 +237,53 @@ sudo apt update && sudo apt install -y \
 sudo apt install -y 7zip || sudo apt install -y p7zip-full
 ./yigitzra1n.sh doctor
 ```
-- **Masaüstü GUI (Linux):** **`./yigitzra1n-gui`** dosyasını çalıştırın. İlk açılışta kendini `~/.local/share/yigitzra1n` içine kurar ve uygulama menüsüne (`yigitzra1n`) ekler.
 
-Linux'ta DFU, Recovery ve PongoOS modlarına `sudo` olmadan USB erişimi için tek seferlik `udev` kuralı ekleyin:
-```bash
-sudo tee /etc/udev/rules.d/99-yigitzra1n.rules >/dev/null <<'EOF'
-SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1227", MODE="0666"
-SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1281", MODE="0666"
-SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="4141", MODE="0666"
-EOF
-sudo udevadm control --reload-rules && sudo udevadm trigger
-```
+> `./yigitzra1n.sh` ilk çalıştırmada sisteme global `yigitzra1n` komutunu da ekler; sonra istediğin klasörden `yigitzra1n boot` yazabilirsin.
 
-> `./yigitzra1n.sh` ilk çalıştırmada sisteme global `yigitzra1n` komutunu da ekler. Sonrasında istediğiniz klasörden doğrudan `yigitzra1n boot` yazabilirsiniz.
+### 2. Sistem imajını hazırla
 
-### 2. Sistem imajını hazırlayın (`prepare`)
-
-Masaüstü uygulamasında **Run Prepare** butonuna basın veya terminalden çalıştırın:
+Masaüstü uygulamasında **Prepare** butonuna bas veya terminalden çalıştır:
 
 ```bash
 ./yigitzra1n.sh prepare
 ```
 
-Bu adım 3 stok Apple IPSW dosyasını indirir (önceden `ipsw/` içine koyduysanız tekrar indirmez), gerekli araçları derler ve iOS 16.7.16 RootFS'ini tüm yamalarla birlikte hazırlar. macOS'ta RootFS bağlama için bir kez `sudo` ister; Linux'ta APFS RootFS tamamen kullanıcı alanında `sudo` istemeden oluşturulur.
+3 stok Apple IPSW dosyasını indirir (önceden `ipsw/` klasörüne koyduysan tekrar indirmez), gerekli araçları derler ve yamalı iOS 16.7.16 imajını hazırlar. macOS'ta imajı bağlamak için bir kez `sudo` ister; Linux'ta `sudo` istemeden çalışır.
 
-### 3. Cihaza kurun (`install`)
+### 3. Cihaza kur
 
-Telefonun iOS 15.8.8'de olduğundan emin olun, kablo ile bağlayın ve masaüstü uygulamasında **Start Install** diyerek veya terminalden başlatın:
+Telefon iOS 15.8.8'deyken kablo ile bağla ve masaüstü uygulamasında **Install** butonuna bas ya da terminalden çalıştır:
 
 ```bash
 ./yigitzra1n.sh install
 ```
 
-Araç sizi ekrandaki geri sayımla 3 kısa DFU adımından geçirir:
-1. **STEP 1/3:** Cihazınıza özel SHC bloğunu alır.
-2. **STEP 2/3:** Yamalı iOS 16.7.16'yı, gerçek SEP'i ve baseband'ı NAND'a yazar.
-3. **STEP 3/3:** Sonraki açılışlar için cihazınıza özel `pteblock` dosyasını kaydeder.
+Ekrandaki 3 kısa DFU adımını takip et:
+1. **STEP 1/3:** Cihazına özel bloğu alır.
+2. **STEP 2/3:** Yamalı iOS 16.7.16'yı, gerçek SEP'i ve baseband'ı kurar.
+3. **STEP 3/3:** Sonraki açılışlar için boot bloğunu kaydeder.
 
-> DFU aşamasında `Checkmate?` veya `Sending pongo image` yazısında 5 saniyeden fazla takılırsa kabloyu 1 saniyeliğine çıkarıp geri takın.
+> DFU aşamasında `Checkmate?` veya `Sending pongo image` yazısında 5 saniyeden fazla takılırsa kabloyu 1 saniyeliğine çıkarıp geri tak.
 
-Kurulum bitince **"Boot into iOS 16.7.16 now?"** sorusuna `Enter` deyin. Telefon açıldığında normal bir iPhone gibi kurulum ekranını geçip Apple aktivasyonunu yapın.
+Kurulum bitince `Enter` tuşuna basıp iOS 16.7.16'yı aç, sonra normal bir iPhone gibi kurulum ekranını tamamla.
 
-### 4. Telefon kapanınca tekrar açma (`boot`)
+### 4. Telefon kapanınca tekrar açma
 
-Telefon tamamen kapandığında DFU moduna alıp masaüstü uygulamasında **Boot iOS 16** butonuna basın veya şu komutu çalıştırın:
+Telefon tamamen kapandığında DFU moduna alıp masaüstü uygulamasında **Boot** butonuna bas veya şunu çalıştır:
 
 ```bash
 ./yigitzra1n.sh boot
 ```
 
-- Varsayılan açılış temiz logolu / sessiz moddadır (kernel yazıları gizli).
-- Açılıştaki sistem yazılarını görmek için: `./yigitzra1n.sh boot --verbose`
+- Varsayılan açılış temiz logolu moddadır.
+- Açılış yazılarını görmek için: `./yigitzra1n.sh boot --verbose`
 - Salt-okunur mühürlü SSV ile açmak için: `./yigitzra1n.sh boot --sealed-ssv`
 
-### Mevcut v2.x kurulumunu yükseltme (`patch` & `install-app`)
+## Eski sürümden yükseltme
 
-Telefonunuzda zaten yigitzra1n v2.0–v2.3.1 kuruluysa güncel tüm v3.0 sistem yamalarını (`AppleD2255PMU` + Site5 çekirdek düzeltmesi, termal kısma, Sileo/`dpkg` + `libkrw0-tfp0`, güncel launcher ve yeni Fotoğraflar duvar kağıdı düzeltmesi) ve `yigitzra1n.app` uygulamasını almak için sıfırdan kurulum yapmanıza gerek yok. Aracı güncelleyip açık iOS 16 cihazınızı USB ile bağlayın ve çalıştırın:
+Zaten yigitzra1n v3.x kullanıyorsan telefonu sıfırlamana gerek yok. Telefondaki **`yigitzra1n.app`** içinde **Updates** sekmesine gir, önce uygulamayı güncelle, sonra v4.0 yamalarını uygula. Bitince yamaların devreye girmesi için bilgisayardan DFU + **Boot** ile telefonu yeniden başlat.
+
+İstersen bilgisayardan USB üzerinden de güncelleyebilirsin (v2.x kurulumları da bu yolla geçebilir):
 
 ```bash
 ./yigitzra1n.sh update
@@ -316,47 +291,44 @@ Telefonunuzda zaten yigitzra1n v2.0–v2.3.1 kuruluysa güncel tüm v3.0 sistem 
 ./yigitzra1n.sh install-app
 ```
 
-- `patch` cihazdaki `/usr/local/share/yigitzra1n/patches.json` dosyasını kontrol eder ve yalnızca sürümü eski veya eksik yamaları USB SSH üzerinden günceller (Preboot ve `.orig` yedeklerini koruyarak). Tüm yamaları zorla yeniden uygulamak için `--force`, yerel imajı baştan derlemek için `--rebuild`, yedeklere dönmek için `--restore` kullanabilirsiniz.
-- `install-app` `yigitzra1n.app` uygulamasını, `libyigitzra1n_sb.dylib` yamasını (SpringBoard weak injection + yedek), `ios16_sshd_launcher` v7'yi, bilgisayar ile eşitlenmiş anonim mesaj kimliğini ve termal düzeltmeyi tek komutla kurar/günceller.
+## Diğer işine yarayacak komutlar
 
-## Diğer Komutlar
-
-- `./yigitzra1n.sh patch` — Sürüm takipli USB SSH yamacı (PMU/Site5 çekirdek, DeviceTree, termal, Sileo/dpkg, launcher ve Fotoğraflar duvar kağıdı düzeltmesi; `--force`, `--rebuild`, `--restore`).
-- `./yigitzra1n.sh install-app` — Mevcut iOS 16 cihazına USB SSH üzerinden `yigitzra1n.app` ve SpringBoard yamasını kurar/günceller.
-- `./yigitzra1n.sh export-block` — Cihazınıza özel boot bloğunu yedekler *(yedeğini almanız iyi olur)*.
-- `./yigitzra1n.sh import-block <dosya.bin>` — Yedeklediğiniz boot bloğunu geri yükler.
+- `./yigitzra1n.sh patch` — Sistem yamalarını USB üzerinden uygular veya günceller (`--force`, `--rebuild`, `--restore`).
+- `./yigitzra1n.sh install-app` — `yigitzra1n.app` uygulamasını USB üzerinden kurar veya günceller.
+- `./yigitzra1n.sh export-block` — Cihazına özel boot bloğunu yedekler *(bir kopyasını saklaman iyi olur)*.
+- `./yigitzra1n.sh import-block <dosya.bin>` — Yedeklediğin boot bloğunu geri yükler.
 - `./yigitzra1n.sh sideload <uygulama.ipa>` — USB üzerinden doğrudan `.ipa` kurar (`--list`, `--uninstall <id>`).
-- `./yigitzra1n.sh panic-check` / `panic-send` — Cihazdaki panic loglarını bilgisayarınıza çeker veya geliştiriciye gönderir.
+- `./yigitzra1n.sh panic-check` / `panic-send` — Panic loglarını bilgisayarına çeker veya doğrudan bana gönderir.
 - `./yigitzra1n.sh ssh-ramdisk` — Kurtarma amaçlı SSH RamDisk açar (`root@127.0.0.1 -p 2222`, şifre: `alpine`).
-- `./yigitzra1n.sh message "mesajınız" [--name ad]` — Doğrudan geliştiriciye mesaj / hata bildirimi yollar (`messages` tüm sohbet geçmişini gösterir).
-- `./yigitzra1n.sh clean` — Bilgisayarınızdaki `build/` klasörünü temizler (IPSW'lere ve telefona dokunmaz).
+- `./yigitzra1n.sh message "mesajın" [--name ad]` — Doğrudan bana mesaj veya hata bildirimi yollar (`messages` tüm sohbet geçmişini açar).
+- `./yigitzra1n.sh clean` — Bilgisayarındaki `build/` klasörünü temizler (IPSW'lere ve telefona dokunmaz).
 
-## iOS 15.8.8'e Geri Dönüş
+## iOS 15.8.8'e geri dönüş
 
-iOS 16 kurulu haldeyken doğrudan Finder/iTunes ile 15.8.8 yüklemeye çalışırsanız **Error 9** alırsınız. Önce APFS konteynerini sıfırlamanız gerekir:
+iOS 16 kurulu haldeyken doğrudan Finder veya iTunes ile 15.8.8 yüklemeye kalkarsan **Error 9** alırsın. Önce bölümü sıfırla:
 
 ```bash
 ./yigitzra1n.sh uninstall
 ```
 
-İşlem bitip telefon Recovery moduna düştüğünde Finder/iTunes (`Option + Restore`) veya `idevicerestore` ile stok iOS 15.8.8 IPSW'sini temizce geri yükleyebilirsiniz.
+Telefon Recovery moduna düştüğünde Finder/iTunes (`Option + Restore`) veya `idevicerestore` ile stok iOS 15.8.8'i temizce geri yükleyebilirsin.
 
-## Sorumluluk Reddi & İletişim
+## Not & İletişim
 
-Tüm sorumluluk kullanıcıya aittir; işleme başlamadan önce verilerinizi yedekleyin.
+Tüm sorumluluk sana ait; başlamadan önce mutlaka yedeğini al. Bir hataya denk gelirsen ya da sormak istediğin bir şey olursa doğrudan uygulamanın içindeki **Messages** kısmından ya da buradan bana ulaşabilirsin:
 
 - **Instagram:** `@ygtxzra1n`
 - **X (Twitter):** `@springboard_app`
 
 ## Teşekkürler
 
-Bu proje tek başına çıkmadı; arka plandaki açıkları, araçları ve test yükünü sırtlayan insanlara kocaman teşekkürler:
+Bunun tamamını sıfırdan tek başıma yapmadım; arka plandaki araçları, açıkları ve test yükünü sırtlayan herkese çok teşekkürler:
 
-- **Yusuf Aker** ([TikTok: @yusuftech.ipsw](https://www.tiktok.com/@yusuftech.ipsw)) — Sabırla gerçek Samsung A9 cihazında test yaptığı, log/anahtar çıkarıp Samsung desteğinin ilerlemesine doğrudan omuz verdiği için teşekkürler.
-- **drift0x / plusra1n** ([GitHub: drift0x/plusra1n](https://github.com/drift0x/plusra1n)) — `AppleD2255PMU` çekirdek nakli referansı için teşekkürler.
-- **checkm8 BootROM Açığı:** [axi0mX](https://github.com/axi0mX)
-- **blackbird SEPROM Açığı:** Pangu Team & [littlelailo](https://github.com/littlelailo)
+- **Yusuf Aker** ([TikTok: @yusuftech.ipsw](https://www.tiktok.com/@yusuftech.ipsw)) — Gerçek Samsung A9 cihazında sabırla test yaptığı, log/anahtar çıkardığı ve Samsung A9 desteğinin oturmasına yardım ettiği için.
+- **drift0x / plusra1n** ([GitHub: drift0x/plusra1n](https://github.com/drift0x/plusra1n)) — PMU nakli referansı için.
+- **checkm8:** [axi0mX](https://github.com/axi0mX)
+- **blackbird:** Pangu Team & [littlelailo](https://github.com/littlelailo)
 - **PongoOS & checkra1n:** checkra1n ekibi
 - **turdus_merula / SEP racer / KPF:** `sep.lol` (`kok3shidoll`, `Clarity`, `Mineek` ve emeği geçenler)
-- **Cihaz ve Yama Araçları:** `libimobiledevice` (`idevicerestore`, `libirecovery`, `libtatsu`), `img4`, `iBootpatch2`, `Kernel64Patcher`
+- **Araçlar:** `libimobiledevice` (`idevicerestore`, `libirecovery`, `libtatsu`), `img4`, `iBootpatch2`, `Kernel64Patcher`
 - **Bootstrap & Paket Yöneticisi:** Procursus & Sileo

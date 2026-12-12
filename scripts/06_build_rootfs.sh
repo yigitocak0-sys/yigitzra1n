@@ -54,13 +54,18 @@ for req in \
   "$BIN_DIR/libn71m_sirifix.dylib" \
   "$BIN_DIR/libn71m_notesfix.dylib" \
   "$BIN_DIR/libn71m_photosposterfix.dylib" \
+  "$BIN_DIR/libn71m_bbvoice.dylib" \
+  "$BIN_DIR/libn71m_vpfix.dylib" \
   "$BIN_DIR/sleepd_stub" \
   "$BIN_DIR/ios16_sshd_launcher" \
   "$BIN_DIR/yigitzra1n_givemeroot" \
   "$BIN_DIR/dscpatch_n71" \
   "$HOST_BIN_DIR/img4" \
   "$HOST_BIN_DIR/iBootpatch2" \
-  "$ROOT_DIR/scripts/patch_backboardd.py"; do
+  "$ROOT_DIR/scripts/patch_backboardd.py" \
+  "$ROOT_DIR/scripts/gen_vpv4_d20_tunings.py" \
+  "$ROOT_DIR/scripts/patch_virtualaudio_vspd.py" \
+  "$ROOT_DIR/scripts/patch_jetsam_stability.py"; do
   [[ -f "$req" ]] || { echo "[ERROR] Missing build prerequisite: $req" >&2; exit 1; }
 done
 
@@ -513,6 +518,9 @@ mkdir -p "$MNT_R16/usr/local/share/yigitzra1n"
 chown root:wheel "$MNT_R16/usr/local/share/yigitzra1n" "$MNT_R16/usr/local/share/yigitzra1n/.cam_v1_ready"
 chmod 644 "$MNT_R16/usr/local/share/yigitzra1n/.cam_v1_ready"
 copy_if_exists "$MNT_R15/Library/Audio/Tunings/N71" "$MNT_R16/Library/Audio/Tunings/N71"
+if [[ -d "$MNT_R16/Library/Audio/Tunings/N71" ]]; then
+  "$VENV_PY" "$ROOT_DIR/scripts/gen_vpv4_d20_tunings.py" "$MNT_R16/Library/Audio/Tunings/N71" "n71"
+fi
 if [[ -d "$MNT_R16/Library/Audio/Tunings/N71" && ! -e "$MNT_R16/Library/Audio/Tunings/N71m" ]]; then
   ln -sfn "N71" "$MNT_R16/Library/Audio/Tunings/N71m"
 fi
@@ -683,38 +691,18 @@ if [[ -d "$MNT_IP8/System/Library/CountryBundles/iPhone" ]]; then
   RSYNC_PID_CN=$!
 fi
 wait "$RSYNC_PID_PF" "$RSYNC_PID_FW" ${RSYNC_PID_CB:+"$RSYNC_PID_CB"} ${RSYNC_PID_CN:+"$RSYNC_PID_CN"}
+if [[ ! -e "$MNT_R16/System/Library/CountryBundles/iPhone" && -d "$MNT_R16/System/Library/CountryBundles/iPad" ]]; then
+  ln -sfn "iPad" "$MNT_R16/System/Library/CountryBundles/iPhone"
+fi
 
 echo "  [*] Replacing iPad-only (~ipad) .loctable files & Cellular UI assets with iPhone 8 16.7.16 versions..."
 "$VENV_PY" "$ROOT_DIR/scripts/fix_loctables_iphone.py" "$MNT_IP8" "$MNT_R16"
 
-echo "  [*] Staging 15.8.8 N71 carrier overrides & PosterKit jetsam limits..."
+echo "  [*] Upgrading N71/N71m PosterKit jetsam limits (preserving clean iOS 16.7.16 Carrier Bundle signatures)..."
 "$VENV_PY" - "$MNT_R15" "$MNT_IP8" "$MNT_R16" <<'PY'
-import os, pathlib, plistlib, shutil, sys
+import os, pathlib, plistlib, sys
 
 m15, mip8, m16 = map(pathlib.Path, sys.argv[1:4])
-
-copied_cb = 0
-for sub in ("System/Library/Carrier Bundles/iPhone", "System/Library/CountryBundles/iPhone"):
-    src_base = m15 / sub
-    dst_base = m16 / sub
-    if not src_base.is_dir() or not dst_base.is_dir():
-        continue
-    for root_s, _, files in os.walk(src_base):
-        rel_dir = pathlib.Path(root_s).relative_to(src_base)
-        for fn in files:
-            if "n71" not in fn.lower():
-                continue
-            top_bundle = dst_base / rel_dir.parts[0]
-            if top_bundle.is_symlink() or not top_bundle.is_dir():
-                continue
-            dst_f = dst_base / rel_dir / fn
-            if dst_f.exists():
-                continue
-            dst_f.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(pathlib.Path(root_s) / fn, dst_f)
-            os.chown(dst_f, 0, 0)
-            os.chmod(dst_f, 0o644)
-            copied_cb += 1
 
 d20_p = mip8 / "System/Library/LaunchDaemons/com.apple.jetsamproperties.D20.plist"
 j72_p = m16 / "System/Library/LaunchDaemons/com.apple.jetsamproperties.J72t.plist"
@@ -748,8 +736,11 @@ if d20_p.is_file():
         jp.write_bytes(plistlib.dumps(merged, fmt=plistlib.FMT_BINARY))
         os.chown(jp, 0, 0)
         os.chmod(jp, 0o644)
-print(f"[+] Merged {copied_cb} N71 carrier/country override files & upgraded N71/N71m jetsam plists to iOS 16.7.16 D20+J72t base")
+print("[+] Upgraded N71/N71m jetsam plists to iOS 16.7.16 D20+J72t base")
 PY
+"$VENV_PY" "$ROOT_DIR/scripts/patch_jetsam_stability.py" \
+  "$MNT_R16/System/Library/LaunchDaemons/com.apple.jetsamproperties.N71.plist" \
+  "$MNT_R16/System/Library/LaunchDaemons/com.apple.jetsamproperties.N71m.plist"
 
 "$VENV_PY" - "$MNT_IP8/System/Library/xpc/launchd.plist" "$TMP_WORK/ip8_poster_appex.plist" <<'PY'
 import plistlib, sys
@@ -787,6 +778,8 @@ cp -f "$BIN_DIR/libn71m_pridefix.dylib" "$MNT_R16/usr/lib/libn71m_pridefix.dylib
 cp -f "$BIN_DIR/libn71m_sirifix.dylib" "$MNT_R16/usr/lib/libn71m_sirifix.dylib"
 cp -f "$BIN_DIR/libn71m_notesfix.dylib" "$MNT_R16/usr/lib/libn71m_notesfix.dylib"
 cp -f "$BIN_DIR/libn71m_photosposterfix.dylib" "$MNT_R16/usr/lib/libn71m_photosposterfix.dylib"
+cp -f "$BIN_DIR/libn71m_bbvoice.dylib" "$MNT_R16/usr/lib/libn71m_bbvoice.dylib"
+cp -f "$BIN_DIR/libn71m_vpfix.dylib" "$MNT_R16/usr/lib/libn71m_vpfix.dylib"
 if [[ -f "$BIN_DIR/libyigitzra1n_sb.dylib" ]]; then
   cp -f "$BIN_DIR/libyigitzra1n_sb.dylib" "$MNT_R16/usr/lib/libyigitzra1n_sb.dylib"
   chown root:wheel "$MNT_R16/usr/lib/libyigitzra1n_sb.dylib"
@@ -801,7 +794,9 @@ chown root:wheel \
   "$MNT_R16/usr/lib/libn71m_pridefix.dylib" \
   "$MNT_R16/usr/lib/libn71m_sirifix.dylib" \
   "$MNT_R16/usr/lib/libn71m_notesfix.dylib" \
-  "$MNT_R16/usr/lib/libn71m_photosposterfix.dylib"
+  "$MNT_R16/usr/lib/libn71m_photosposterfix.dylib" \
+  "$MNT_R16/usr/lib/libn71m_bbvoice.dylib" \
+  "$MNT_R16/usr/lib/libn71m_vpfix.dylib"
 chmod 755 \
   "$MNT_R16/usr/local/libexec/sn2400_charger_daemon" \
   "$MNT_R16/usr/local/libexec/ios16_sshd_launcher" \
@@ -811,7 +806,9 @@ chmod 755 \
   "$MNT_R16/usr/lib/libn71m_pridefix.dylib" \
   "$MNT_R16/usr/lib/libn71m_sirifix.dylib" \
   "$MNT_R16/usr/lib/libn71m_notesfix.dylib" \
-  "$MNT_R16/usr/lib/libn71m_photosposterfix.dylib"
+  "$MNT_R16/usr/lib/libn71m_photosposterfix.dylib" \
+  "$MNT_R16/usr/lib/libn71m_bbvoice.dylib" \
+  "$MNT_R16/usr/lib/libn71m_vpfix.dylib"
 
 "$VENV_PY" "$ROOT_DIR/scripts/build_statusbar_overrides.py" \
   --carrier yigitzra1n \
@@ -857,9 +854,9 @@ patch_offline_macho() {
     "$VENV_PY" "$ROOT_DIR/scripts/inject_dylib.py" "$target" "$dylib" "$TMP_WORK/$bkp.patched"
   fi
   if [[ -s "$TMP_WORK/$bkp.ent.plist" ]]; then
-    codesign -f -s - -i "$bid" --entitlements "$TMP_WORK/$bkp.ent.plist" "$TMP_WORK/$bkp.patched"
+    codesign -f -s - --pagesize 4096 -i "$bid" --entitlements "$TMP_WORK/$bkp.ent.plist" "$TMP_WORK/$bkp.patched"
   else
-    codesign -f -s - -i "$bid" "$TMP_WORK/$bkp.patched"
+    codesign -f -s - --pagesize 4096 -i "$bid" "$TMP_WORK/$bkp.patched"
   fi
   rm -f "$target"
   mv "$TMP_WORK/$bkp.patched" "$target"
@@ -877,8 +874,27 @@ patch_offline_macho "$MNT_R16/var/staged_system_apps/MobileNotes.app/MobileNotes
 patch_offline_macho "$MNT_R16/Applications/MobileNotes.app/MobileNotes" "MobileNotes.orig" "/usr/lib/libn71m_notesfix.dylib" "com.apple.mobilenotes" "--weak"
 patch_offline_macho "$MNT_R16/System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd" "corespeechd.orig" "/usr/lib/libn71m_sirifix.dylib" "com.apple.corespeechd"
 patch_offline_macho "$MNT_R16/System/Library/PrivateFrameworks/PhotosUIPrivate.framework/PlugIns/PhotosPosterProvider.appex/PhotosPosterProvider" "PhotosPosterProvider.orig" "/usr/lib/libn71m_photosposterfix.dylib" "com.apple.PhotosUIPrivate.PhotosPosterProvider" "--weak"
+patch_offline_macho "$MNT_R16/System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter" "CommCenter.orig" "/usr/lib/libn71m_bbvoice.dylib" "com.apple.commcenter" "--weak"
+patch_offline_macho "$MNT_R16/usr/sbin/mediaserverd" "mediaserverd.orig" "/usr/lib/libn71m_vpfix.dylib" "com.apple.mediaserverd" "--weak"
 if [[ -f "$MNT_R16/usr/lib/libyigitzra1n_sb.dylib" ]]; then
   patch_offline_macho "$MNT_R16/System/Library/CoreServices/SpringBoard.app/SpringBoard" "SpringBoard.orig" "/usr/lib/libyigitzra1n_sb.dylib" "com.apple.springboard" "--weak"
+fi
+if [[ -f "$MNT_R16/Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio" ]]; then
+  echo "  [*] Patching VirtualAudio.plugin (Siri & Dictation vspd built-in mic power fix)..."
+  VA_BIN="$MNT_R16/Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio"
+  cp -p "$VA_BIN" "$MNT_R16/usr/local/share/backups/VirtualAudio.orig"
+  codesign -d --entitlements - --xml "$VA_BIN" > "$TMP_WORK/VirtualAudio.ent.plist" 2>/dev/null || true
+  cp -p "$VA_BIN" "$TMP_WORK/VirtualAudio.patched"
+  "$VENV_PY" "$ROOT_DIR/scripts/patch_virtualaudio_vspd.py" "$TMP_WORK/VirtualAudio.patched"
+  if [[ -s "$TMP_WORK/VirtualAudio.ent.plist" ]]; then
+    codesign -f -s - --pagesize 4096 -i "com.apple.audio.CoreAudio.VirtualAudio" --entitlements "$TMP_WORK/VirtualAudio.ent.plist" "$TMP_WORK/VirtualAudio.patched"
+  else
+    codesign -f -s - --pagesize 4096 -i "com.apple.audio.CoreAudio.VirtualAudio" "$TMP_WORK/VirtualAudio.patched"
+  fi
+  rm -f "$VA_BIN"
+  mv "$TMP_WORK/VirtualAudio.patched" "$VA_BIN"
+  chown root:wheel "$VA_BIN"
+  chmod 755 "$VA_BIN"
 fi
 "$VENV_PY" "$ROOT_DIR/scripts/patch_pmu.py" --root-dir "$ROOT_DIR" --write-initial-manifest "$MNT_R16/usr/local/share/yigitzra1n/patches.json"
 chown root:wheel "$MNT_R16/usr/local/share/yigitzra1n/patches.json"

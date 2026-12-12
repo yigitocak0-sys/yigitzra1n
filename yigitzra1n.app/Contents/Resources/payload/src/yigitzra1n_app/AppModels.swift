@@ -1,6 +1,6 @@
 import Foundation
 
-let YIGITZRA1N_APP_VERSION: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "3.0"
+let YIGITZRA1N_APP_VERSION: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "4.0"
 let YIGITZRA1N_BUILD_EPOCH: Double = (Bundle.main.object(forInfoDictionaryKey: "Yigitzra1nBuildEpoch") as? NSNumber)?.doubleValue ?? 0
 
 struct TweaksConfig: Codable, Equatable {
@@ -137,6 +137,45 @@ struct PosterBoardStatus: Codable, Equatable {
     }
 }
 
+struct HardwareTelemetry: Codable, Equatable {
+    var bbvoiceActive: Bool?
+    var vpfixActive: Bool?
+    var siriMicActive: Bool?
+    var jetsamTuned: Bool?
+    var ellekitLoaded: Bool?
+    var cycleCount: Int?
+    var designCapacity: Int?
+    var nominalCapacity: Int?
+    var currentCapacity: Int?
+    var temperatureC: Double?
+    var voltageMv: Int?
+    var instantAmperageMa: Int?
+    var isCharging: Bool?
+    var externalConnected: Bool?
+
+    var batteryHealthPercent: Int? {
+        guard let design = designCapacity, design > 0, let nom = nominalCapacity, nom > 0 else { return nil }
+        return min(100, Int((Double(nom) / Double(design) * 100.0).rounded()))
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case bbvoiceActive = "bbvoice_active"
+        case vpfixActive = "vpfix_active"
+        case siriMicActive = "siri_mic_active"
+        case jetsamTuned = "jetsam_tuned"
+        case ellekitLoaded = "ellekit_loaded"
+        case cycleCount = "cycle_count"
+        case designCapacity = "design_capacity"
+        case nominalCapacity = "nominal_capacity"
+        case currentCapacity = "current_capacity"
+        case temperatureC = "temperature_c"
+        case voltageMv = "voltage_mv"
+        case instantAmperageMa = "instant_amperage_ma"
+        case isCharging = "is_charging"
+        case externalConnected = "external_connected"
+    }
+}
+
 struct DeviceStatus: Codable {
     var ok: Bool
     var rootOk: Bool
@@ -150,6 +189,14 @@ struct DeviceStatus: Codable {
     var tweaks: TweaksConfig
     var posterboard: PosterBoardStatus
     var installedPatches: [String: String]?
+    var telemetry: HardwareTelemetry?
+
+    var deviceDisplayName: String {
+        if productType == "iPhone8,2" || board.lowercased().hasPrefix("n66") {
+            return "iPhone 6s Plus"
+        }
+        return "iPhone 6s"
+    }
 
     enum CodingKeys: String, CodingKey {
         case ok
@@ -164,6 +211,7 @@ struct DeviceStatus: Codable {
         case tweaks
         case posterboard
         case installedPatches = "installed_patches"
+        case telemetry
     }
 }
 
