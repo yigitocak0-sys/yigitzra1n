@@ -304,6 +304,7 @@ source "$ROOT_DIR/scripts/00_check_env.sh"
 
 IPSW_DIR="${IPSW_DIR:-$ROOT_DIR/ipsw}"
 BUILD_DIR="$ROOT_DIR/build"
+HYBRID_DIR="$BUILD_DIR/hybrid_ipsw"
 ENGINE_DIR="$BUILD_DIR/engine"
 LOCAL_API_DIR="$BUILD_DIR/local_api"
 PROCURSUS_DIR="$ROOT_DIR/.cache/procursus"
