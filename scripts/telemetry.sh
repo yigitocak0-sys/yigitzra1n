@@ -74,9 +74,42 @@ telemetry_effective_version() {
   local ver="${YIGITZRA1N_TOOL_VERSION}"
   case "${YIGITZRA1N_DEVICE_SOC:-}" in
     samsung_0x8000|samsung_0x8000_forced) ver="${ver}+s8000" ;;
+    tsmc_0x8003) ver="${ver}+s8003" ;;
     unexpected_forced) ver="${ver}+forced" ;;
   esac
   printf '%s' "$ver"
+}
+
+telemetry_collect_meta() {
+  local parts=()
+  case "${YIGITZRA1N_DEVICE_SOC:-}" in
+    samsung_0x8000|samsung_0x8000_forced) parts+=("soc=s8000") ;;
+    tsmc_0x8003) parts+=("soc=s8003") ;;
+  esac
+  local free_dir="${BUILD_DIR:-${ROOT_DIR:-.}}"
+  if [[ -d "$free_dir" ]]; then
+    local free_kb=""
+    free_kb="$(df -Pk "$free_dir" 2>/dev/null | awk 'NR==2{print $4}' || true)"
+    if [[ "$free_kb" =~ ^[0-9]+$ ]]; then
+      parts+=("free_gb=$(( free_kb / 1048576 ))")
+    fi
+  fi
+  if [[ "$(uname -s)" == "Linux" ]]; then
+    if command -v systemd-detect-virt >/dev/null 2>&1; then
+      local vtype=""
+      vtype="$(systemd-detect-virt 2>/dev/null || true)"
+      [[ -n "$vtype" && "$vtype" != "none" ]] && parts+=("vm=${vtype:0:16}")
+    fi
+  elif [[ "$(uname -s)" == "Darwin" ]]; then
+    local hv=""
+    hv="$(sysctl -n kern.hv_vmm_present 2>/dev/null || true)"
+    [[ "$hv" == "1" ]] && parts+=("vm=1")
+  fi
+  if [[ -n "${TELEMETRY_META:-}" ]]; then
+    parts+=("${TELEMETRY_META}")
+  fi
+  local IFS=" "
+  printf '%s' "${parts[*]}"
 }
 
 telemetry_host_os() {
@@ -139,12 +172,15 @@ telemetry_send() {
   local host_os=""
   local host_arch=""
   local tool_ver=""
+  local dur_s="${TELEMETRY_DURATION_S:-0}"
+  local meta_str=""
   host_os="$(telemetry_host_os)"
   host_arch="$(uname -m 2>/dev/null || true)"
   tool_ver="$(telemetry_effective_version)"
+  meta_str="$(telemetry_collect_meta)"
 
   local payload=""
-  payload="$(python3 - "$event" "$command_name" "$step" "$source_file" "$line" "$exit_code" "$reason" "$error_msg" "$host_arch" "$host_os" "$tool_ver" <<'PY' 2>/dev/null || true
+  payload="$(python3 - "$event" "$command_name" "$step" "$source_file" "$line" "$exit_code" "$reason" "$error_msg" "$host_arch" "$host_os" "$tool_ver" "$dur_s" "$meta_str" <<'PY' 2>/dev/null || true
 import hashlib, json, os, re, subprocess, sys
 
 DOMAIN_SALT = b"yigitzra1n:one-way-anon-client:v1"
@@ -209,6 +245,12 @@ try:
 except ValueError:
     rc = 0
 
+try:
+    dur_num = max(0, min(86400, int(sys.argv[12])))
+except (ValueError, IndexError):
+    dur_num = 0
+meta_val = clean(sys.argv[13], 240) if len(sys.argv) > 13 else ""
+
 print(json.dumps({
     "client_id": derive_irreversible_client_id(),
     "event": clean(sys.argv[1], 32),
@@ -222,6 +264,8 @@ print(json.dumps({
     "host_arch": clean(sys.argv[9], 24),
     "host_os": clean(sys.argv[10], 48),
     "tool_version": clean(sys.argv[11], 32),
+    "duration_s": dur_num,
+    "meta": meta_val,
 }))
 PY
 )"
@@ -261,7 +305,13 @@ telemetry_trap_err() {
   [[ "$exit_code" -eq 130 ]] && return 0
   telemetry_was_reported && return 0
   telemetry_mark_reported
-  telemetry_send "install_fail" "$command_name" "$step" "$source_file" "$line" "$exit_code" "command_failed" "$failed_cmd"
+  local detail="$failed_cmd"
+  if [[ -n "${TELEMETRY_STDERR_LOG:-}" && -s "${TELEMETRY_STDERR_LOG:-}" ]]; then
+    local stail=""
+    stail="$(tail -n 8 "$TELEMETRY_STDERR_LOG" 2>/dev/null | tr '\r\n' ' ' | sed 's/  */ /g' || true)"
+    [[ -n "$stail" ]] && detail="${detail} | ${stail}"
+  fi
+  telemetry_send "install_fail" "$command_name" "$step" "$source_file" "$line" "$exit_code" "command_failed" "$detail"
 }
 
 telemetry_on_exit() {
@@ -304,7 +354,7 @@ while True:
     txt = chunk.decode("utf-8", errors="replace").strip()
     if txt:
         tail_lines.append(txt)
-        if len(tail_lines) > 3:
+        if len(tail_lines) > 12:
             tail_lines.pop(0)
 
 rc = proc.wait()

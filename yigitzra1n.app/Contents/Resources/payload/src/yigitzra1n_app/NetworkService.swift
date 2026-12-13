@@ -4,6 +4,7 @@ final class NetworkService {
     static let shared = NetworkService()
 
     private let releasesURL = URL(string: "https://api.github.com/repos/yigitocak0-sys/yigitzra1n/releases?per_page=10")!
+    private let eventURL = URL(string: "https://telemetry.yigitz.com/v1/event")!
     private let messageURL = URL(string: "https://telemetry.yigitz.com/v1/message")!
     private let messagesURL = URL(string: "https://telemetry.yigitz.com/v1/messages")!
     private let messageFileURL = URL(string: "https://telemetry.yigitz.com/v1/message_file")!
@@ -185,6 +186,43 @@ final class NetworkService {
                 completion(.failure(NSError(domain: "net", code: code, userInfo: [NSLocalizedDescriptionKey: "Upload failed: \(detail)"])))
             }
         }.resume()
+    }
+
+    func sendTelemetryEvent(
+        clientId: String,
+        event: String,
+        command: String,
+        step: String,
+        reason: String = "",
+        errorMsg: String = "",
+        exitCode: Int = 0,
+        iosVersion: String = "",
+        board: String = "",
+        meta: String = ""
+    ) {
+        guard !clientId.isEmpty else { return }
+        var req = URLRequest(url: eventURL)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 3
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("yigitzra1n-ios-app/\(YIGITZRA1N_APP_VERSION)", forHTTPHeaderField: "User-Agent")
+        let payload: [String: Any] = [
+            "client_id": clientId,
+            "event": String(event.prefix(32)),
+            "command": String(command.prefix(24)),
+            "step": String(step.prefix(48)),
+            "source_file": "yigitzra1n.app",
+            "line": 0,
+            "exit_code": exitCode,
+            "reason": String(reason.prefix(64)),
+            "error_msg": String(errorMsg.prefix(1200)),
+            "host_arch": String(board.prefix(24)),
+            "host_os": iosVersion.isEmpty ? "iOS" : String("iOS \(iosVersion)".prefix(48)),
+            "tool_version": "app-\(YIGITZRA1N_APP_VERSION)",
+            "meta": String(meta.prefix(240))
+        ]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+        URLSession.shared.dataTask(with: req) { _, _, _ in }.resume()
     }
 
     func fetchOtaManifest(from urlString: String, completion: @escaping (Result<OtaManifest, Error>) -> Void) {

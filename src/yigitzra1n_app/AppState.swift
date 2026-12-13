@@ -3,6 +3,7 @@ import SwiftUI
 
 final class AppState: ObservableObject {
     private static let appliedAssetKey = "yg_applied_app_asset_stamp"
+    private static let appOpenPingKey = "yg_app_open_ping_stamp"
 
     @Published var status: DeviceStatus?
     @Published var tweaks: TweaksConfig = TweaksConfig()
@@ -159,6 +160,7 @@ final class AppState: ObservableObject {
                     self.savedTweaks = st.tweaks
                     self.errorMessage = nil
                     self.isLoading = false
+                    self.reportAppOpenIfNeeded(st)
                 }
             } catch {
                 if attempt < 1 {
@@ -173,6 +175,31 @@ final class AppState: ObservableObject {
                 }
             }
         }
+    }
+
+    private func reportAppOpenIfNeeded(_ st: DeviceStatus) {
+        let cid = st.deviceClientId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cid.isEmpty else { return }
+        let df = DateFormatter()
+        df.calendar = Calendar(identifier: .gregorian)
+        df.dateFormat = "yyyy-MM-dd"
+        let stamp = "\(YIGITZRA1N_APP_VERSION)|\(df.string(from: Date()))"
+        if UserDefaults.standard.string(forKey: Self.appOpenPingKey) == stamp {
+            return
+        }
+        UserDefaults.standard.set(stamp, forKey: Self.appOpenPingKey)
+        let patchList = (st.installedPatches ?? [:]).keys.sorted().joined(separator: ",")
+        let meta = patchList.isEmpty ? "ios=\(st.iosVersion)" : "patches=\(patchList)"
+        NetworkService.shared.sendTelemetryEvent(
+            clientId: cid,
+            event: "app_open",
+            command: "ios_app",
+            step: "APP_OPEN",
+            reason: "active",
+            iosVersion: st.iosVersion,
+            board: st.board,
+            meta: meta
+        )
     }
 
     func applyChanges(respringAfter: Bool) {
@@ -530,6 +557,19 @@ final class AppState: ObservableObject {
                     self.isApplyingOta = false
                     self.otaStatusText = nil
                     self.otaError = err.localizedDescription
+                    if let st = self.status {
+                        NetworkService.shared.sendTelemetryEvent(
+                            clientId: st.deviceClientId,
+                            event: "install_fail",
+                            command: "ota",
+                            step: "OTA_DOWNLOAD",
+                            reason: patchId,
+                            errorMsg: err.localizedDescription,
+                            exitCode: 1,
+                            iosVersion: st.iosVersion,
+                            board: st.board
+                        )
+                    }
                 }
             case .success(let localUrl):
                 DispatchQueue.main.async {
@@ -563,10 +603,36 @@ final class AppState: ObservableObject {
                             } else {
                                 self.otaStatusText = "Applied \(appliedList.count) patch(es): \(appliedList.joined(separator: ", "))"
                             }
+                            if let st = self.status {
+                                NetworkService.shared.sendTelemetryEvent(
+                                    clientId: st.deviceClientId,
+                                    event: "install_success",
+                                    command: "ota",
+                                    step: "OTA_APPLY",
+                                    reason: patchId,
+                                    iosVersion: st.iosVersion,
+                                    board: st.board,
+                                    meta: appliedList.isEmpty ? "up_to_date=1" : "applied=\(appliedList.joined(separator: ","))"
+                                )
+                            }
                             self.refreshStatus()
                         } else {
                             self.otaStatusText = nil
-                            self.otaError = res.error ?? "Failed to apply OTA patch"
+                            let errStr = res.error ?? "Failed to apply OTA patch"
+                            self.otaError = errStr
+                            if let st = self.status {
+                                NetworkService.shared.sendTelemetryEvent(
+                                    clientId: st.deviceClientId,
+                                    event: "install_fail",
+                                    command: "ota",
+                                    step: "OTA_APPLY",
+                                    reason: patchId,
+                                    errorMsg: errStr,
+                                    exitCode: 1,
+                                    iosVersion: st.iosVersion,
+                                    board: st.board
+                                )
+                            }
                         }
                     }
                 }

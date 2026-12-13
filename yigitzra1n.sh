@@ -1098,7 +1098,10 @@ find_latest_block() {
 }
 
 cmd_prepare() {
-  TELEMETRY_STEP="PREPARE_1_ENV"
+  local prep_start_ts
+  prep_start_ts="$(date +%s 2>/dev/null || echo 0)"
+  export TELEMETRY_CMD="${TELEMETRY_CMD:-prepare}"
+  export TELEMETRY_STEP="PREPARE_1_ENV"
   echo ">>> [yigitzra1n 1/7] Checking host environment & Python venv..."
   check_macos_host
   check_cli_tools
@@ -1165,7 +1168,7 @@ cmd_prepare() {
     --out-ssh-rd "$BUILD_DIR/ssh_ramdisk.im4p" \
     --out-ssh-tc "$BUILD_DIR/ssh_ramdisk.trustcache"
 
-  TELEMETRY_STEP="PREPARE_7_ROOTFS"
+  export TELEMETRY_STEP="PREPARE_7_ROOTFS"
   if [[ "$(uname -s)" == "Darwin" ]]; then
     echo ">>> [yigitzra1n 7/7] Building Hybrid iOS 16.7.16 RootFS & staging restore directory (requires sudo)..."
   else
@@ -1173,7 +1176,12 @@ cmd_prepare() {
   fi
   IPSW_DIR="$IPSW_DIR" bash "$ROOT_DIR/scripts/06_build_rootfs.sh"
 
-  telemetry_send "install_success" "prepare" "PREPARE_DONE" "yigitzra1n.sh" "$LINENO" 0 "prepared" ""
+  local prep_dur=0
+  if [[ "${prep_start_ts:-0}" -gt 0 ]]; then
+    prep_dur="$(( $(date +%s 2>/dev/null || echo "$prep_start_ts") - prep_start_ts ))"
+    [[ "$prep_dur" -lt 0 ]] && prep_dur=0
+  fi
+  TELEMETRY_DURATION_S="$prep_dur" telemetry_send "install_success" "prepare" "PREPARE_DONE" "yigitzra1n.sh" "$LINENO" 0 "prepared" ""
   echo ""
   echo "[+] yigitzra1n preparation complete! Everything is verified in $BUILD_DIR."
   echo "    Next step: Ensure your iPhone 6s is on iOS 15.8.8, then run:"
@@ -1434,6 +1442,10 @@ cmd_install() {
         step1_err="$(collect_engine_failure_detail)"
         telemetry_send "install_fail" "install" "STEP1_SHC" "yigitzra1n.sh" "$LINENO" 1 "shc_capture_attempt_fail" "${step1_err:-SHC boot block capture failed}" 1
         echo "[!] STEP 1/3 did not produce a boot block." >&2
+        if [[ "${step1_err:-}" == *"STAGE_SETUP"* || "${step1_err:-}" == *"STAGE_RESET"* || "${step1_err:-}" == *"PWN_STAGE"* || "${step1_err:-}" == *"pwned DFU"* || "${step1_err:-}" == *"Pongo"* || "${step1_err:-}" == *"reconnect"* ]]; then
+          echo "    Hint: Use a direct USB-A to Lightning cable (avoid USB-C cables, hubs, and VMs)." >&2
+          echo "    If stuck in pwned DFU, hold Power+Home to reset into clean DFU before retrying." >&2
+        fi
         printf "    Retry STEP 1/3? [Y/n]: "
         read -r retry_ans
         if [[ "${retry_ans:-Y}" =~ ^[Nn]$ ]]; then
@@ -1532,6 +1544,9 @@ PY
       step2_err="$(collect_engine_failure_detail)"
       telemetry_send "install_fail" "install" "STEP2_RESTORE" "yigitzra1n.sh" "$LINENO" 1 "nand_restore_attempt_fail" "${step2_err:-Hybrid NAND restore failed}" 1
       echo "[!] STEP 2/3 (NAND restore) failed." >&2
+      if [[ "${step2_err:-}" == *"Pongo"* || "${step2_err:-}" == *"reconnect"* || "${step2_err:-}" == *"ASR"* || "${step2_err:-}" == *"STAGE_"* ]]; then
+        echo "    Hint: Use a direct USB-A to Lightning cable (avoid USB-C cables, hubs, and VMs). If Pongo upload hangs, replug for 1s." >&2
+      fi
       printf "    Retry STEP 2/3? [Y/n]: "
       read -r retry_ans
       if [[ "${retry_ans:-Y}" =~ ^[Nn]$ ]]; then
@@ -1593,6 +1608,9 @@ PY
     done
   fi
 
+  TELEMETRY_STEP="INSTALL_DONE"
+  telemetry_send "install_success" "install" "INSTALL_DONE" "yigitzra1n.sh" "$LINENO" 0 "installed" ""
+
   TELEMETRY_STEP="STEP3_BOOT"
   echo ""
   echo "[+] Hybrid iOS 16.7.16 is installed on NAND and your SEP boot blocks are saved:"
@@ -1604,7 +1622,6 @@ PY
   if [[ ! "${boot_ans:-Y}" =~ ^[Nn]$ ]]; then
     BLOCK_PATH="${pte_blk:-$post_shc}" cmd_boot
   fi
-  telemetry_send "install_success" "install" "INSTALL_DONE" "yigitzra1n.sh" "$LINENO" 0 "installed" ""
 }
 
 cmd_boot() {
@@ -1779,7 +1796,7 @@ cmd_boot() {
   [[ "$FORCE" -eq 1 || "${YIGITZRA1N_S8000_CONFIRMED:-0}" == "1" ]] && py_boot_args+=(--force)
   YIGITZRA1N_IPSW_DIR="$IPSW_DIR" telemetry_run_py "pongo_boot.py" "${py_boot_args[@]}"
 
-  if [[ "$TELEMETRY_CMD" == "boot" ]]; then
+  if [[ "$TELEMETRY_CMD" == "boot" || "$TELEMETRY_CMD" == "install" ]]; then
     telemetry_send "install_success" "boot" "BOOT_DONE" "yigitzra1n.sh" "$LINENO" 0 "booted" ""
   fi
 }

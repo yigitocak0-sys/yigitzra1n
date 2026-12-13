@@ -4,7 +4,15 @@ set -Eeuo pipefail
 HOST_OS="$(uname -s)"
 if [[ "$HOST_OS" == "Darwin" && "$(id -u)" -ne 0 ]]; then
   echo "[*] Re-running 06_build_rootfs.sh with sudo to preserve RootFS ownership..."
-  exec sudo -E bash "$0" "$@"
+  exec sudo -E env \
+    "IPSW_DIR=${IPSW_DIR:-}" \
+    "TELEMETRY_MARKER_FILE=${TELEMETRY_MARKER_FILE:-}" \
+    "TELEMETRY_CMD=${TELEMETRY_CMD:-prepare}" \
+    "TELEMETRY_STEP=${TELEMETRY_STEP:-PREPARE_7_ROOTFS}" \
+    "YIGITZRA1N_TOOL_VERSION=${YIGITZRA1N_TOOL_VERSION:-}" \
+    "YIGITZRA1N_DEVICE_SOC=${YIGITZRA1N_DEVICE_SOC:-}" \
+    "YIGITZRA1N_NO_TELEMETRY=${YIGITZRA1N_NO_TELEMETRY:-0}" \
+    bash "$0" "$@"
 fi
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -949,7 +957,8 @@ if [[ -f "$BS_ZST" ]]; then
   mkdir -p "$SSH_STAGE"
   "$ZSTD_BIN" -dc "$BS_ZST" | tar -C "$SSH_STAGE" -xf -
   if [[ -d "$SSH_STAGE/var/jb" ]]; then
-    "$VENV_PY" "$ROOT_DIR/scripts/stage_procursus_debs.py" \
+    TELEMETRY_CMD="${TELEMETRY_CMD:-prepare}" TELEMETRY_STEP="${TELEMETRY_STEP:-PREPARE_7_ROOTFS}" \
+      telemetry_run_py "stage_procursus_debs.py" \
       --stage-root "$SSH_STAGE/var/jb" \
       --deb-dir "$PROCURSUS_DIR/debs" \
       --fallback-ent "$ROOT_DIR/entitlements/sshd_launcher.entitlements.plist"
