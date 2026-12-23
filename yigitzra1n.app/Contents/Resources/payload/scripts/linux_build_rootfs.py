@@ -249,7 +249,8 @@ def build_sileo_sources(procursus_root: Path) -> None:
         "Types: deb\nURIs: https://repo.chariz.com/\nSuites: ./\nComponents:\n\n"
         "Types: deb\nURIs: https://ellekit.space/\nSuites: ./\nComponents:\nTrusted: yes\n\n"
         "Types: deb\nURIs: https://opa334.github.io/\nSuites: ./\nComponents:\nTrusted: yes\n\n"
-        "Types: deb\nURIs: http://apt.thebigboss.org/repofiles/cydia/\nSuites: stable\nComponents: main\nTrusted: yes\n",
+        "Types: deb\nURIs: http://apt.thebigboss.org/repofiles/cydia/\nSuites: stable\nComponents: main\nTrusted: yes\n\n"
+        "Types: deb\nURIs: https://www.tigisoftware.com/\nSuites: ./\nComponents:\nTrusted: yes\n",
         encoding="utf-8",
     )
     os.chmod(apt_sources_dir / "sileo.sources", 0o644)

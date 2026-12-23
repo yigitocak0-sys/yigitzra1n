@@ -774,7 +774,8 @@ def main():
                             "Types: deb\nURIs: https://repo.chariz.com/\nSuites: ./\nComponents:\n\n"
                             "Types: deb\nURIs: https://ellekit.space/\nSuites: ./\nComponents:\nTrusted: yes\n\n"
                             "Types: deb\nURIs: https://opa334.github.io/\nSuites: ./\nComponents:\nTrusted: yes\n\n"
-                            "Types: deb\nURIs: http://apt.thebigboss.org/repofiles/cydia/\nSuites: stable\nComponents: main\nTrusted: yes\n"
+                            "Types: deb\nURIs: http://apt.thebigboss.org/repofiles/cydia/\nSuites: stable\nComponents: main\nTrusted: yes\n\n"
+                            "Types: deb\nURIs: https://www.tigisoftware.com/\nSuites: ./\nComponents:\nTrusted: yes\n"
                         )
                     pref_p = os.path.join(proc_dst, "etc", "apt", "preferences.d", "procursus")
                     if os.path.isfile(pref_p):
@@ -821,7 +822,7 @@ def main():
             shutil.copy2(ssh_pub, os.path.join(ygr_root, "authorized_keys"))
             os.chmod(os.path.join(ygr_root, "authorized_keys"), 0o644)
             ver_p = os.path.join(V5_ROOT, "VERSION")
-            ygr_ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.0.2"
+            ygr_ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.0.3"
             open(os.path.join(stage, "yigitzra1n", "version"), "w").write(f"yigitzra1n-v{ygr_ver}-{MODEL_DIR.lower()}-18.7.12\n")
             os.makedirs(os.path.join(stage, "usr", "local", "share", "yigitzra1n"), exist_ok=True)
             import json as _json
@@ -833,8 +834,9 @@ def main():
                     "a10_tips_fix": {"version": "1.0.0"},
                     "a10_sensors_fix": {"version": "1.1.0"},
                     "a10_audio_fix": {"version": "1.0.0"},
+                    "a10_sileo_fix": {"version": "1.0.0"},
                     "a10_sb_tweak": {"version": ygr_ver},
-                    "a10_gmr_launcher": {"version": "1.1.0"},
+                    "a10_gmr_launcher": {"version": "1.1.1"},
                 },
             }
             open(os.path.join(stage, "usr", "local", "share", "yigitzra1n", "patches.json"), "w").write(

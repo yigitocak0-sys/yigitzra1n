@@ -873,6 +873,11 @@ static NSDictionary *read_installed_patches(void) {
         if (a10Out[@"a10_gmr_launcher"] && access("/usr/local/libexec/ios16_sshd_launcher", F_OK) != 0) {
             [a10Out removeObjectForKey:@"a10_gmr_launcher"];
         }
+        if (a10Out[@"a10_sileo_fix"] &&
+            (access("/var/jb/etc/pwd.db", R_OK) != 0 ||
+             access("/var/jb/etc/spwd.db", R_OK) != 0)) {
+            [a10Out removeObjectForKey:@"a10_sileo_fix"];
+        }
         NSArray<NSString *> *legacyN71Ids = @[
             @"sn2400_charger", @"sshd_launcher", @"sb_tweak", @"photos_poster_fix",
             @"notes_fix", @"thermal_relief", @"sileo_dpkg_krw0", @"bbvoice_fix",
@@ -3498,13 +3503,25 @@ static void ensure_ellekit_apt_source(void) {
     if (![fm fileExistsAtPath:srcDir]) return;
     NSString *sileoSrc = [srcDir stringByAppendingPathComponent:@"sileo.sources"];
     NSString *existing = [NSString stringWithContentsOfFile:sileoSrc encoding:NSUTF8StringEncoding error:nil] ?: @"";
-    if ([existing containsString:@"ellekit.space"]) return;
-    NSString *stanza = @"Types: deb\nURIs: https://ellekit.space/\nSuites: ./\nComponents:\nTrusted: yes\n";
-    NSString *updated = existing.length
-        ? [NSString stringWithFormat:@"%@\n\n%@", [existing stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]], stanza]
-        : stanza;
-    NSData *d = [updated dataUsingEncoding:NSUTF8StringEncoding];
-    if (d) write_data_atomic_fsync(d, sileoSrc, 0, 0, 0644);
+    NSMutableString *updated = [NSMutableString stringWithString:[existing stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]];
+    BOOL changed = NO;
+    NSArray<NSArray<NSString *> *> *defaults = @[
+        @[@"repo.chariz.com", @"Types: deb\nURIs: https://repo.chariz.com/\nSuites: ./\nComponents:\n"],
+        @[@"ellekit.space", @"Types: deb\nURIs: https://ellekit.space/\nSuites: ./\nComponents:\nTrusted: yes\n"],
+        @[@"tigisoftware.com", @"Types: deb\nURIs: https://www.tigisoftware.com/\nSuites: ./\nComponents:\nTrusted: yes\n"]
+    ];
+    for (NSArray<NSString *> *item in defaults) {
+        if (![updated containsString:item[0]]) {
+            if (updated.length > 0) [updated appendString:@"\n\n"];
+            [updated appendString:item[1]];
+            changed = YES;
+        }
+    }
+    if (changed) {
+        if (![updated hasSuffix:@"\n"]) [updated appendString:@"\n"];
+        NSData *d = [updated dataUsingEncoding:NSUTF8StringEncoding];
+        if (d) write_data_atomic_fsync(d, sileoSrc, 0, 0, 0644);
+    }
 }
 
 static void install_apt_post_invoke_hook(void) {
@@ -3660,7 +3677,8 @@ static BOOL is_allowed_ota_dst(NSString *dst) {
         @"/usr/lib/",
         @"/Library/LaunchDaemons/",
         @"/usr/local/share/yigitzra1n/",
-        @"/Applications/yigitzra1n.app/"
+        @"/Applications/yigitzra1n.app/",
+        @"/Applications/Sileo.app/"
     ];
     for (NSString *pref in prefixes) {
         if ([dst hasPrefix:pref]) return YES;
@@ -3828,9 +3846,15 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
             } else if ([act isEqualToString:@"restore_thermal_defaults"]) {
                 apply_thermal_throttling(NO);
             } else if ([act isEqualToString:@"repair_dpkg"]) {
-                for (NSString *sub in @[@"/var/jb/var/lib/dpkg/updates", @"/var/jb/var/lib/dpkg/triggers", @"/var/jb/var/lib/dpkg/info"]) {
+                for (NSString *sub in @[@"/var/jb/var/lib/dpkg/updates", @"/var/jb/var/lib/dpkg/triggers", @"/var/jb/var/lib/dpkg/info", @"/private/var/jb/var/lib/apt/sileolists/partial", @"/private/var/jb/var/cache/apt/archives/partial", @"/private/var/jb/var/tmp"]) {
                     [fm createDirectoryAtPath:sub withIntermediateDirectories:YES attributes:nil error:nil];
                 }
+                chown_recursive(@"/private/var/jb/var/lib/apt/sileolists", 501, 501);
+                chmod("/private/var/jb/var/lib/apt/sileolists", 0775);
+                chmod("/private/var/jb/var/lib/apt/sileolists/partial", 0775);
+                chmod("/private/var/jb/var/cache/apt/archives", 01777);
+                chmod("/private/var/jb/var/cache/apt/archives/partial", 01777);
+                chmod("/private/var/jb/var/tmp", 01777);
                 if (access("/var/jb/usr/bin/dpkg", X_OK) == 0) {
                     run_tool(@"/var/jb/usr/bin/dpkg", @[@"--configure", @"-a"]);
                 }
@@ -3906,6 +3930,28 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 }
             } else if ([act isEqualToString:@"restart_locationd"]) {
                 run_killall_names(@[@"locationd"]);
+            } else if ([act isEqualToString:@"fix_sileo_perms"]) {
+                for (NSString *sub in @[@"/private/var/jb/var/lib/apt/sileolists/partial", @"/private/var/jb/var/cache/apt/archives/partial", @"/private/var/jb/var/tmp", @"/private/var/jb/var/mobile/Library/Caches", @"/private/var/jb/var/mobile/Library/Preferences"]) {
+                    [fm createDirectoryAtPath:sub withIntermediateDirectories:YES attributes:nil error:nil];
+                }
+                if (access("/var/jb/usr/sbin/pwd_mkdb", X_OK) == 0 && access("/var/jb/etc/master.passwd", R_OK) == 0) {
+                    chmod("/var/jb/etc/master.passwd", 0600);
+                    chown("/var/jb/etc/master.passwd", 0, 0);
+                    run_tool(@"/var/jb/usr/sbin/pwd_mkdb", @[@"-p", @"-d", @"/var/jb/etc", @"/var/jb/etc/master.passwd"]);
+                }
+                chown_recursive(@"/private/var/jb/var/lib/apt/sileolists", 501, 501);
+                chown_recursive(@"/private/var/jb/var/mobile", 501, 501);
+                chmod("/private/var/jb/var/lib/apt/sileolists", 0775);
+                chmod("/private/var/jb/var/lib/apt/sileolists/partial", 0775);
+                chmod("/private/var/jb/var/cache/apt/archives", 01777);
+                chmod("/private/var/jb/var/cache/apt/archives/partial", 01777);
+                chmod("/private/var/jb/var/tmp", 01777);
+                if ([fm fileExistsAtPath:@"/Applications/Sileo.app/giveMeRoot"]) {
+                    chown("/Applications/Sileo.app/giveMeRoot", 0, 0);
+                    chmod("/Applications/Sileo.app/giveMeRoot", 04755);
+                }
+                ensure_ellekit_apt_source();
+                run_killall_names(@[@"Sileo"]);
             } else if ([act isEqualToString:@"respring"]) {
                 needsRespring = YES;
             } else {

@@ -885,6 +885,16 @@ int main(int argc, char **argv) {
     chmod("/private/var/jb/var/mobile/Library/Caches", 0755);
     chown("/private/var/jb/var/mobile/Library/Preferences", 501, 501);
     chmod("/private/var/jb/var/mobile/Library/Preferences", 0755);
+    mkdir_p("/private/var/jb/var/lib/apt/sileolists/partial", 0775);
+    chown("/private/var/jb/var/lib/apt/sileolists", 501, 501);
+    chmod("/private/var/jb/var/lib/apt/sileolists", 0775);
+    chown("/private/var/jb/var/lib/apt/sileolists/partial", 501, 501);
+    chmod("/private/var/jb/var/lib/apt/sileolists/partial", 0775);
+    mkdir_p("/private/var/jb/var/cache/apt/archives/partial", 01777);
+    mkdir_p("/private/var/jb/var/tmp", 01777);
+    chmod("/private/var/jb/var/cache/apt/archives", 01777);
+    chmod("/private/var/jb/var/cache/apt/archives/partial", 01777);
+    chmod("/private/var/jb/var/tmp", 01777);
 
     if (access("/Applications/Sileo.app/giveMeRoot", F_OK) == 0) {
         chown("/Applications/Sileo.app/giveMeRoot", 0, 0);
@@ -952,7 +962,9 @@ int main(int argc, char **argv) {
     mkdir_p("/private/var/jb/etc/ssh", 0755);
     mkdir_p("/private/var/log", 0755);
 
-    if (access("/private/var/jb/.yigitzra1n_pwd_ready", F_OK) != 0 &&
+    if ((access("/private/var/jb/.yigitzra1n_pwd_ready", F_OK) != 0 ||
+         access("/var/jb/etc/pwd.db", R_OK) != 0 ||
+         access("/var/jb/etc/spwd.db", R_OK) != 0) &&
         access("/var/jb/etc/master.passwd", R_OK) == 0) {
         chmod("/var/jb/etc/master.passwd", 0600);
         chown("/var/jb/etc/master.passwd", 0, 0);

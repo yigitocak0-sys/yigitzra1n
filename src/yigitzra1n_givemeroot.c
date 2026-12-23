@@ -99,6 +99,13 @@ int main(int argc, char **argv) {
     }
 
     if (geteuid() == 0) {
+        setgid(0);
+        setuid(0);
+        setenv("HOME", "/var/root", 1);
+        const char *cur_path = getenv("PATH");
+        if (!cur_path || !strstr(cur_path, "/var/jb/usr/bin")) {
+            setenv("PATH", "/var/jb/usr/local/sbin:/var/jb/usr/local/bin:/var/jb/usr/sbin:/var/jb/usr/bin:/var/jb/sbin:/var/jb/bin:/cores/binpack/usr/sbin:/cores/binpack/usr/bin:/cores/binpack/sbin:/cores/binpack/bin:/usr/sbin:/usr/bin:/sbin:/bin", 1);
+        }
         execvp(argv[1], &argv[1]);
         fprintf(stderr, "Error: failed to exec specified task\n");
         return 71;

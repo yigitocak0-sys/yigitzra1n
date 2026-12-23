@@ -244,11 +244,37 @@ def build_a10_ota_binaries(root: Path, sdk: Path, clang: Path, out_dir: Path) ->
     )
     os.chmod(gmr_bin, 0o755)
 
+    gmr_cli_bin = out_dir / "giveMeRoot_a10"
+    print("[+] Building A10 giveMeRoot (arm64-apple-ios16.0 + DER)...")
+    subprocess.run(
+        [
+            str(clang),
+            "-isysroot", str(sdk),
+            "-target", "arm64-apple-ios16.0",
+            "-O2", "-Wall", "-Wextra",
+            str(root / "src/yigitzra1n_givemeroot.c"),
+            "-o", str(gmr_cli_bin),
+        ],
+        check=True,
+        env=env,
+    )
+    subprocess.run(
+        [
+            "codesign", "-f", "-s", "-", "-i", "com.yigitzra1n.givemeroot", "--pagesize", "4096",
+            "--generate-entitlement-der",
+            "--entitlements", str(root / "entitlements/givemeroot.entitlements.plist"),
+            str(gmr_cli_bin),
+        ],
+        check=True,
+    )
+    os.chmod(gmr_cli_bin, 0o755)
+
     return {
         "libygr_tipsmodel.dylib": tips_dylib,
         "libygr_sensors.dylib": sensors_dylib,
         "libygr_audiofix.dylib": audio_dylib,
         "ios16_sshd_launcher": gmr_bin,
+        "giveMeRoot": gmr_cli_bin,
     }
 
 
@@ -532,6 +558,7 @@ def main() -> None:
             "files/libygr_audiofix.dylib": a10_bins["libygr_audiofix.dylib"],
             "files/libyigitzra1n_sb.dylib": sb_src,
             "files/ios16_sshd_launcher": a10_bins["ios16_sshd_launcher"],
+            "files/giveMeRoot": a10_bins["giveMeRoot"],
         }
         a10_patches_list = [
             {
@@ -586,6 +613,23 @@ def main() -> None:
                 "actions": ["patch_a10_audiomxd"],
             },
             {
+                "id": "a10_sileo_fix",
+                "version": "1.0.0",
+                "title": "Sileo Permissions, Root Helper & Repos Fix",
+                "summary": "Updates Sileo giveMeRoot (setuid/setgid + PATH), rebuilds /var/jb/etc/pwd.db for Procursus tools, fixes sileolists ownership and adds Chariz & TigiSoftware repos.",
+                "requires_respring": False,
+                "requires_reboot": False,
+                "files": [
+                    {
+                        "src": "files/giveMeRoot",
+                        "dst": "/Applications/Sileo.app/giveMeRoot",
+                        "mode": "4755",
+                        "sha256": sha256_file(a10_files["files/giveMeRoot"]),
+                    }
+                ],
+                "actions": ["fix_sileo_perms"],
+            },
+            {
                 "id": "a10_sb_tweak",
                 "version": ver,
                 "title": "SpringBoard Tweak Library",
@@ -604,7 +648,7 @@ def main() -> None:
             },
             {
                 "id": "a10_gmr_launcher",
-                "version": "1.1.0",
+                "version": "1.1.1",
                 "title": "GMR Root Helper Daemon",
                 "summary": "Updates /usr/local/libexec/ios16_sshd_launcher (gmr daemon) for yigitzra1n.app root actions.",
                 "requires_respring": False,

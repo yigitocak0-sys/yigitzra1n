@@ -1013,6 +1013,12 @@ URIs: http://apt.thebigboss.org/repofiles/cydia/
 Suites: stable
 Components: main
 Trusted: yes
+
+Types: deb
+URIs: https://www.tigisoftware.com/
+Suites: ./
+Components:
+Trusted: yes
 SRCS
     chown root:wheel "$MNT_R16/usr/local/procursus/etc/apt/sources.list.d/sileo.sources"
     chmod 644 "$MNT_R16/usr/local/procursus/etc/apt/sources.list.d/sileo.sources"
