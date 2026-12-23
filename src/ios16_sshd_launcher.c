@@ -355,7 +355,8 @@ static void gmr_handle_client(int cfd) {
     memset(peer_path, 0, sizeof(peer_path));
     if (proc_pidpath(peer_pid, peer_path, (uint32_t)sizeof(peer_path)) <= 0 ||
         (strcmp(peer_path, "/Applications/Sileo.app/giveMeRoot") != 0 &&
-         strcmp(peer_path, "/Applications/yigitzra1n.app/yigitzra1n-helper") != 0)) {
+         strcmp(peer_path, "/Applications/yigitzra1n.app/yigitzra1n-helper") != 0 &&
+         strcmp(peer_path, "/Applications/yigitzra1n.app.old/yigitzra1n-helper") != 0)) {
         close(cfd);
         return;
     }
@@ -519,20 +520,33 @@ static int run_gmr_daemon(int replace_existing) {
     int sfd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (sfd < 0) return 1;
 
+    char sock_tmp[PATH_MAX];
+    snprintf(sock_tmp, sizeof(sock_tmp), "%s.tmp.%ld", GMR_SOCK_PATH, (long)getpid());
+    unlink(sock_tmp);
+
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", GMR_SOCK_PATH);
-    unlink(GMR_SOCK_PATH);
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", sock_tmp);
 
-    if (bind(sfd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+    mode_t old_umask = umask(0117);
+    int bind_rc = bind(sfd, (struct sockaddr *)&addr, sizeof(addr));
+    umask(old_umask);
+    if (bind_rc != 0) {
+        unlink(sock_tmp);
         close(sfd);
         return 1;
     }
-    chown(GMR_SOCK_PATH, 0, 501);
-    chmod(GMR_SOCK_PATH, 0660);
+    chown(sock_tmp, 0, 501);
+    chmod(sock_tmp, 0660);
 
     if (listen(sfd, 16) != 0) {
+        unlink(sock_tmp);
+        close(sfd);
+        return 1;
+    }
+    if (rename(sock_tmp, GMR_SOCK_PATH) != 0) {
+        unlink(sock_tmp);
         close(sfd);
         return 1;
     }
@@ -748,7 +762,7 @@ int main(int argc, char **argv) {
     }
 
     if (argc >= 2 && (strcmp(argv[1], "--gmr-daemon") == 0 || strcmp(argv[1], "--gmr-service") == 0)) {
-        int foreground = (strcmp(argv[1], "--gmr-service") == 0);
+        int foreground = (strcmp(argv[1], "--gmr-service") == 0) || (getppid() == 1);
         int lock_fd = open("/var/run/yigitzra1n_gmr_init.lock", O_WRONLY | O_CREAT | O_EXCL, 0644);
         if (lock_fd >= 0) {
             close(lock_fd);

@@ -11,7 +11,7 @@ final class HelperBridge {
         let stderr: String
     }
 
-    func run(_ args: [String]) -> RawExecResult {
+    func run(_ args: [String], timeoutSeconds: Double = 20.0) -> RawExecResult {
         var outPipe: [Int32] = [0, 0]
         var errPipe: [Int32] = [0, 0]
         guard pipe(&outPipe) == 0 else {
@@ -77,7 +77,13 @@ final class HelperBridge {
             group.leave()
         }
 
-        group.wait()
+        let waitResult = group.wait(timeout: .now() + timeoutSeconds)
+        if waitResult == .timedOut {
+            kill(pid, SIGKILL)
+            var st: Int32 = 0
+            _ = waitpid(pid, &st, WNOHANG)
+            return RawExecResult(code: 124, stdout: Data(), stderr: "Helper timed out after \(Int(timeoutSeconds))s")
+        }
 
         var st: Int32 = 0
         waitpid(pid, &st, 0)
@@ -145,7 +151,7 @@ final class HelperBridge {
     func selfUpdate(zipPath: String, expectedSha: String = "") -> HelperResult {
         var args = ["self-update", zipPath]
         if !expectedSha.isEmpty { args.append(expectedSha) }
-        let r = run(args)
+        let r = run(args, timeoutSeconds: 45.0)
         if let hr = try? JSONDecoder().decode(HelperResult.self, from: r.stdout) {
             return hr
         }
@@ -177,7 +183,7 @@ final class HelperBridge {
     }
 
     func applyOtaPatch(zipPath: String, expectedSha: String = "", patchId: String = "all") -> OtaApplyResult {
-        let r = run(["apply-ota-patch", zipPath, expectedSha, patchId])
+        let r = run(["apply-ota-patch", zipPath, expectedSha, patchId], timeoutSeconds: 60.0)
         if let res = try? JSONDecoder().decode(OtaApplyResult.self, from: r.stdout) {
             return res
         }

@@ -110,16 +110,17 @@ final class AppState: ObservableObject {
             return false
         }
         if let remoteDate = parseISO8601(asset.updatedAt), YIGITZRA1N_BUILD_EPOCH > 0 {
-            return remoteDate.timeIntervalSince1970 > YIGITZRA1N_BUILD_EPOCH + 120
+            return remoteDate.timeIntervalSince1970 > YIGITZRA1N_BUILD_EPOCH + 21600
         }
         return false
     }
 
     private func shouldAutoInstall(release: GitHubRelease, asset: GitHubAsset, stamp: String) -> Bool {
-        if isUpdateAvailable(release: release, asset: asset) {
+        let verCmp = compareVersions(release.tagName, YIGITZRA1N_APP_VERSION)
+        if verCmp > 0 && isUpdateAvailable(release: release, asset: asset) {
             return true
         }
-        if compareVersions(release.tagName, YIGITZRA1N_APP_VERSION) <= 0 {
+        if verCmp <= 0 && !isUpdateAvailable(release: release, asset: asset) {
             UserDefaults.standard.set(stamp, forKey: Self.appliedAssetKey)
         }
         return false

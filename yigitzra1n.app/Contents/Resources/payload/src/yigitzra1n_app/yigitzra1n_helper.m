@@ -112,32 +112,50 @@ static int send_str_vec(int sock, char *const vec[], uint32_t count) {
 
 static int escalate_via_gmr(int argc, char **argv) {
     char *app_real = realpath(APP_EXEC_PATH, NULL);
-    if (!app_real) {
-        fprintf(stderr, "Error: yigitzra1n app path not found\n");
-        return 72;
-    }
     char parent_path[PATH_MAX * 2];
     memset(parent_path, 0, sizeof(parent_path));
-    if (proc_pidpath((int)getppid(), parent_path, (uint32_t)sizeof(parent_path)) <= 0 ||
-        strcmp(parent_path, app_real) != 0) {
-        free(app_real);
+    int plen = proc_pidpath((int)getppid(), parent_path, (uint32_t)sizeof(parent_path));
+    BOOL caller_ok = NO;
+    if (plen > 0) {
+        if (app_real && strcmp(parent_path, app_real) == 0) caller_ok = YES;
+        else if (strcmp(parent_path, "/Applications/yigitzra1n.app/yigitzra1n") == 0) caller_ok = YES;
+        else if (strcmp(parent_path, "/Applications/yigitzra1n.app.old/yigitzra1n") == 0) caller_ok = YES;
+        else if (strcmp(parent_path, "/private/Applications/yigitzra1n.app/yigitzra1n") == 0) caller_ok = YES;
+        else if (strcmp(parent_path, "/private/Applications/yigitzra1n.app.old/yigitzra1n") == 0) caller_ok = YES;
+    }
+    if (app_real) free(app_real);
+    if (!caller_ok) {
         fprintf(stderr, "Error: permission denied (invalid caller)\n");
         return 77;
     }
-    free(app_real);
 
-    int sock = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (sock < 0) {
-        fprintf(stderr, "Error: socket failed\n");
-        return 71;
-    }
+    int sock = -1;
+    int last_err = 0;
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
     snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", GMR_SOCK_PATH);
-    if (connect(sock, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+    for (int attempt = 0; attempt < 8; attempt++) {
+        sock = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (sock < 0) {
+            last_err = errno;
+            usleep(80000);
+            continue;
+        }
+        if (connect(sock, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
+            break;
+        }
+        last_err = errno;
         close(sock);
-        fprintf(stderr, "Error: cannot connect to yigitzra1n_gmr daemon (%s)\n", strerror(errno));
+        sock = -1;
+        if (last_err == ENOENT || last_err == ECONNREFUSED || last_err == EACCES || last_err == EAGAIN) {
+            usleep(100000);
+            continue;
+        }
+        break;
+    }
+    if (sock < 0) {
+        fprintf(stderr, "Error: cannot connect to yigitzra1n_gmr daemon (%s)\n", strerror(last_err ? last_err : errno));
         return 71;
     }
 
@@ -2080,8 +2098,10 @@ static int cmd_self_update(NSString *zipPath, NSString *expectedSha) {
     }
     [fm removeItemAtPath:dstOld error:nil];
     [fm removeItemAtPath:tmpDir error:nil];
-    sync();
-    if (access("/var/jb/usr/bin/uicache", X_OK) == 0) {
+    if ([zipPath hasPrefix:@"/tmp/yg_app_update_"]) {
+        [fm removeItemAtPath:zipPath error:nil];
+    }
+    if (!is_a10_ios18_host() && access("/var/jb/usr/bin/uicache", X_OK) == 0) {
         run_tool(@"/var/jb/usr/bin/uicache", @[@"-p", dstApp]);
     }
     print_json(@{@"ok": @YES});
