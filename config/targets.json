@@ -1,5 +1,5 @@
 {
-  "version": "5.0.3",
+  "version": "5.0.4",
   "targets": {
     "n71_ios16": {
       "id": "n71_ios16",
@@ -32,7 +32,7 @@
       "ios_build": "22H390",
       "soc": "A10 Fusion (T8010)",
       "cpids": ["0x8010"],
-      "bdids": ["0x0a"],
+      "bdids": ["0x0c"],
       "products": ["iPhone9,3"],
       "boards": ["D101AP"],
       "engine": "a10_ygr",

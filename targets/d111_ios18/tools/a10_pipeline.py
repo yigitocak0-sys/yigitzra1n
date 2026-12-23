@@ -117,7 +117,7 @@ def sync_preboot_tar(boot_dir: str) -> None:
 
 def print_banner(title: str) -> None:
     ver_p = os.path.join(V5_ROOT, "VERSION")
-    ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.0.3"
+    ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.0.4"
     print("")
     print("======================================================================")
     print(f"  yigitzra1n v{ver} :: {title}")
@@ -236,9 +236,9 @@ def normalize_ecid(raw: str) -> str:
     return f"{int(s, 16):X}"
 
 def detect_connected_ecid(board: str = "d111ap") -> str:
-    want_bdids = {"0x0a"} if board == "d101ap" else {"0x0c", "0x0e"}
-    want_prods = {"iPhone9,3"} if board == "d101ap" else {"iPhone9,4", "iPhone9,2"}
-    want_prefix = "d101" if board == "d101ap" else "d11"
+    want_bdids = {"0x0c"} if board == "d101ap" else {"0x0e"}
+    want_prods = {"iPhone9,3"} if board == "d101ap" else {"iPhone9,4"}
+    want_prefix = "d101" if board == "d101ap" else "d111"
     irec = find_host_bin("irecovery")
     if irec:
         try:
@@ -534,11 +534,84 @@ def ensure_a10_built_images(deps_dir: str, env: dict[str, str], board: str = "d1
             "--out", llb_bin,
         ], env=env)
 
+def _sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+def _img4_extract_payload_sha(img4: str, img4_path: str, img4_env: dict[str, str]) -> str | None:
+    if not os.path.isfile(img4_path):
+        return None
+    with tempfile.TemporaryDirectory() as td:
+        out = os.path.join(td, "payload.bin")
+        r = subprocess.run([img4, "-i", img4_path, "-o", out], env=img4_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if r.returncode != 0 or not os.path.isfile(out) or os.path.getsize(out) == 0:
+            return None
+        return _sha256_file(out)
+
+def _verify_boot_bundle(boot_dir: str, built_dir: str, bm: dict[str, str], img4: str, img4_env: dict[str, str]) -> tuple[bool, str]:
+    req = ("im4m", "llb.img4", "kernelcachd", "preboot.tar", "cryptex.tar", ".board")
+    for fn in req:
+        p = os.path.join(boot_dir, fn)
+        if not os.path.isfile(p) or os.path.getsize(p) == 0:
+            return False, f"missing {fn}"
+    if os.path.getsize(os.path.join(boot_dir, "im4m")) <= 1000:
+        return False, "invalid im4m"
+    try:
+        cached_board = open(os.path.join(boot_dir, ".board"), "r", encoding="utf-8").read().strip().lower()
+    except OSError:
+        return False, "unreadable .board"
+    if cached_board != bm["board"].lower():
+        return False, f"board mismatch ({cached_board} != {bm['board']})"
+
+    meta_path = os.path.join(boot_dir, ".bundle_meta.json")
+    if os.path.isfile(meta_path):
+        try:
+            meta = json.loads(open(meta_path, "r", encoding="utf-8").read())
+            if meta.get("im4m_board", "").lower() != bm["board"].lower():
+                return False, f"im4m board mismatch ({meta.get('im4m_board')} != {bm['board']})"
+        except Exception:
+            return False, "invalid .bundle_meta.json"
+
+    llb_src = os.path.join(built_dir, bm["llb_out"])
+    dt_src = os.path.join(built_dir, bm["dt_out"])
+    kc_src = os.path.join(built_dir, "kernelcache_d111_18.7.12.im4p")
+    if not (os.path.isfile(llb_src) and os.path.isfile(dt_src) and os.path.isfile(kc_src)):
+        return False, "missing built source binaries"
+
+    got_llb = _img4_extract_payload_sha(img4, os.path.join(boot_dir, "llb.img4"), img4_env)
+    if got_llb != _sha256_file(llb_src):
+        return False, f"llb.img4 payload mismatch for {bm['board']}"
+
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            with tarfile.open(os.path.join(boot_dir, "preboot.tar"), "r:*") as tf:
+                members = {m.name.lstrip("./"): m for m in tf.getmembers()}
+                dt_key = "usr/standalone/firmware/devicetred.img4"
+                kc_key = "System/Library/Caches/com.apple.kernelcaches/kernelcachd"
+                if dt_key not in members or kc_key not in members:
+                    return False, "preboot.tar missing devicetred.img4 or kernelcachd"
+                dt_extracted = os.path.join(td, "devicetred.img4")
+                with tf.extractfile(members[dt_key]) as src_f, open(dt_extracted, "wb") as dst_f:
+                    shutil.copyfileobj(src_f, dst_f)
+                kc_extracted = os.path.join(td, "kernelcachd")
+                with tf.extractfile(members[kc_key]) as src_f, open(kc_extracted, "wb") as dst_f:
+                    shutil.copyfileobj(src_f, dst_f)
+            got_dt = _img4_extract_payload_sha(img4, dt_extracted, img4_env)
+            if got_dt != _sha256_file(dt_src):
+                return False, f"devicetred.img4 payload mismatch for {bm['board']}"
+            if _sha256_file(kc_extracted) != _sha256_file(os.path.join(boot_dir, "kernelcachd")):
+                return False, "preboot.tar kernelcachd out of sync"
+    except Exception as exc:
+        return False, f"preboot.tar verify error: {exc}"
+
+    return True, "ok"
+
 def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str = "d111ap", force_rebuild: bool = False) -> None:
     bm = board_meta(board)
     os.makedirs(boot_dir, exist_ok=True)
-    with open(os.path.join(boot_dir, ".board"), "w", encoding="utf-8") as bf:
-        bf.write(board + "\n")
     img4 = find_host_bin("img4")
     if not img4:
         raise SystemExit("[!] img4 tool not found in tools/host_bin")
@@ -546,49 +619,72 @@ def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str =
     raw = os.path.join(deps_dir, "raw")
     built = os.path.join(deps_dir, "built")
     img18 = os.path.join(deps_dir, "18images")
-    im4m = os.path.join(boot_dir, "im4m")
-    if not (os.path.isfile(im4m) and os.path.getsize(im4m) > 1000):
-        bm15_path = os.path.join(raw, bm["manifest"])
-        if not os.path.isfile(bm15_path):
-            raise SystemExit(f"[!] Missing prepared iOS 15.8.8 manifest ({bm15_path}). Run 'prepare' first.")
-        fetch_im4m_tss(bm15_path, ecid, im4m, board=board)
-
     img4_env = a10_host.tool_env()
-    llb_img4 = os.path.join(boot_dir, "llb.img4")
-    if force_rebuild or not os.path.isfile(llb_img4):
-        subprocess.check_call([img4, "-i", os.path.join(built, bm["llb_out"]), "-o", llb_img4, "-M", im4m, "-A", "-T", "ibss"],
-                              env=img4_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        print(f"[+] Built {llb_img4}", flush=True)
 
-    kc_img4 = os.path.join(boot_dir, "kernelcachd")
-    if force_rebuild or not os.path.isfile(kc_img4):
-        subprocess.check_call([img4, "-i", os.path.join(built, "kernelcache_d111_18.7.12.im4p"), "-o", kc_img4, "-M", im4m],
-                              env=img4_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        print(f"[+] Built {kc_img4}", flush=True)
+    if not force_rebuild:
+        ok, reason = _verify_boot_bundle(boot_dir, built, bm, img4, img4_env)
+        if ok:
+            return
+        if os.path.isfile(os.path.join(boot_dir, "llb.img4")) or os.path.isfile(os.path.join(boot_dir, "preboot.tar")):
+            print(f"[*] Rebuilding boot bundle for {bm['board_upper']} ({reason})...", flush=True)
 
-    pb_tar = os.path.join(boot_dir, "preboot.tar")
-    if force_rebuild or not os.path.isfile(pb_tar):
+    im4m_existing = os.path.join(boot_dir, "im4m")
+    reuse_im4m = False
+    meta_path = os.path.join(boot_dir, ".bundle_meta.json")
+    if not force_rebuild and os.path.isfile(im4m_existing) and os.path.getsize(im4m_existing) > 1000:
+        if os.path.isfile(meta_path):
+            try:
+                m_old = json.loads(open(meta_path, "r", encoding="utf-8").read())
+                if m_old.get("im4m_board", "").lower() == board.lower():
+                    reuse_im4m = True
+            except Exception:
+                reuse_im4m = False
+        elif os.path.isfile(os.path.join(boot_dir, ".board")):
+            try:
+                b_old = open(os.path.join(boot_dir, ".board"), "r", encoding="utf-8").read().strip().lower()
+                if b_old == board.lower() and _img4_extract_payload_sha(img4, os.path.join(boot_dir, "llb.img4"), img4_env) == _sha256_file(os.path.join(built, bm["llb_out"])):
+                    reuse_im4m = True
+            except Exception:
+                reuse_im4m = False
+
+    with tempfile.TemporaryDirectory(prefix=".bundle_stage_", dir=os.path.dirname(boot_dir)) as stage_dir:
+        stage_im4m = os.path.join(stage_dir, "im4m")
+        if reuse_im4m:
+            shutil.copy2(im4m_existing, stage_im4m)
+        else:
+            bm15_path = os.path.join(raw, bm["manifest"])
+            if not os.path.isfile(bm15_path):
+                raise SystemExit(f"[!] Missing prepared iOS 15.8.8 manifest ({bm15_path}). Run 'prepare' first.")
+            fetch_im4m_tss(bm15_path, ecid, stage_im4m, board=board)
+
+        stage_llb = os.path.join(stage_dir, "llb.img4")
+        subprocess.check_call([img4, "-i", os.path.join(built, bm["llb_out"]), "-o", stage_llb, "-M", stage_im4m, "-A", "-T", "ibss"],
+                              env=img4_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        stage_kc = os.path.join(stage_dir, "kernelcachd")
+        subprocess.check_call([img4, "-i", os.path.join(built, "kernelcache_d111_18.7.12.im4p"), "-o", stage_kc, "-M", stage_im4m],
+                              env=img4_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        stage_pb = os.path.join(stage_dir, "preboot.tar")
         with tempfile.TemporaryDirectory() as td:
             kc_dir = os.path.join(td, "System", "Library", "Caches", "com.apple.kernelcaches")
             fw_dir = os.path.join(td, "usr", "standalone", "firmware")
             fud_dir = os.path.join(fw_dir, "FUD")
             os.makedirs(kc_dir, exist_ok=True)
             os.makedirs(fud_dir, exist_ok=True)
-            shutil.copy2(kc_img4, os.path.join(kc_dir, "kernelcachd"))
+            shutil.copy2(stage_kc, os.path.join(kc_dir, "kernelcachd"))
             subprocess.check_call([img4, "-i", os.path.join(built, bm["dt_out"]),
-                                   "-o", os.path.join(fw_dir, "devicetred.img4"), "-M", im4m, "-A", "-T", "dtre"],
+                                   "-o", os.path.join(fw_dir, "devicetred.img4"), "-M", stage_im4m, "-A", "-T", "dtre"],
                                   env=img4_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             subprocess.check_call([img4, "-i", os.path.join(raw, "AOP.im4p"),
-                                   "-o", os.path.join(fud_dir, "AOP.img4"), "-M", im4m],
+                                   "-o", os.path.join(fud_dir, "AOP.img4"), "-M", stage_im4m],
                                   env=img4_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             subprocess.check_call([img4, "-i", os.path.join(raw, "AVE18.im4p"),
-                                   "-o", os.path.join(fud_dir, "EVA.img4"), "-M", im4m],
+                                   "-o", os.path.join(fud_dir, "EVA.img4"), "-M", stage_im4m],
                                   env=img4_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            a10_host.tar_create(pb_tar, td)
-            print(f"[+] Built {pb_tar}", flush=True)
+            a10_host.tar_create(stage_pb, td)
 
-    cx_tar = os.path.join(boot_dir, "cryptex.tar")
-    if force_rebuild or not os.path.isfile(cx_tar):
+        stage_cx = os.path.join(stage_dir, "cryptex.tar")
         with tempfile.TemporaryDirectory() as td:
             for fn in ("app.dmg.root_hash", "app.dmg.trustcache", "os.dmg.root_hash", "os.dmg.trustcache"):
                 src = os.path.join(img18, fn)
@@ -596,9 +692,32 @@ def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str =
                     raise SystemExit(f"[!] Missing cryptex metadata file: {src}")
                 shutil.copy2(src, os.path.join(td, fn))
             for board_tag in ("d10ap", "d101ap", "d11ap", "d111ap", "j171ap"):
-                shutil.copy2(im4m, os.path.join(td, f"apticket.{board_tag}.{ecid}.im4m"))
-            a10_host.tar_create(cx_tar, td)
-            print(f"[+] Built {cx_tar}", flush=True)
+                shutil.copy2(stage_im4m, os.path.join(td, f"apticket.{board_tag}.{ecid}.im4m"))
+            a10_host.tar_create(stage_cx, td)
+
+        with open(os.path.join(stage_dir, ".board"), "w", encoding="utf-8") as bf:
+            bf.write(board + "\n")
+        meta_obj = {
+            "board": board,
+            "im4m_board": board,
+            "llb_sha256": _sha256_file(os.path.join(built, bm["llb_out"])),
+            "dt_sha256": _sha256_file(os.path.join(built, bm["dt_out"])),
+            "kc_sha256": _sha256_file(os.path.join(built, "kernelcache_d111_18.7.12.im4p")),
+        }
+        with open(os.path.join(stage_dir, ".bundle_meta.json"), "w", encoding="utf-8") as mf:
+            mf.write(json.dumps(meta_obj, indent=2) + "\n")
+
+        ok_new, reason_new = _verify_boot_bundle(stage_dir, built, bm, img4, img4_env)
+        if not ok_new:
+            raise SystemExit(f"[!] Boot bundle verification failed for {bm['board_upper']}: {reason_new}")
+
+        for fn in ("im4m", "llb.img4", "kernelcachd", "preboot.tar", "cryptex.tar", ".board", ".bundle_meta.json"):
+            os.replace(os.path.join(stage_dir, fn), os.path.join(boot_dir, fn))
+
+        stage1_mark = os.path.join(boot_dir, ".stage1_done")
+        if os.path.exists(stage1_mark):
+            os.remove(stage1_mark)
+        print(f"[+] Built & verified {bm['board_upper']} boot bundle in {boot_dir}", flush=True)
 
 def cmd_prepare(ecid: str, force_overlay: bool = False, board: str = "d111ap") -> int:
     bm = board_meta(board)
@@ -753,8 +872,7 @@ def cmd_prepare(ecid: str, force_overlay: bool = False, board: str = "d111ap") -
 def cmd_install(ecid: str, stage: int = 2, board: str = "d111ap") -> int:
     bm = board_meta(board)
     deps_dir, boot_dir = ensure_v5_a10_workspace(ecid)
-    if not os.path.isfile(os.path.join(boot_dir, "llb.img4")) or not os.path.isfile(os.path.join(boot_dir, "preboot.tar")):
-        ensure_a10_boot_bundle(deps_dir, boot_dir, ecid, board=board)
+    ensure_a10_boot_bundle(deps_dir, boot_dir, ecid, board=board)
     iproxy = find_host_bin("iproxy")
     if not iproxy:
         raise SystemExit("[!] iproxy not found")
@@ -813,8 +931,7 @@ def cmd_boot(ecid: str, boot_args: str | None, board: str = "d111ap") -> int:
     bm = board_meta(board)
     print_banner(f"Tethered Boot — {bm['name']} (iOS 18.7.12)")
     deps_dir, boot_dir = ensure_v5_a10_workspace(ecid)
-    if not os.path.isfile(os.path.join(boot_dir, "llb.img4")):
-        ensure_a10_boot_bundle(deps_dir, boot_dir, ecid, board=board)
+    ensure_a10_boot_bundle(deps_dir, boot_dir, ecid, board=board)
     llb = os.path.join(boot_dir, "llb.img4")
     sep = os.path.join(deps_dir, "built", "custom_sep.im4p")
     ygr_bp = os.path.join(BUILD_DIR, "ygr_binpack.dmg")

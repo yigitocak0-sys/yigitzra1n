@@ -900,15 +900,15 @@ try_confirm_dfu() {
     local q=""
     q="$("$irec" -q 2>/dev/null || true)"
     if [[ "$RESOLVED_TARGET" == "d101_ios18" ]]; then
-      if echo "$q" | grep -qi "CPID: 0x8010" && echo "$q" | grep -qi "BDID: 0x0a"; then
+      if echo "$q" | grep -qi "CPID: 0x8010" && echo "$q" | grep -qi "BDID: 0x0c"; then
         return 0
       fi
-      echo "  [!] DFU handle dropped or wrong device (expected iPhone 7 Intel D101, BDID 0x0a). Hold POWER + VOLUME DOWN for ~10s to reset, then enter DFU again."
+      echo "  [!] DFU handle dropped or wrong device (expected iPhone 7 Intel D101, BDID 0x0c). Hold POWER + VOLUME DOWN for ~10s to reset, then enter DFU again."
     else
-      if echo "$q" | grep -qi "CPID: 0x8010" && echo "$q" | grep -qiE "BDID: 0x0[ce]"; then
+      if echo "$q" | grep -qi "CPID: 0x8010" && echo "$q" | grep -qi "BDID: 0x0e"; then
         return 0
       fi
-      echo "  [!] DFU handle dropped or wrong device (expected iPhone 7 Plus D11/D111). Hold POWER + VOLUME DOWN for ~10s to reset, then enter DFU again."
+      echo "  [!] DFU handle dropped or wrong device (expected iPhone 7 Plus Intel D111, BDID 0x0e). Hold POWER + VOLUME DOWN for ~10s to reset, then enter DFU again."
     fi
     sleep 1
     return 1
@@ -2826,11 +2826,11 @@ detect_v5_target() {
     local q=""
     q="$("$irec" -q 2>/dev/null || true)"
     if echo "$q" | grep -qi "CPID: 0x8010"; then
-      if echo "$q" | grep -qiE "BDID: 0x0[ce]"; then
+      if echo "$q" | grep -qi "BDID: 0x0e"; then
         echo "d111_ios18"
         return 0
       fi
-      if echo "$q" | grep -qi "BDID: 0x0a"; then
+      if echo "$q" | grep -qi "BDID: 0x0c"; then
         echo "d101_ios18"
         return 0
       fi
@@ -2898,7 +2898,7 @@ if [[ "$RESOLVED_TARGET" == "d111_ios18" || "$RESOLVED_TARGET" == "d101_ios18" ]
   if [[ "$RESOLVED_TARGET" == "d101_ios18" ]]; then
     A10_BOARD="d101ap"
     A10_LABEL="iPhone 7 (Experimental)"
-    echo "[!] Experimental target: iPhone 7 Intel (D101AP · iPhone9,3). Build-verified; not yet tested on physical iPhone 7 hardware."
+    echo "[*] Experimental target: iPhone 7 Intel (D101AP · iPhone9,3)."
   fi
   export YIGITZRA1N_DEVICE_SOC="t8010"
   export TELEMETRY_META="target=${RESOLVED_TARGET}"

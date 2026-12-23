@@ -51,6 +51,14 @@ int main(void) {
         "PATH=/cores/binpack/usr/sbin:/cores/binpack/usr/bin:/cores/binpack/sbin:/cores/binpack/bin:/usr/sbin:/usr/bin:/sbin:/bin; "
         "/sbin/mount -uw / 2>/dev/null || true; "
 
+        "if [ -f /System/Library/LaunchDaemons/com.apple.jetsamproperties.J171.plist ] && [ ! -f /System/Library/LaunchDaemons/com.apple.jetsamproperties.D111.plist ]; then "
+        "  for jt in D111 D101 D11 D10; do "
+        "    cp -f /System/Library/LaunchDaemons/com.apple.jetsamproperties.J171.plist \"/System/Library/LaunchDaemons/com.apple.jetsamproperties.${jt}.plist\" 2>/dev/null || true; "
+        "    chown 0:0 \"/System/Library/LaunchDaemons/com.apple.jetsamproperties.${jt}.plist\" 2>/dev/null || true; "
+        "    chmod 644 \"/System/Library/LaunchDaemons/com.apple.jetsamproperties.${jt}.plist\" 2>/dev/null || true; "
+        "  done; "
+        "fi; "
+
         "if [ ! -e /usr/local/share/yigitzra1n/.statusbar_disabled ] && [ -f /usr/local/share/yigitzra1n/statusBarOverrides ]; then "
         "  mkdir -p /private/var/mobile/Library/SpringBoard; "
         "  cp -f /usr/local/share/yigitzra1n/statusBarOverrides /private/var/mobile/Library/SpringBoard/statusBarOverrides; "

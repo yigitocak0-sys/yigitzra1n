@@ -607,6 +607,16 @@ def main():
                 plistlib.dump(ams_pl, open(ams_dst, "wb"), fmt=plistlib.FMT_BINARY)
                 os.chmod(ams_dst, 0o644)
 
+            j171_js = os.path.join(mnt, "System/Library/LaunchDaemons/com.apple.jetsamproperties.J171.plist")
+            if os.path.exists(j171_js):
+                j_dir = os.path.join(stage, "System/Library/LaunchDaemons")
+                os.makedirs(j_dir, exist_ok=True)
+                for jtag in ("D111", "D101", "D11", "D10"):
+                    jdst = os.path.join(j_dir, f"com.apple.jetsamproperties.{jtag}.plist")
+                    shutil.copy2(j171_js, jdst)
+                    os.chmod(jdst, 0o644)
+                print("  [+] Installed iOS 18 jetsamproperties plists (D111/D101/D11/D10 from J171)")
+
             print("[4/7] Staging SE 2 18.7.8 ~iphone files, MobilePhone.app & fairplayd.H2...")
             se2_copied = 0
             se2_skip_prefixes = (
@@ -822,7 +832,7 @@ def main():
             shutil.copy2(ssh_pub, os.path.join(ygr_root, "authorized_keys"))
             os.chmod(os.path.join(ygr_root, "authorized_keys"), 0o644)
             ver_p = os.path.join(V5_ROOT, "VERSION")
-            ygr_ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.0.3"
+            ygr_ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.0.4"
             open(os.path.join(stage, "yigitzra1n", "version"), "w").write(f"yigitzra1n-v{ygr_ver}-{MODEL_DIR.lower()}-18.7.12\n")
             os.makedirs(os.path.join(stage, "usr", "local", "share", "yigitzra1n"), exist_ok=True)
             import json as _json
@@ -835,6 +845,7 @@ def main():
                     "a10_sensors_fix": {"version": "1.1.0"},
                     "a10_audio_fix": {"version": "1.0.0"},
                     "a10_sileo_fix": {"version": "1.0.0"},
+                    "a10_jetsam_fix": {"version": "1.0.0"},
                     "a10_sb_tweak": {"version": ygr_ver},
                     "a10_gmr_launcher": {"version": "1.1.1"},
                 },

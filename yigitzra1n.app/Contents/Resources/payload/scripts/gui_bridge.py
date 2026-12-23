@@ -240,11 +240,11 @@ def probe_usb_device(root_dir: Path) -> dict:
                     pwnd = kv.get("PWND", "")
                     cpid_l = cpid.lower()
                     bdid_l = bdid.lower()
-                    if cpid_l == "0x8010" and bdid_l in ("0x0c", "0x0e"):
+                    if cpid_l == "0x8010" and bdid_l == "0x0e":
                         target_id = "d111_ios18"
                         target_label = "iPhone 7 Plus · iOS 18.7.12"
                         supported = True
-                    elif cpid_l == "0x8010" and bdid_l == "0x0a":
+                    elif cpid_l == "0x8010" and bdid_l == "0x0c":
                         target_id = "d101_ios18"
                         target_label = "iPhone 7 · iOS 18.7.12 (Experimental)"
                         supported = True

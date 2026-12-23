@@ -630,6 +630,16 @@ def main() -> None:
                 "actions": ["fix_sileo_perms"],
             },
             {
+                "id": "a10_jetsam_fix",
+                "version": "1.0.0",
+                "title": "iOS 18 Jetsam & Stability Fix (D111/D101)",
+                "summary": "Installs missing com.apple.jetsamproperties.D111/D101.plist from J171 to prevent initproc Daemon jetsam kernel panics and tame boot memory/load spikes.",
+                "requires_respring": False,
+                "requires_reboot": True,
+                "files": [],
+                "actions": ["patch_a10_jetsam"],
+            },
+            {
                 "id": "a10_sb_tweak",
                 "version": ver,
                 "title": "SpringBoard Tweak Library",

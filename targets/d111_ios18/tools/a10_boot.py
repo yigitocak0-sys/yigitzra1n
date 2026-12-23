@@ -84,8 +84,8 @@ def fix_recovery_autoboot() -> None:
         subprocess.run([IRECOVERY, "-c", cmd], env=_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 BOARD_BDIDS = {
-    "d111ap": ({"0x0c", "0x0e"}, "iPhone 7 Plus (D11/D111)"),
-    "d101ap": ({"0x0a"}, "iPhone 7 (D101 · Experimental)"),
+    "d111ap": ({"0x0e"}, "iPhone 7 Plus (D111)"),
+    "d101ap": ({"0x0c"}, "iPhone 7 (D101 · Experimental)"),
 }
 
 def wait_for_dfu(expected_ecid: str | None = None, board: str = "d111ap") -> dict[str, str]:

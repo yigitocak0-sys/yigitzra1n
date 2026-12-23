@@ -878,6 +878,10 @@ static NSDictionary *read_installed_patches(void) {
              access("/var/jb/etc/spwd.db", R_OK) != 0)) {
             [a10Out removeObjectForKey:@"a10_sileo_fix"];
         }
+        if (a10Out[@"a10_jetsam_fix"] &&
+            access("/System/Library/LaunchDaemons/com.apple.jetsamproperties.D111.plist", R_OK) != 0) {
+            [a10Out removeObjectForKey:@"a10_jetsam_fix"];
+        }
         NSArray<NSString *> *legacyN71Ids = @[
             @"sn2400_charger", @"sshd_launcher", @"sb_tweak", @"photos_poster_fix",
             @"notes_fix", @"thermal_relief", @"sileo_dpkg_krw0", @"bbvoice_fix",
@@ -3574,6 +3578,16 @@ static int fix_jb_apps_and_tweaks(BOOL printJson) {
     NSInteger appsRefreshed = 0;
     BOOL ellekitActivated = NO;
 
+    NSString *stampPath = @"/var/jb/var/lib/dpkg/.ygr_fixjb_stamp";
+    NSString *curStamp = nil;
+    struct stat dpkgSt;
+    if (stat("/var/jb/Library/dpkg/status", &dpkgSt) == 0) {
+        curStamp = [NSString stringWithFormat:@"%lld:%lld", (long long)dpkgSt.st_mtime, (long long)dpkgSt.st_size];
+    }
+    NSString *prevStamp = [NSString stringWithContentsOfFile:stampPath encoding:NSUTF8StringEncoding error:nil];
+    BOOL skipScan = (curStamp.length > 0 && [prevStamp isEqualToString:curStamp]);
+
+    if (!skipScan) {
     // 1. Scan /var/jb/Applications/*.app (skip symlinks such as Sileo.app)
     NSString *jbApps = @"/var/jb/Applications";
     for (NSString *entry in ([fm contentsOfDirectoryAtPath:jbApps error:nil] ?: @[])) {
@@ -3638,6 +3652,11 @@ static int fix_jb_apps_and_tweaks(BOOL printJson) {
                 resignedCount++;
             }
         }
+    }
+    if (curStamp.length > 0) {
+        [fm createDirectoryAtPath:[stampPath stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:nil];
+        [curStamp writeToFile:stampPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    }
     }
 
     if (access("/private/var/jb/.yigitzra1n_safe_mode", F_OK) != 0 &&
@@ -3952,6 +3971,22 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 }
                 ensure_ellekit_apt_source();
                 run_killall_names(@[@"Sileo"]);
+            } else if ([act isEqualToString:@"patch_a10_jetsam"]) {
+                NSString *srcJ = @"/System/Library/LaunchDaemons/com.apple.jetsamproperties.J171.plist";
+                NSData *jData = [NSData dataWithContentsOfFile:srcJ];
+                if (!jData || jData.length < 1024) {
+                    [fm removeItemAtPath:tmpDir error:nil];
+                    print_json(@{@"ok": @NO, @"error": @"Missing source com.apple.jetsamproperties.J171.plist"});
+                    return 1;
+                }
+                for (NSString *jtag in @[@"D111", @"D101", @"D11", @"D10"]) {
+                    NSString *dstJ = [NSString stringWithFormat:@"/System/Library/LaunchDaemons/com.apple.jetsamproperties.%@.plist", jtag];
+                    if (!write_data_atomic_fsync(jData, dstJ, 0, 0, 0644)) {
+                        [fm removeItemAtPath:tmpDir error:nil];
+                        print_json(@{@"ok": @NO, @"error": [NSString stringWithFormat:@"Failed writing %@", dstJ]});
+                        return 1;
+                    }
+                }
             } else if ([act isEqualToString:@"respring"]) {
                 needsRespring = YES;
             } else {
