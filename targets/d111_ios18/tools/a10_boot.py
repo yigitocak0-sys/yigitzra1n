@@ -351,7 +351,7 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                     info = query_irecovery()
                     if info.get("MODE") == "DFU":
                         break
-                    time.sleep(0.35)
+                    time.sleep(0.25)
                 if is_pongo_connected():
                     print("  [2/5] Boot stage USB active.", flush=True)
                     break
@@ -360,8 +360,14 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                     print(f"  [!] Device exited DFU ({info.get('MODE', '?')}) — retrying...", flush=True)
                     continue
                 print("  [2/5] Uploading patched LLB & waiting for stage-2 DFU...", flush=True)
-                r_llb = _run_quiet([IRECOVERY, "-f", llb_img4], timeout=25)
-                if r_llb.returncode == 124:
+                r_llb = None
+                for llb_try in range(1, 5):
+                    r_llb = _run_quiet([IRECOVERY, "-f", llb_img4], timeout=25)
+                    if r_llb.returncode == 0 or r_llb.returncode == 124:
+                        break
+                    _log_raw(f"irecovery -f attempt {llb_try} failed (rc={r_llb.returncode}), retrying...")
+                    time.sleep(0.3)
+                if r_llb is not None and r_llb.returncode == 124:
                     _log_raw("irecovery -f timed out after 25s")
                 print("        (If Apple logo appears, unplug & replug Lightning cable for 1s)", flush=True)
                 time.sleep(0.6)

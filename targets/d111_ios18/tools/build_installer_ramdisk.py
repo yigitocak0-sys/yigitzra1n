@@ -128,12 +128,13 @@ def _macho_load_dylibs(path: str) -> list[str]:
 
 def _prune_stage2_linux(stage: str) -> None:
     roots = [
-        "sbin/launchd", "usr/lib/dyld",
+        "sbin/launchd", "usr/lib/dyld", "usr/libexec/xpcproxy",
         "usr/local/bin/ygr_a10_installer", "usr/local/bin/ygr_apfs_split",
-        "sbin/mount_apfs", "sbin/mount_tmpfs", "sbin/umount", "sbin/newfs_apfs",
-        "sbin/reboot", "sbin/halt", "sbin/fsck_apfs",
+        "sbin/mount", "sbin/mount_apfs", "sbin/mount_tmpfs", "sbin/umount", "sbin/newfs_apfs",
+        "sbin/reboot", "sbin/halt", "sbin/fsck", "sbin/fsck_apfs",
         "usr/sbin/nvram", "usr/sbin/syslogd", "usr/libexec/seputil",
         "usr/libexec/PurpleReverseProxy",
+        "bin/cat", "bin/ln", "bin/mkdir", "bin/mv", "bin/rm",
         "System/Library/Filesystems/apfs.fs/apfs_invert",
         "System/Library/Filesystems/apfs.fs/apfs.util",
         "System/Library/Filesystems/apfs.fs/apfs_migrator",
@@ -159,7 +160,8 @@ def _prune_stage2_linux(stage: str) -> None:
             if dep not in keep and os.path.lexists(os.path.join(stage, dep)):
                 queue.append(dep)
 
-    keep_prefixes = ("private/etc/", "etc/", "cores/", "usr/local/bin/")
+    keep_prefixes = ("private/etc/", "etc/", "cores/", "usr/local/bin/", "System/Library/LaunchDaemons/", "System/Library/xpc/")
+    keep_exts = (".plist", ".strings", ".cfg")
     drop_ld = {
         "System/Library/LaunchDaemons/com.apple.diskimagesiod.plist",
         "System/Library/LaunchDaemons/com.apple.diskimagesiod.ram.plist",
@@ -175,7 +177,7 @@ def _prune_stage2_linux(stage: str) -> None:
                 except OSError:
                     pass
                 continue
-            if rel in keep or rel.startswith(keep_prefixes) or rel.startswith("System/Library/LaunchDaemons/"):
+            if rel in keep or rel.startswith(keep_prefixes) or rel.endswith(keep_exts):
                 continue
             if os.path.islink(fp):
                 continue
@@ -223,12 +225,12 @@ def _build_installer_ramdisk_linux(apple_dmg: str, hfsplus_bin: str, bins_to_sta
             hfs("add", src, dst)
             hfs("chmod", "0755", dst)
             hfs("chown", "0:0", dst)
-        v3_mark = os.path.join(td, ".ygr_rd_v3")
-        open(v3_mark, "w", encoding="utf-8").write("v3\n")
-        hfs("rm", "usr/local/bin/.ygr_rd_v3", check=False)
-        hfs("add", v3_mark, "usr/local/bin/.ygr_rd_v3")
-        hfs("chmod", "0644", "usr/local/bin/.ygr_rd_v3")
-        hfs("chown", "0:0", "usr/local/bin/.ygr_rd_v3")
+        v4_mark = os.path.join(td, ".ygr_rd_v4")
+        open(v4_mark, "w", encoding="utf-8").write("v4\n")
+        hfs("rm", "usr/local/bin/.ygr_rd_v4", check=False)
+        hfs("add", v4_mark, "usr/local/bin/.ygr_rd_v4")
+        hfs("chmod", "0644", "usr/local/bin/.ygr_rd_v4")
+        hfs("chown", "0:0", "usr/local/bin/.ygr_rd_v4")
 
         for d in ("cores", "cores/usr", "cores/usr/lib", "mnt1", "mnt2", "mnt5", "mnt6", "mnt7", "mnt8", "mnt9"):
             hfs("mkdir", d, check=False)
@@ -274,8 +276,8 @@ def _build_installer_ramdisk_linux(apple_dmg: str, hfsplus_bin: str, bins_to_sta
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copy2(src, dst)
             os.chmod(dst, 0o755)
-        with open(os.path.join(stage, "usr", "local", "bin", ".ygr_rd_v3"), "w", encoding="utf-8") as mf:
-            mf.write("v3\n")
+        with open(os.path.join(stage, "usr", "local", "bin", ".ygr_rd_v4"), "w", encoding="utf-8") as mf:
+            mf.write("v4\n")
 
         os.makedirs(os.path.join(stage, "cores", "usr", "lib"), exist_ok=True)
         for lp, target in [
@@ -452,8 +454,8 @@ def build_installer_ramdisk(rd_im4p: str, img4_bin: str, hfsplus_bin: str, out_d
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copy2(src, dst)
             os.chmod(dst, 0o755)
-        with open(os.path.join(stage, "usr", "local", "bin", ".ygr_rd_v3"), "w", encoding="utf-8") as mf:
-            mf.write("v3\n")
+        with open(os.path.join(stage, "usr", "local", "bin", ".ygr_rd_v4"), "w", encoding="utf-8") as mf:
+            mf.write("v4\n")
 
         os.makedirs(os.path.join(stage, "cores", "usr", "lib"), exist_ok=True)
         for lp, target in [
