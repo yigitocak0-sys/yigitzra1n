@@ -2981,7 +2981,7 @@ if [[ "$RESOLVED_TARGET" == "d111_ios18" || "$RESOLVED_TARGET" == "d101_ios18" ]
           if [[ -n "$_a10_live_ecid" ]]; then
             _s1d="$ROOT_DIR/build/d111_ios18/boot/$_a10_live_ecid"
             _s1b="$(cat "$_s1d/.board" 2>/dev/null || echo d111ap)"
-            if [[ -f "$_s1d/.stage1_done" && "$_s1b" == "$A10_BOARD" && -f "$_s1d/llb.img4" && -f "$_s1d/preboot.tar" ]]; then
+            if [[ -f "$_s1d/.stage1_done" && "$_s1b" == "$A10_BOARD" && -f "$_s1d/llb.img4" && -f "$_s1d/preboot.tar" ]] && grep -q '"device_apticket"' "$_s1d/.bundle_meta.json" 2>/dev/null; then
               _a10_stage1_done=1
             fi
           else
@@ -2989,7 +2989,7 @@ if [[ "$RESOLVED_TARGET" == "d111_ios18" || "$RESOLVED_TARGET" == "d101_ios18" ]
             for _s1m in "$ROOT_DIR"/build/d111_ios18/boot/*/.stage1_done; do
               _s1d="$(dirname "$_s1m")"
               _s1b="$(cat "$_s1d/.board" 2>/dev/null || echo d111ap)"
-              if [[ -f "$_s1m" && "$_s1b" == "$A10_BOARD" && -f "$_s1d/llb.img4" && -f "$_s1d/preboot.tar" ]]; then
+              if [[ -f "$_s1m" && "$_s1b" == "$A10_BOARD" && -f "$_s1d/llb.img4" && -f "$_s1d/preboot.tar" ]] && grep -q '"device_apticket"' "$_s1d/.bundle_meta.json" 2>/dev/null; then
                 _s1_hits=$((_s1_hits + 1))
               fi
             done

@@ -375,7 +375,10 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                         break
                     info = query_irecovery()
                     if info.get("MODE") == "DFU":
-                        got_ready = True
+                        if info.get("SRTG", "N/A") == "N/A":
+                            got_ready = True
+                            break
+                        print("  [!] Device stayed in SecureROM DFU after LLB — resetting...", flush=True)
                         break
                     if info.get("MODE") == "Recovery":
                         print("  [!] Device entered Recovery after LLB — resetting...", flush=True)

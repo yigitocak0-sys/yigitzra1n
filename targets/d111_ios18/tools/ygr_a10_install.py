@@ -481,7 +481,7 @@ def install_stage1_preboot(build_dir: str, boot_dir: str, ecid: str, iproxy_bin:
             im4m_path = os.path.join(boot_dir, "im4m")
             with open(im4m_path, "wb") as f:
                 f.write(ticket)
-            a10_pipeline.ensure_a10_boot_bundle(build_dir, boot_dir, ecid, board=board, force_rebuild=True)
+            a10_pipeline.ensure_a10_boot_bundle(build_dir, boot_dir, ecid, board=board, force_rebuild=True, preserve_im4m=True)
 
             pb_tar = os.path.join(boot_dir, "preboot.tar")
             print(f"[3/4] Staging real-IM4M iOS 18 kernelcachd & DeviceTree into {preboot_dev}...", flush=True)

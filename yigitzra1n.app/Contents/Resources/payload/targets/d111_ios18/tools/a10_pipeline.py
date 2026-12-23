@@ -117,7 +117,7 @@ def sync_preboot_tar(boot_dir: str) -> None:
 
 def print_banner(title: str) -> None:
     ver_p = os.path.join(V5_ROOT, "VERSION")
-    ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.1.4"
+    ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.1.5"
     print("")
     print("======================================================================")
     print(f"  yigitzra1n v{ver} :: {title}")
@@ -643,7 +643,7 @@ def _verify_boot_bundle(boot_dir: str, built_dir: str, bm: dict[str, str], img4:
 
     return True, "ok"
 
-def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str = "d111ap", force_rebuild: bool = False) -> None:
+def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str = "d111ap", force_rebuild: bool = False, preserve_im4m: bool = False) -> None:
     bm = board_meta(board)
     os.makedirs(boot_dir, exist_ok=True)
     img4 = find_host_bin("img4")
@@ -679,15 +679,22 @@ def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str =
 
     im4m_existing = os.path.join(boot_dir, "im4m")
     reuse_im4m = False
+    im4m_source = "tss"
     meta_path = os.path.join(boot_dir, ".bundle_meta.json")
-    if not force_rebuild and os.path.isfile(im4m_existing) and os.path.getsize(im4m_existing) > 1000:
-        if os.path.isfile(meta_path):
-            try:
-                m_old = json.loads(open(meta_path, "r", encoding="utf-8").read())
-                if m_old.get("im4m_board", "").lower() == board.lower():
-                    reuse_im4m = True
-            except Exception:
-                reuse_im4m = False
+    prev_meta = {}
+    if os.path.isfile(meta_path):
+        try:
+            prev_meta = json.loads(open(meta_path, "r", encoding="utf-8").read())
+        except Exception:
+            prev_meta = {}
+    if preserve_im4m and os.path.isfile(im4m_existing) and os.path.getsize(im4m_existing) > 1000:
+        reuse_im4m = True
+        im4m_source = "device_apticket"
+    elif not force_rebuild and os.path.isfile(im4m_existing) and os.path.getsize(im4m_existing) > 1000:
+        if prev_meta:
+            if prev_meta.get("im4m_board", "").lower() == board.lower():
+                reuse_im4m = True
+                im4m_source = prev_meta.get("im4m_source", "tss")
         elif os.path.isfile(os.path.join(boot_dir, ".board")):
             try:
                 b_old = open(os.path.join(boot_dir, ".board"), "r", encoding="utf-8").read().strip().lower()
@@ -749,6 +756,7 @@ def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str =
         meta_obj = {
             "board": board,
             "im4m_board": board,
+            "im4m_source": im4m_source,
             "llb_sha256": _sha256_file(os.path.join(built, bm["llb_out"])),
             "dt_sha256": _sha256_file(os.path.join(built, bm["dt_out"])),
             "kc_sha256": _sha256_file(os.path.join(built, "kernelcache_d111_18.7.12.im4p")),
@@ -925,6 +933,7 @@ def cmd_prepare(ecid: str, force_overlay: bool = False, board: str = "d111ap") -
 
 def _ensure_valid_ramdisk(rd_dmg: str, rd_im4p: str, hfsplus: str, target_ios: str, include_split: bool, env: dict[str, str]) -> None:
     if os.path.isfile(rd_dmg) and os.path.isfile(hfsplus):
+        size_ok = (not include_split) or (os.path.getsize(rd_dmg) <= 126 * 1024 * 1024)
         with tempfile.TemporaryDirectory() as td:
             chk = os.path.join(td, "ru.plist")
             r = subprocess.run(
@@ -938,7 +947,7 @@ def _ensure_valid_ramdisk(rd_dmg: str, rd_im4p: str, hfsplus: str, target_ios: s
                     plist_ok = (pl.get("ProgramArguments") == ["/usr/local/bin/ygr_a10_installer"])
                 except Exception:
                     plist_ok = False
-            if plist_ok:
+            if plist_ok and size_ok:
                 req_bins = ["usr/local/bin/ygr_a10_installer", "usr/local/bin/.ygr_rd_v3"] + (["usr/local/bin/ygr_apfs_split"] if include_split else [])
                 bins_ok = True
                 for rb in req_bins:

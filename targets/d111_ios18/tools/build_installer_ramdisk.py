@@ -4,6 +4,7 @@ import argparse
 import os
 import plistlib
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -70,6 +71,132 @@ def compile_ios_bin(src_c: str, out_bin: str, ident: str, ents: str, ios_ver: st
     subprocess.check_call(cmd, env=a10_host.tool_env())
     a10_host.sign_macho(out_bin, ident, ent_plist=ents, der=True)
     print(f"OK compiled & signed {os.path.basename(out_bin)} (ios{ios_ver}, {os.path.getsize(out_bin)} bytes)")
+
+def _macho_load_dylibs(path: str) -> list[str]:
+    try:
+        with open(path, "rb") as f:
+            hdr = f.read(32)
+            if len(hdr) < 32:
+                return []
+            magic = struct.unpack_from("<I", hdr, 0)[0]
+            if magic == 0xBEBAFECA:
+                nfat = struct.unpack_from(">I", hdr, 4)[0]
+                f.seek(8)
+                off_arch = 0
+                for _ in range(min(nfat, 16)):
+                    ent = f.read(20)
+                    if len(ent) < 20:
+                        break
+                    cputype, _, aoff, _, _ = struct.unpack(">5I", ent)
+                    if cputype == 0x0100000C:
+                        off_arch = aoff
+                        break
+                if not off_arch:
+                    return []
+                f.seek(off_arch)
+                hdr = f.read(32)
+                if len(hdr) < 32:
+                    return []
+                magic = struct.unpack_from("<I", hdr, 0)[0]
+            else:
+                off_arch = 0
+            if magic != 0xFEEDFACF:
+                return []
+            ncmds, sizeofcmds = struct.unpack_from("<2I", hdr, 16)
+            f.seek(off_arch + 32)
+            cmds = f.read(sizeofcmds)
+    except OSError:
+        return []
+    out: list[str] = []
+    pos = 0
+    want = {0xC, 0x80000018, 0x8000001F, 0x20}
+    for _ in range(ncmds):
+        if pos + 8 > len(cmds):
+            break
+        cmd, cmdsize = struct.unpack_from("<2I", cmds, pos)
+        if cmdsize < 8 or pos + cmdsize > len(cmds):
+            break
+        if cmd in want and cmdsize >= 24:
+            str_off = struct.unpack_from("<I", cmds, pos + 8)[0]
+            if str_off < cmdsize:
+                raw = cmds[pos + str_off : pos + cmdsize].split(b"\x00", 1)[0]
+                dep = raw.decode("utf-8", errors="ignore").lstrip("/")
+                if dep:
+                    out.append(dep)
+        pos += cmdsize
+    return out
+
+def _prune_stage2_linux(stage: str) -> None:
+    roots = [
+        "sbin/launchd", "usr/lib/dyld",
+        "usr/local/bin/ygr_a10_installer", "usr/local/bin/ygr_apfs_split",
+        "sbin/mount_apfs", "sbin/mount_tmpfs", "sbin/umount", "sbin/newfs_apfs",
+        "sbin/reboot", "sbin/halt", "sbin/fsck_apfs",
+        "usr/sbin/nvram", "usr/sbin/syslogd", "usr/libexec/seputil",
+        "usr/libexec/PurpleReverseProxy",
+        "System/Library/Filesystems/apfs.fs/apfs_invert",
+        "System/Library/Filesystems/apfs.fs/apfs.util",
+        "System/Library/Filesystems/apfs.fs/apfs_migrator",
+        "System/Library/PrivateFrameworks/APFS.framework/APFS",
+        "System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+        "System/Library/Frameworks/IOKit.framework/Versions/A/IOKit",
+    ]
+    keep: set[str] = set()
+    queue = [r for r in roots if os.path.lexists(os.path.join(stage, r))]
+    while queue:
+        rel = queue.pop(0)
+        if rel in keep:
+            continue
+        keep.add(rel)
+        fp = os.path.join(stage, rel)
+        if os.path.islink(fp):
+            tgt = os.readlink(fp)
+            nxt = tgt.lstrip("/") if tgt.startswith("/") else os.path.normpath(os.path.join(os.path.dirname(rel), tgt))
+            if os.path.lexists(os.path.join(stage, nxt)):
+                queue.append(nxt)
+            continue
+        for dep in _macho_load_dylibs(fp):
+            if dep not in keep and os.path.lexists(os.path.join(stage, dep)):
+                queue.append(dep)
+
+    keep_prefixes = ("private/etc/", "etc/", "cores/", "usr/local/bin/")
+    drop_ld = {
+        "System/Library/LaunchDaemons/com.apple.diskimagesiod.plist",
+        "System/Library/LaunchDaemons/com.apple.diskimagesiod.ram.plist",
+    }
+    pruned_bytes = 0
+    for root_d, _, files in os.walk(stage):
+        for fn in files:
+            fp = os.path.join(root_d, fn)
+            rel = os.path.relpath(fp, stage).replace("\\", "/")
+            if rel in drop_ld:
+                try:
+                    os.remove(fp)
+                except OSError:
+                    pass
+                continue
+            if rel in keep or rel.startswith(keep_prefixes) or rel.startswith("System/Library/LaunchDaemons/"):
+                continue
+            if os.path.islink(fp):
+                continue
+            try:
+                sz = os.path.getsize(fp)
+                os.remove(fp)
+                pruned_bytes += sz
+            except OSError:
+                pass
+    for root_d, dirs, files in os.walk(stage, topdown=False):
+        if root_d == stage:
+            continue
+        rel = os.path.relpath(root_d, stage).replace("\\", "/")
+        if rel in ("cores", "mnt1", "mnt2", "mnt5", "mnt6", "mnt7", "mnt8", "mnt9", "dev", "tmp", "var", "private/var", "private/etc"):
+            continue
+        try:
+            if not os.listdir(root_d):
+                os.rmdir(root_d)
+        except OSError:
+            pass
+    print(f"  [apfs->hfsx] pruned {pruned_bytes/1048576:.1f} MB unused ramdisk files (kept {len(keep)} essential Mach-O deps)", flush=True)
 
 def _build_installer_ramdisk_linux(apple_dmg: str, hfsplus_bin: str, bins_to_stage: list[tuple[str, str]], out_dmg: str, td: str) -> None:
     env = a10_host.tool_env()
@@ -170,6 +297,8 @@ def _build_installer_ramdisk_linux(apple_dmg: str, hfsplus_bin: str, bins_to_sta
         mp_dst = os.path.join(stage, "private", "etc", "master.passwd")
         if os.path.isfile(mp_dst):
             os.chmod(mp_dst, 0o600)
+
+        _prune_stage2_linux(stage)
 
         for root, _, files in os.walk(stage):
             for fn in files:
