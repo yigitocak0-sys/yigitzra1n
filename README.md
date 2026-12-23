@@ -1,4 +1,4 @@
-# yigitzra1n v5.0.5
+# yigitzra1n v5.1.0
 
 **iOS 16.7.16 for iPhone 6s and iOS 18.7.12 for iPhone 7 Plus & iPhone 7 (Experimental) — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
@@ -27,7 +27,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 | **iPhone 7 Plus** (5.5", A10 Intel) | `iPhone9,4` · `D111AP` | `d111_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Yes | Yes | Tested |
 | **iPhone 7** (4.7", A10 Intel) | `iPhone9,3` · `D101AP` | `d101_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Yes | Yes | **Experimental** (untested on hardware) |
 
-> Only **Intel** iPhone 7 / 7 Plus models (`iPhone9,3` / `iPhone9,4`, BDID `0x0a` / `0x0e`) are supported. Qualcomm models (`iPhone9,1` / `iPhone9,2`) are not supported.
+> Only **Intel** iPhone 7 / 7 Plus models (`iPhone9,3` / `iPhone9,4`, BDID `0x0c` / `0x0e`) are supported. Qualcomm models (`iPhone9,1` / `iPhone9,2`) are not supported.
 
 ## What works
 
@@ -55,7 +55,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v5.0.5.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v5.1.0.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -175,7 +175,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 | **iPhone 7 Plus** (5.5", A10 Intel) | `iPhone9,4` · `D111AP` | `d111_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Evet | Evet | Test edildi |
 | **iPhone 7** (4.7", A10 Intel) | `iPhone9,3` · `D101AP` | `d101_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Evet | Evet | **Deneysel** (cihazda test edilmedi) |
 
-> Yalnızca **Intel** modemli iPhone 7 / 7 Plus modelleri (`iPhone9,3` / `iPhone9,4`, BDID `0x0a` / `0x0e`) desteklenir. Qualcomm modeller (`iPhone9,1` / `iPhone9,2`) desteklenmez.
+> Yalnızca **Intel** modemli iPhone 7 / 7 Plus modelleri (`iPhone9,3` / `iPhone9,4`, BDID `0x0c` / `0x0e`) desteklenir. Qualcomm modeller (`iPhone9,1` / `iPhone9,2`) desteklenmez.
 
 ## Ne çalışıyor?
 
@@ -203,7 +203,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v5.0.5.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v5.1.0.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash

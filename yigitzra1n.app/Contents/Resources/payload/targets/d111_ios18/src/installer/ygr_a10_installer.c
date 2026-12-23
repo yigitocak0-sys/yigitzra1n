@@ -13,6 +13,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+extern int reboot(int howto);
+
 #define YGR_PORT  41818
 #define YGR_MAGIC 0x31524759u
 
@@ -197,6 +199,7 @@ static int init_usb_mux(void) {
 }
 
 static int run_execv_capture(char *const argv[], char *out, size_t out_cap) {
+    if (out && out_cap > 0) out[0] = '\0';
     int pfd[2];
     if (pipe(pfd) != 0) return -errno;
     pid_t pid = fork();
@@ -226,7 +229,11 @@ static int run_execv_capture(char *const argv[], char *out, size_t out_cap) {
     out[used] = '\0';
     close(pfd[0]);
     int st = 0;
-    waitpid(pid, &st, 0);
+    pid_t wr;
+    do {
+        wr = waitpid(pid, &st, 0);
+    } while (wr < 0 && errno == EINTR);
+    if (wr < 0) return -1;
     return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
 }
 
@@ -256,8 +263,12 @@ static int handle_put(int cfd, const char *dst_path, uint64_t total) {
         }
         rem -= want;
     }
-    fsync(fd);
-    close(fd);
+    if (fsync(fd) != 0) {
+        int e = errno;
+        close(fd);
+        return -e;
+    }
+    if (close(fd) != 0) return -errno;
     return 0;
 }
 
@@ -719,9 +730,10 @@ static void handle_client(int cfd) {
             send_reply(cfd, 0, "rebooting");
             sync();
             sleep(1);
+            reboot(0);
             char *rb[] = { "/sbin/reboot", NULL };
             execv("/sbin/reboot", rb);
-            _exit(0);
+            _exit(1);
         } else {
             send_reply(cfd, -ENOSYS, "unknown op");
         }

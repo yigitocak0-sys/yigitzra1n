@@ -18,22 +18,15 @@ SPLIT_SRC = os.path.join(TARGET_DIR, "src", "apfs_split")
 INST_SRC = os.path.join(TARGET_DIR, "src", "installer")
 
 def _resolve_sdk() -> str:
-    if a10_host.IS_MACOS and os.path.isdir("/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"):
-        return "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"
     return subprocess.check_output(
         [sys.executable, os.path.join(V5_ROOT, "scripts", "prepare_ios_sdk.py"), V5_ROOT], text=True
     ).strip()
 
-def compile_ios_bin(src_c: str, out_bin: str, ident: str, ents: str, ios_ver: str = "17.0", extra_tbds: list[str] | None = None) -> None:
+def compile_ios_bin(src_c: str, out_bin: str, ident: str, ents: str, ios_ver: str = "17.0") -> None:
     sdk = _resolve_sdk()
     cmd = a10_host.apple_clang_cmd(sdk, ios_ver=ios_ver) + [
-        "-nostdlib", "-fno-stack-protector", "-fno-stack-check",
         "-o", out_bin, src_c,
-        os.path.join(SPLIT_SRC, "libSystem.tbd"),
     ]
-    if extra_tbds:
-        cmd.extend(extra_tbds)
-    cmd.append("-Wl,-e,_main")
     subprocess.check_call(cmd, env=a10_host.tool_env())
     a10_host.sign_macho(out_bin, ident, ent_plist=ents, der=True)
     print(f"OK compiled & signed {os.path.basename(out_bin)} (ios{ios_ver}, {os.path.getsize(out_bin)} bytes)")
@@ -234,7 +227,7 @@ def build_installer_ramdisk(rd_im4p: str, img4_bin: str, hfsplus_bin: str, out_d
             split_bin = os.path.join(td, "ygr_apfs_split")
             compile_ios_bin(
                 os.path.join(SPLIT_SRC, "ygr_split.c"), split_bin, "com.yigitzra1n.apfssplit", ents,
-                ios_ver=target_ios, extra_tbds=[os.path.join(SPLIT_SRC, "APFS.tbd")],
+                ios_ver=target_ios,
             )
             bins_to_stage.append(("ygr_apfs_split", split_bin))
 

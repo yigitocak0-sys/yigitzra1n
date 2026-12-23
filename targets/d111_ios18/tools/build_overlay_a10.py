@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 import argparse
-import copy
 import glob
 import os
 import plistlib
@@ -16,6 +15,25 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 V5_ROOT = os.path.dirname(os.path.dirname(BASE))
 DEPS_DIR = os.environ.get("YIGITZRA1N_A10_DEPS") or os.path.join(V5_ROOT, "build", "d111_ios18", "deps")
 sys.path.insert(0, os.path.join(BASE, "tools"))
+import a10_host
+import a10_overlay_bins as binpatches
+from a10_overlay_bins import (
+    patch_batteryusageui,
+    patch_corespeechd,
+    patch_lockdownd,
+    patch_mobilephone_binary,
+    patch_moduleacm,
+    patch_powerd,
+    patch_thermalmonitord,
+    patch_virtualaudio_avap,
+)
+import a10_overlay_plists as resources
+from a10_overlay_plists import (
+    convert_avcapture_plist,
+    convert_camerasetup_plist,
+    patch_haptics_plist,
+    patch_loctable_iphone,
+)
 import macho_lc
 import a10_patchfinder as pf
 import ygr_arm64_retarget as retarget
@@ -64,255 +82,6 @@ def copy_tree_merge(src: str, dst: str):
                 os.symlink(os.readlink(sp), dp)
         for f in files:
             copy_any(os.path.join(root, f), os.path.join(tdir, f))
-
-def patch_moduleacm(path: str, td: str):
-    ent = os.path.join(td, "moduleacm.ent")
-    has_ent = macho_lc.dump_entitlements(path, ent)
-    macho_lc.strip_sig(path)
-    buf = bytearray(open(path, "rb").read())
-    pf.patch_u32_by_seq(buf, (0xAA1303E4, 0x940076B7, 0xAA0003FB), 1, 0x52800020, "ModuleACM DTO")
-    open(path, "wb").write(buf)
-    macho_lc.resign(path, "com.apple.LocalAuthentication.ModuleACM", ent if has_ent else None)
-    print("  [+] Patched ModuleACM (17 sepOS DTO bypass)")
-
-def patch_lockdownd(path: str, td: str):
-    ent = os.path.join(td, "lockdownd.ent")
-    has_ent = macho_lc.dump_entitlements(path, ent)
-    macho_lc.strip_sig(path)
-    buf = bytearray(open(path, "rb").read())
-    pf.patch_u32_by_seq(buf, (0xF94047E8, 0x52808089, 0xF9000D09), 1, 0x52800049, "lockdownd Trust")
-    open(path, "wb").write(buf)
-    macho_lc.resign(path, "com.apple.lockdownd", ent if has_ent else None)
-    print("  [+] Patched lockdownd (Trust Computer policy 0x404 -> 2)")
-
-def patch_powerd(path: str, td: str):
-    ent = os.path.join(td, "powerd.ent")
-    has_ent = macho_lc.dump_entitlements(path, ent)
-    macho_lc.strip_sig(path)
-    buf = bytearray(open(path, "rb").read())
-    needle = b"\x00AppleSmartBattery\x00"
-    assert buf.count(needle) == 1, "powerd AppleSmartBattery string count != 1"
-    idx = buf.find(needle) + 1
-    buf[idx : idx + 18] = b"IOPMPowerSource".ljust(18, b"\x00")
-    auth_off = pf.find_unique_u32_seq(buf, (0x940159F1, 0xD101C3FF, 0xA9054FF4), 1, "powerd battery auth")
-    struct.pack_into("<II", buf, auth_off, 0x52800020, 0xD65F03C0)
-    open(path, "wb").write(buf)
-    os.chmod(path, 0o755)
-    macho_lc.resign(path, "com.apple.powerd", ent if has_ent else None)
-    print("  [+] Patched powerd (IOPMPowerSource + battery auth=1)")
-
-def patch_batteryusageui(path: str):
-    macho_lc.strip_sig(path)
-    buf = bytearray(open(path, "rb").read())
-    pf.patch_u32_by_seq(buf, (0x14000003, 0x12800014, 0x94010CEF), 1, 0x52800014, "BatteryUsageUI genuineBatteryStatus")
-    open(path, "wb").write(buf)
-    os.chmod(path, 0o755)
-    macho_lc.resign(path, "com.apple.settings.BatteryUsageUI", None)
-    print("  [+] Patched BatteryUsageUI (no-auth status -1 -> 0)")
-
-def patch_thermalmonitord(path: str, td: str):
-    ent = os.path.join(td, "thermal.ent")
-    has_ent = macho_lc.dump_entitlements(path, ent)
-    macho_lc.strip_sig(path)
-    buf = bytearray(open(path, "rb").read())
-    assert b"tm1999e121298b648399d013196e64b976" in buf, "thermalmonitord J171 guard mismatch"
-    adrp_off = pf.patch_u32_by_seq(buf, (0x14000006, 0xD0000368, 0x91024108), 1, 0xF0000448, "thermal case adrp")
-    struct.pack_into("<I", buf, adrp_off + 4, 0x91032108)
-    pf.patch_u32_by_seq(buf, (0x6B09011F, 0x54003821, 0xD0000368), 1, 0x540036E1, "thermal D101/D111 leaf")
-    pf.patch_u32_by_seq(buf, (0x6B09011F, 0x54003D81, 0xD0000368), 1, 0x54003C41, "thermal D10/D11 leaf")
-    open(path, "wb").write(buf)
-    os.chmod(path, 0o755)
-    macho_lc.resign(path, "com.apple.thermalmonitord", ent if has_ent else None)
-    print("  [+] Patched thermalmonitord (D10/D101/D11/D111 -> CommonProduct)")
-
-def patch_corespeechd(path: str, td: str):
-    ent = os.path.join(td, "corespeechd.ent")
-    assert macho_lc.dump_entitlements(path, ent), "corespeechd missing entitlements"
-    pl = plistlib.load(open(ent, "rb"))
-    pl.pop("com.apple.sensorkit.writer.allow", None)
-    plistlib.dump(pl, open(ent, "wb"))
-    macho_lc.resign(path, "com.apple.corespeechd", ent)
-    print("  [+] Re-signed corespeechd (dropped SensorKit writer entitlement)")
-
-def patch_mobilephone_binary(path: str):
-    buf = bytearray(open(path, "rb").read())
-    stub_off = pf.find_unique_u32_seq(buf, (0xD4200020, 0xF0000681, 0xF9463C21), 1, "MobilePhone setHidden stub")
-    pill_off = pf.patch_u32_by_seq(buf, (0x1E204100, 0xD2800002, 0x9405CFDF), 1, 0xD2800022, "MobilePhone pillView hidden=1")
-    bl_ins = 0x94000000 | (((stub_off - (pill_off + 4)) >> 2) & 0x03FFFFFF)
-    struct.pack_into("<I", buf, pill_off + 4, bl_ins)
-    pf.patch_u32_by_seq(buf, (0xAA0003F4, 0xB4000215, 0x52800002), 1, 0x14000010, "MobilePhone senderIdentity hide")
-    open(path, "wb").write(buf)
-    print("  [+] Patched MobilePhone (hid empty dual-SIM pill)")
-
-def convert_avcapture_plist(src_path: str, dst_path: str):
-    pl = plistlib.load(open(src_path, "rb"))
-    devs = pl.get("AVCaptureDevices", [])
-    if len(devs) > 0:
-        devs[0]["stillImageNoiseReductionAndFusionScheme"] = 2
-    if len(devs) > 3:
-        devs[2]["PortraitEffectsMatteMainImageDownscalingFactor"] = 2
-        try:
-            devs[2]["MultiStream"]["AVCaptureDeviceFormats"]["12MP"].pop("StereoFusionSupported", None)
-        except Exception:
-            pass
-        devs[3]["stillImageNoiseReductionAndFusionScheme"] = 2
-    wide_nr = devs[0].get("stillImageNoiseReductionAndFusionScheme", 2) if devs else 2
-    for d in devs:
-        dt = d.get("deviceType")
-        if dt == 3:
-            d["uniqueName"] = "Back Telephoto Camera"
-            d["baseCaptureDeviceUniqueName"] = "Back Camera"
-            d.setdefault("visionDataDeliverySupported", False)
-            d.setdefault("stillImageNoiseReductionAndFusionScheme", wide_nr)
-            for k in ("baseCaptureDeviceUniqueID", "synchronizedStreamUniqueIDs", "deviceType"):
-                d.pop(k, None)
-        elif dt == 4:
-            d["uniqueName"] = "Back Dual Camera"
-            d["baseCaptureDeviceUniqueName"] = "Back Camera"
-            d.setdefault("visionDataDeliverySupported", False)
-            d.setdefault("stillImageNoiseReductionAndFusionScheme", wide_nr)
-            for k in ("baseCaptureDeviceUniqueID", "synchronizedStreamUniqueIDs", "deviceType"):
-                d.pop(k, None)
-        else:
-            if d.get("mediaType") == "soun":
-                d["uniqueName"] = "Microphone"
-            elif d.get("localizedName"):
-                d["uniqueName"] = d["localizedName"]
-            elif d.get("position") == 1:
-                d["uniqueName"] = "Back Camera"
-            elif d.get("position") == 2:
-                d["uniqueName"] = "Front Camera"
-            for k in ("uniqueID", "modelID", "position", "localizedName"):
-                d.pop(k, None)
-        ms = d.get("MultiStream", {})
-        for subk in ("FigCaptureStreamFormats", "AVCaptureDeviceFormats"):
-            fmts = ms.get(subk)
-            if isinstance(fmts, dict):
-                for fv in fmts.values():
-                    if isinstance(fv, dict):
-                        for fk in [k for k in fv if k.startswith("VideoStabilizationTypeOverride")]:
-                            fv.pop(fk, None)
-            elif isinstance(fmts, list):
-                for fv in fmts:
-                    if isinstance(fv, dict):
-                        for fk in [k for k in fv if k.startswith("VideoStabilizationTypeOverride")]:
-                            fv.pop(fk, None)
-    os.makedirs(os.path.dirname(dst_path), exist_ok=True)
-    plistlib.dump(pl, open(dst_path, "wb"), fmt=plistlib.FMT_BINARY)
-
-def convert_camerasetup_plist(ipad18_path: str, out_path: str, ios15_path: str | None, dual_cam: bool = True):
-    pl = plistlib.load(open(ipad18_path, "rb"))
-    p15 = plistlib.load(open(ios15_path, "rb")) if (ios15_path and os.path.exists(ios15_path)) else {}
-    tp = pl.get("TuningParameters", {})
-    ids15 = p15.get("TuningParameters", {}).get("DefaultSensorIDs", {}) or p15.get("DefaultSensorIDs", {})
-    drop_keys = {
-        "FocusScanPeakPrediction", "FocusScanPositions", "MatrixFocus",
-        "PeakTrackingVideoFocusSpeed", "StillInfinityPosition", "VideoInfinityPosition", "UseFocusNow",
-    }
-    def clean_tuning(obj):
-        if isinstance(obj, dict):
-            for k in list(obj.keys()):
-                if k in drop_keys:
-                    obj.pop(k, None)
-                else:
-                    clean_tuning(obj[k])
-            if "GNRParameters" in obj and isinstance(obj["GNRParameters"], dict):
-                for gv in obj["GNRParameters"].values():
-                    if isinstance(gv, dict) and "SISParameters" in gv and "OISParameters" not in gv:
-                        gv["OISParameters"] = copy.deepcopy(gv["SISParameters"])
-        elif isinstance(obj, list):
-            for it in obj:
-                clean_tuning(it)
-
-    ports = [
-        ("PortTypeBack", "0x0229", "0x0303"),
-        ("PortTypeFront", "0x9762", "0x0314"),
-    ]
-    if dual_cam:
-        ports.insert(1, ("PortTypeBackTelephoto", "0x0229", "0x0313"))
-    for port, src_id, fallback_dst in ports:
-        dst_id = str(ids15.get(port, fallback_dst))
-        src_port = "PortTypeBack" if "Back" in port else "PortTypeFront"
-        src_block = tp.get(src_port, {}).get(src_id)
-        if src_block is not None:
-            cloned = copy.deepcopy(src_block)
-            clean_tuning(cloned)
-            if port == "PortTypeBackTelephoto":
-                t15 = p15.get("TuningParameters", {}).get(port, {}).get(dst_id, {})
-                if isinstance(t15, dict) and "FocalLengthCharacterization" in t15:
-                    cloned["FocalLengthCharacterization"] = copy.deepcopy(t15["FocalLengthCharacterization"])
-            tp.setdefault(port, {})[dst_id] = cloned
-            pl.setdefault("DefaultSensorIDs", {})[port] = dst_id
-    os.makedirs(os.path.dirname(out_path), exist_ok=True)
-    plistlib.dump(pl, open(out_path, "wb"), fmt=plistlib.FMT_BINARY)
-
-def patch_virtualaudio_avap(path: str, td: str):
-    import hashlib
-    ent = os.path.join(td, "virtualaudio.ent")
-    has_ent = macho_lc.dump_entitlements(path, ent)
-    macho_lc.strip_sig(path)
-    buf = bytearray(open(path, "rb").read())
-    avap_off = pf.patch_u32_by_seq(buf, (0x97F55250, 0xD10443FF, 0x6D092BEB), 1, 0xD65F03C0, "VirtualAudio avap Bluetooth callback")
-    open(path, "wb").write(buf)
-    os.chmod(path, 0o755)
-    macho_lc.resign(path, "com.apple.audio.VirtualAudio", ent if has_ent else None)
-    print(f"  [+] Patched VirtualAudio ({hex(avap_off)} avap callback -> ret, sha256={hashlib.sha256(buf).hexdigest()[:12]})")
-
-def patch_haptics_plist(path: str):
-    pl = plistlib.load(open(path, "rb"))
-    layers = pl["Events"][0]["Layers"]
-    if any(l.get("Locality") == "DefaultWithFullStrength" for l in layers):
-        return
-    by_name = {l.get("Name"): l for l in layers}
-    add = []
-    if "FullGamut Sine Lookup" in by_name:
-        l1 = copy.deepcopy(by_name["FullGamut Sine Lookup"])
-        l1["Name"] = "DefaultWithFullStrength Sine Lookup"
-        l1["Locality"] = "DefaultWithFullStrength"
-        l1["LayerTypeID"] = 93
-        add.append(l1)
-    if "FullGamut Sine Transient" in by_name:
-        l2 = copy.deepcopy(by_name["FullGamut Sine Transient"])
-        l2["Name"] = "DefaultWithFullStrength Sine Transient"
-        l2["Locality"] = "DefaultWithFullStrength"
-        l2["LayerTypeID"] = 94
-        add.append(l2)
-    if "Default Taps" in by_name:
-        l3 = copy.deepcopy(by_name["Default Taps"])
-        l3["Name"] = "DefaultWithFullStrength Taps"
-        l3["Locality"] = "DefaultWithFullStrength"
-        l3["LayerTypeID"] = 104
-        l3.pop("LocalityGain", None)
-        for z in l3.get("Zones", []):
-            if isinstance(z, dict):
-                z.pop("LocalityGain", None)
-        add.append(l3)
-    layers.extend(add)
-    plistlib.dump(pl, open(path, "wb"), fmt=plistlib.FMT_BINARY)
-
-def patch_loctable_iphone(path: str):
-    pl = plistlib.load(open(path, "rb"))
-    def replace_ipad(obj):
-        if isinstance(obj, str):
-            return obj.replace("iPad", "iPhone")
-        if isinstance(obj, dict):
-            return {k: replace_ipad(v) for k, v in obj.items()}
-        if isinstance(obj, list):
-            return [replace_ipad(x) for x in obj]
-        return obj
-    changed = False
-    for k in list(pl.keys()):
-        if k.endswith("~ipad"):
-            plain = k[:-5]
-            if plain not in pl:
-                pl[plain] = replace_ipad(pl[k])
-                changed = True
-    for k, v in pl.items():
-        if isinstance(v, dict) and "CURRENT_CALL_PERIOD" not in v and "CURRENT_DATA_PERIOD" in v:
-            v["CURRENT_CALL_PERIOD"] = v["CURRENT_DATA_PERIOD"]
-            changed = True
-    if changed:
-        plistlib.dump(pl, open(path, "wb"), fmt=plistlib.FMT_BINARY)
 
 def stage_intel_carrier_files(f15_cb: str, stage: str):
     cell_out = os.path.join(stage, "usr", "share", "yigitzra1n", "cellular")
@@ -366,7 +135,6 @@ def stage_intel_carrier_files(f15_cb: str, stage: str):
             plistlib.dump(c18, open(c18_p, "wb"), fmt=plistlib.FMT_BINARY)
             print(f"  [+] Staged {pri_cnt} Intel PRIs + GRI ({gri} {gver})")
 
-import a10_host
 
 ROOT18_FILES = [
     "System/Library/Frameworks/LocalAuthentication.framework/Support/ModulePlugins/ModuleACM.bundle/ModuleACM",
@@ -378,16 +146,12 @@ ROOT18_FILES = [
     "System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter",
     "System/Library/CoreServices/SpringBoard.app/SpringBoard",
     "usr/libexec/locationd",
+    "usr/libexec/tipsd",
+    "usr/libexec/audiomxd",
     "private/var/staged_system_apps/Camera.app/Camera",
-    "System/Library/PrivateFrameworks/CMCapture.framework/J171/CameraSetup.plist",
-    "System/Library/PrivateFrameworks/ACTFramework.framework/J171/firebreak-Configuration.plist",
-    "System/Library/FeatureFlags/Domain/VirtualAudio.plist",
+    *resources.ROOT_PLISTS,
     "System/Library/FeatureFlags/Domain/MessageProtection.plist",
-    "System/Library/EventTimingProfiles/J171.Default.plist",
-    "System/Library/EventTimingProfiles/J171.Pencil.plist",
-    "System/Library/EventTimingProfiles/J171.Touch.plist",
-    "System/Library/ThermalMonitor/J171AP-Info.plist",
-    "System/Library/PrivateFrameworks/SettingsCellularUI.framework/Cellular.loctable",
+    "System/Library/LaunchDaemons/com.apple.amsengagementd.plist",
     "usr/sbin/fairplayd.A2",
 ]
 
@@ -545,30 +309,8 @@ def main():
                 if os.path.lexists(lp): os.remove(lp)
                 os.symlink(MODEL_DIR, lp)
 
-            avc15 = os.path.join(F15_DIR, f"System/Library/PrivateFrameworks/CMCapture.framework/{MODEL_DIR}/AVCaptureSession.plist")
-            for target_m in ("J171", "J172", MODEL_DIR):
-                convert_avcapture_plist(avc15, os.path.join(stage, f"System/Library/PrivateFrameworks/CMCapture.framework/{target_m}/AVCaptureSession.plist"))
-            convert_camerasetup_plist(
-                os.path.join(mnt, "System/Library/PrivateFrameworks/CMCapture.framework/J171/CameraSetup.plist"),
-                os.path.join(stage, f"System/Library/PrivateFrameworks/CMCapture.framework/{MODEL_DIR}/CameraSetup.plist"),
-                os.path.join(F15_DIR, f"System/Library/PrivateFrameworks/CMCapture.framework/{MODEL_DIR}/CameraSetup.plist"),
-                dual_cam=not is_d101,
-            )
-            fb_src = os.path.join(mnt, "System/Library/PrivateFrameworks/ACTFramework.framework/J171/firebreak-Configuration.plist")
-            if os.path.exists(fb_src):
-                fb_pl = plistlib.load(open(fb_src, "rb"))
-                fb_pl["ACTFrameWidth"] = 4032
-                fb_pl["ACTFrameHeight"] = 3024
-                fb_pl["ACTPanoramaMaxWidth"] = 16382
-                fb_dst = os.path.join(stage, f"System/Library/PrivateFrameworks/ACTFramework.framework/{MODEL_DIR}/firebreak-Configuration.plist")
-                os.makedirs(os.path.dirname(fb_dst), exist_ok=True)
-                plistlib.dump(fb_pl, open(fb_dst, "wb"), fmt=plistlib.FMT_BINARY)
-
-            va_ff = pull18("System/Library/FeatureFlags/Domain/VirtualAudio.plist")
-            va_pl = plistlib.load(open(va_ff, "rb"))
-            va_pl.pop("siri_ducking_for_speaker", None)
-            va_pl.pop("siri_recording_flexibility", None)
-            plistlib.dump(va_pl, open(va_ff, "wb"))
+            resources.stage_cameras(F15_DIR, mnt, stage, MODEL_DIR)
+            resources.patch_virtual_audio_flags(pull18(str(resources.VIRTUAL_AUDIO)))
 
             mp_ff = pull18("System/Library/FeatureFlags/Domain/MessageProtection.plist")
             mp_pl = plistlib.load(open(mp_ff, "rb"))
@@ -576,26 +318,8 @@ def main():
             mp_pl.pop("KyberInTheSEPRatchetingKeys", None)
             plistlib.dump(mp_pl, open(mp_ff, "wb"))
 
-            for kind in ("Default", "Pencil", "Touch"):
-                src_et = os.path.join(mnt, f"System/Library/EventTimingProfiles/J171.{kind}.plist")
-                if os.path.exists(src_et):
-                    for bm in ("D10", "D101", "D11", "D111"):
-                        dst_et = os.path.join(stage, f"System/Library/EventTimingProfiles/{bm}.{kind}.plist")
-                        copy_any(src_et, dst_et)
-                        os.chmod(dst_et, 0o644)
-
-            se2_tm = os.path.join(SE2_DIR, "System/Library/ThermalMonitor/D79AP-Info.plist")
-            tm_tmpl = se2_tm if os.path.exists(se2_tm) else os.path.join(mnt, "System/Library/ThermalMonitor/J171AP-Info.plist")
-            tm_pl = plistlib.load(open(tm_tmpl, "rb"))
-            tm15_p = os.path.join(F15_DIR, f"System/Library/ThermalMonitor/{MODEL_UPPER}-Info.plist")
-            if os.path.exists(tm15_p):
-                tm15 = plistlib.load(open(tm15_p, "rb"))
-                wra = tm15.get("contextualClampParams", {}).get("UPOMitigationsThresholdWRa")
-                if wra is not None:
-                    tm_pl.setdefault("contextualClampParams", {}).setdefault("batteryParams", {}).setdefault("UPOMitigationsThresholdWRa", {})["-1"] = wra
-            dst_tm = os.path.join(stage, "System/Library/ThermalMonitor", f"{MODEL_UPPER}-Info.plist")
-            os.makedirs(os.path.dirname(dst_tm), exist_ok=True)
-            plistlib.dump(tm_pl, open(dst_tm, "wb"), fmt=plistlib.FMT_BINARY)
+            resources.stage_profiles(mnt, stage)
+            resources.stage_thermal(F15_DIR, mnt, SE2_DIR, stage, MODEL_DIR)
 
             ams_ld = os.path.join(mnt, "System/Library/LaunchDaemons/com.apple.amsengagementd.plist")
             if os.path.exists(ams_ld):
@@ -606,16 +330,6 @@ def main():
                 ams_pl.pop("LaunchEvents", None)
                 plistlib.dump(ams_pl, open(ams_dst, "wb"), fmt=plistlib.FMT_BINARY)
                 os.chmod(ams_dst, 0o644)
-
-            j171_js = os.path.join(mnt, "System/Library/LaunchDaemons/com.apple.jetsamproperties.J171.plist")
-            if os.path.exists(j171_js):
-                j_dir = os.path.join(stage, "System/Library/LaunchDaemons")
-                os.makedirs(j_dir, exist_ok=True)
-                for jtag in ("D111", "D101", "D11", "D10"):
-                    jdst = os.path.join(j_dir, f"com.apple.jetsamproperties.{jtag}.plist")
-                    shutil.copy2(j171_js, jdst)
-                    os.chmod(jdst, 0o644)
-                print("  [+] Installed iOS 18 jetsamproperties plists (D111/D101/D11/D10 from J171)")
 
             print("[4/7] Staging SE 2 18.7.8 ~iphone files, MobilePhone.app & fairplayd.H2...")
             se2_copied = 0
@@ -676,7 +390,7 @@ def main():
             os.symlink("iPad", ctry)
             stage_intel_carrier_files(os.path.join(F15_DIR, "System/Library/Carrier Bundles/iPhone"), stage)
 
-            loc_t = pull18("System/Library/PrivateFrameworks/SettingsCellularUI.framework/Cellular.loctable")
+            loc_t = pull18(str(resources.CELLULAR))
             copy_any(loc_t, loc_t + ".ipad")
             patch_loctable_iphone(loc_t)
 
@@ -832,7 +546,7 @@ def main():
             shutil.copy2(ssh_pub, os.path.join(ygr_root, "authorized_keys"))
             os.chmod(os.path.join(ygr_root, "authorized_keys"), 0o644)
             ver_p = os.path.join(V5_ROOT, "VERSION")
-            ygr_ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.0.5"
+            ygr_ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.1.0"
             open(os.path.join(stage, "yigitzra1n", "version"), "w").write(f"yigitzra1n-v{ygr_ver}-{MODEL_DIR.lower()}-18.7.12\n")
             os.makedirs(os.path.join(stage, "usr", "local", "share", "yigitzra1n"), exist_ok=True)
             import json as _json

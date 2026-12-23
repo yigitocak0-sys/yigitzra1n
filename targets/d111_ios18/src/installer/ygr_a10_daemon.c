@@ -52,7 +52,7 @@ int main(void) {
         "/sbin/mount -uw / 2>/dev/null || true; "
 
         "if [ -f /System/Library/LaunchDaemons/com.apple.jetsamproperties.J171.plist ] && [ ! -f /System/Library/LaunchDaemons/com.apple.jetsamproperties.D111.plist ]; then "
-        "  for jt in D111 D101 D11 D10; do "
+        "  for jt in D111 D101; do "
         "    cp -f /System/Library/LaunchDaemons/com.apple.jetsamproperties.J171.plist \"/System/Library/LaunchDaemons/com.apple.jetsamproperties.${jt}.plist\" 2>/dev/null || true; "
         "    chown 0:0 \"/System/Library/LaunchDaemons/com.apple.jetsamproperties.${jt}.plist\" 2>/dev/null || true; "
         "    chmod 644 \"/System/Library/LaunchDaemons/com.apple.jetsamproperties.${jt}.plist\" 2>/dev/null || true; "

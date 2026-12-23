@@ -117,7 +117,7 @@ def sync_preboot_tar(boot_dir: str) -> None:
 
 def print_banner(title: str) -> None:
     ver_p = os.path.join(V5_ROOT, "VERSION")
-    ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.0.5"
+    ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.1.0"
     print("")
     print("======================================================================")
     print(f"  yigitzra1n v{ver} :: {title}")
@@ -727,6 +727,7 @@ def cmd_prepare(ecid: str, force_overlay: bool = False, board: str = "d111ap") -
     deps_dir, boot_dir = ensure_v5_a10_workspace(ecid or "_pending")
 
     env = a10_host.tool_env({"YIGITZRA1N_A10_DEPS": deps_dir})
+    os.environ["TMPDIR"] = a10_host.work_tmp_root()
 
     ensure_a10_boot_tools(deps_dir)
     if not find_host_bin("ipsw"):
@@ -738,6 +739,7 @@ def cmd_prepare(ecid: str, force_overlay: bool = False, board: str = "d111ap") -
     need_small_files = [
         os.path.join(deps_dir, "raw", "sep-firmware.j171ap.im4p"),
         os.path.join(deps_dir, "raw", "ramdisk15_update.im4p"),
+        os.path.join(deps_dir, "raw", "ramdisk17_update.im4p"),
         os.path.join(deps_dir, "raw", "kernelcache_iphone8_16.6.im4p"),
         os.path.join(deps_dir, "raw", "kernelcache_ipadpro2_17.7.11.im4p"),
         os.path.join(deps_dir, "raw", bm["dt_in"]),
@@ -838,6 +840,9 @@ def cmd_prepare(ecid: str, force_overlay: bool = False, board: str = "d111ap") -
             os.path.join(comp["dir"], "libygr_audiofix.dylib"),
             os.path.join(app_out, "yigitzra1n"), os.path.join(app_out, "yigitzra1n-helper"),
             os.path.join(SCRIPT_DIR, "build_overlay_a10.py"),
+            os.path.join(SCRIPT_DIR, "a10_overlay_bins.py"),
+            os.path.join(SCRIPT_DIR, "a10_overlay_plists.py"),
+            os.path.join(SCRIPT_DIR, "ygr_arm64_retarget.py"),
         ):
             if os.path.isfile(dep) and os.path.getmtime(dep) > ov_mt:
                 need_ov = True

@@ -778,6 +778,16 @@ run_engine_with_fast_dns() {
 }
 
 enter_pwndfu_clean() {
+  local irec_bin pwnd_val=""
+  irec_bin="$(find_irecovery_bin)"
+  pwnd_val="$("$irec_bin" -q 2>/dev/null | awk -F': ' '/^PWND:/ {print $2; exit}' | tr -d '\r' || true)"
+  if [[ -n "$pwnd_val" && "$pwnd_val" != "N/A" ]]; then
+    if [[ "$pwnd_val" == *gaster* || "$pwnd_val" == *ipwndfu* || "$pwnd_val" == *eclipsa* ]]; then
+      echo "[!] External pwnDFU detected (PWND=${pwnd_val})." >&2
+      echo "    Do NOT use Legacy iOS Kit or gaster — hold Power+Home to force-reboot into clean normal DFU and retry." >&2
+      return 1
+    fi
+  fi
   local attempt rc=0
   for attempt in 1 2; do
     sleep 0.4
@@ -867,14 +877,16 @@ maybe_enter_recovery_from_ios() {
   local udid=""
   udid="$("$id_bin" -l 2>/dev/null | head -n 1 | tr -d '\r' || true)"
   [[ -n "$udid" ]] || return 0
-  if [[ "$udid" == *SSHRD* || "$udid" == ffffffff* ]]; then
+  if [[ "$udid" == *SSHRD* || "$udid" == ffffffff* || "$udid" == yigitzra* ]]; then
     return 0
   fi
 
   echo "  [*] Booted iOS detected ($udid) — entering Recovery mode..."
-  local entered=0 er_err=""
+  local entered=0 er_err="" er_rc=0
   for er_bin in "${er_cands[@]}"; do
-    if er_err="$("$er_bin" "$udid" 2>&1)"; then
+    er_rc=0
+    er_err="$(trap - ERR; "$er_bin" "$udid" 2>&1)" || er_rc=$?
+    if [[ "$er_rc" -eq 0 ]]; then
       entered=1
       break
     fi
@@ -2820,8 +2832,11 @@ detect_v5_target() {
     echo "$TARGET_ID"
     return 0
   fi
-  local irec="$ROOT_DIR/tools/host_bin/macos-universal/irecovery"
-  [[ -x "$irec" ]] || irec="$(command -v irecovery 2>/dev/null || true)"
+  local irec=""
+  if [[ "$(uname -s)" == "Darwin" && -x "$ROOT_DIR/tools/host_bin/macos-universal/irecovery" ]]; then
+    irec="$ROOT_DIR/tools/host_bin/macos-universal/irecovery"
+  fi
+  [[ -n "$irec" ]] || irec="$(command -v irecovery 2>/dev/null || true)"
   if [[ -n "$irec" ]]; then
     local q=""
     q="$("$irec" -q 2>/dev/null || true)"
@@ -2843,7 +2858,11 @@ detect_v5_target() {
     fi
   fi
   local idev_info=""
-  for _cand in /opt/homebrew/bin/ideviceinfo /usr/local/bin/ideviceinfo "$(command -v ideviceinfo 2>/dev/null || true)" "$ROOT_DIR/tools/host_bin/macos-universal/ideviceinfo"; do
+  local -a _idev_cands=(/opt/homebrew/bin/ideviceinfo /usr/local/bin/ideviceinfo "$(command -v ideviceinfo 2>/dev/null || true)")
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    _idev_cands+=("$ROOT_DIR/tools/host_bin/macos-universal/ideviceinfo")
+  fi
+  for _cand in "${_idev_cands[@]}"; do
     if [[ -n "$_cand" && -x "$_cand" ]]; then
       idev_info="$_cand"
       break
@@ -2862,7 +2881,7 @@ for extra in (["-s"], []):
     except Exception:
         pass
 ' "$idev_info" 2>/dev/null || true)"
-    if [[ "$prod" == "iPhone9,4" || "$prod" == "iPhone9,2" ]]; then
+    if [[ "$prod" == "iPhone9,4" ]]; then
       echo "d111_ios18"
       return 0
     elif [[ "$prod" == "iPhone9,3" ]]; then
@@ -2949,14 +2968,25 @@ if [[ "$RESOLVED_TARGET" == "d111_ios18" || "$RESOLVED_TARGET" == "d101_ios18" ]
       if [[ "$CMD" == "install" ]]; then
         _a10_stage1_done=0
         if [[ "${FORCE:-0}" -ne 1 ]]; then
-          for _s1m in "$ROOT_DIR"/build/d111_ios18/boot/*/.stage1_done; do
-            _s1d="$(dirname "$_s1m")"
+          _a10_live_ecid=""
+          _a10_live_ecid="$("$local_py" -c 'import sys; sys.path.insert(0, sys.argv[1]); import a10_pipeline; print(a10_pipeline.detect_connected_ecid(sys.argv[2]))' "$ROOT_DIR/targets/d111_ios18/tools" "$A10_BOARD" 2>/dev/null | tr -d '\r\n' || true)"
+          if [[ -n "$_a10_live_ecid" ]]; then
+            _s1d="$ROOT_DIR/build/d111_ios18/boot/$_a10_live_ecid"
             _s1b="$(cat "$_s1d/.board" 2>/dev/null || echo d111ap)"
-            if [[ -f "$_s1m" && "$_s1b" == "$A10_BOARD" && -f "$_s1d/llb.img4" && -f "$_s1d/preboot.tar" ]]; then
+            if [[ -f "$_s1d/.stage1_done" && "$_s1b" == "$A10_BOARD" && -f "$_s1d/llb.img4" && -f "$_s1d/preboot.tar" ]]; then
               _a10_stage1_done=1
-              break
             fi
-          done
+          else
+            _s1_hits=0
+            for _s1m in "$ROOT_DIR"/build/d111_ios18/boot/*/.stage1_done; do
+              _s1d="$(dirname "$_s1m")"
+              _s1b="$(cat "$_s1d/.board" 2>/dev/null || echo d111ap)"
+              if [[ -f "$_s1m" && "$_s1b" == "$A10_BOARD" && -f "$_s1d/llb.img4" && -f "$_s1d/preboot.tar" ]]; then
+                _s1_hits=$((_s1_hits + 1))
+              fi
+            done
+            [[ "$_s1_hits" -eq 1 ]] && _a10_stage1_done=1
+          fi
         fi
         if [[ "$_a10_stage1_done" -eq 1 ]]; then
           echo "[*] STEP 1/2 (Preboot Bootstrap) already completed — resuming directly at STEP 2/2 (pass --force to re-run STEP 1/2)."

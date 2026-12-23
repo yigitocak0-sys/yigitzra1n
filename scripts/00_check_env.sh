@@ -135,7 +135,7 @@ _refresh_linux_path() {
 _collect_linux_missing() {
   LINUX_MISSING=()
   local tool
-  for tool in curl tar unzip ar python3 clang cc ld.lld llvm-otool zstd iproxy irecovery sshpass 7z fsck.hfsplus apfs-tool dmg ldid img4 arm64-apple-darwin-ld; do
+  for tool in curl tar unzip ar python3 clang cc ld.lld llvm-otool zstd iproxy irecovery sshpass 7z mkfs.hfsplus fsck.hfsplus apfs-tool dmg ldid img4 arm64-apple-darwin-ld; do
     if [[ "$tool" == "7z" ]]; then
       command -v 7z >/dev/null 2>&1 || command -v 7zz >/dev/null 2>&1 || LINUX_MISSING+=("7z/7zz")
       continue

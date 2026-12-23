@@ -309,7 +309,7 @@ def probe_usb_device(root_dir: Path) -> dict:
                 board = info.get("HardwareModel", "")
                 ecid = info.get("UniqueChipID", "")
                 name = info.get("DeviceName", "")
-                if prod in ("iPhone9,2", "iPhone9,4") or board.lower().startswith("d11"):
+                if prod == "iPhone9,4" or board.lower() == "d111ap":
                     target_id = "d111_ios18"
                     target_label = "iPhone 7 Plus · iOS 18.7.12"
                     supported = True

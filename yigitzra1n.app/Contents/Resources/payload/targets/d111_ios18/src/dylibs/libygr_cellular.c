@@ -2,6 +2,7 @@
 #include <fcntl.h>
 #include <libkern/OSCacheControl.h>
 #include <mach-o/dyld.h>
+#include <mach-o/loader.h>
 #include <mach/mach.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -12,442 +13,585 @@
 #include <sys/sysctl.h>
 #include <unistd.h>
 
-#include "ygr_caps.h"
-
 extern kern_return_t mach_vm_protect(vm_map_t, mach_vm_address_t, mach_vm_size_t, boolean_t, vm_prot_t);
 
-#define YGR_CELL_DATA_ROOT "/usr/share/yigitzra1n/cellular"
-#define YGR_CF_UTF8_ENC    0x08000100u
+#define YGR_CELL_DIR "/usr/share/yigitzra1n/cellular"
+#define YGR_UTF8     0x08000100u
 
-typedef void *(*cf_create_fn)(void *, const char *, unsigned);
-typedef void (*cf_release_fn)(const void *);
-typedef int (*cf_get_cstr_fn)(const void *, char *, long, unsigned);
-typedef void *(*cpp_assign_fn)(void *, const char *);
+typedef void *(*ygr_cf_make_t)(void *, const char *, unsigned);
+typedef void (*ygr_cf_rel_t)(const void *);
+typedef int (*ygr_cf_cstr_t)(const void *, char *, long, unsigned);
+typedef void *(*ygr_str_set_t)(void *, const char *);
 
 typedef struct {
-    cf_create_fn create_str;
-    cf_release_fn release_obj;
-    cf_get_cstr_fn to_cstr;
-    cpp_assign_fn std_assign;
-} ygr_runtime_syms_t;
+    ygr_cf_make_t cf_make;
+    ygr_cf_rel_t cf_rel;
+    ygr_cf_cstr_t cf_cstr;
+    ygr_str_set_t str_set;
+} ygr_syms_t;
 
-static ygr_runtime_syms_t g_rt;
-static char g_short_board[24];
-static bool g_kcd_applied = false;
+typedef struct {
+    const struct mach_header_64 *mh;
+    intptr_t slide;
+    const uint8_t *text_ptr;
+    size_t text_len;
+} ygr_img_t;
 
-static void resolve_runtime_syms(void) {
-    if (!g_rt.create_str) g_rt.create_str = (cf_create_fn)dlsym(RTLD_DEFAULT, "CFStringCreateWithCString");
-    if (!g_rt.release_obj) g_rt.release_obj = (cf_release_fn)dlsym(RTLD_DEFAULT, "CFRelease");
-    if (!g_rt.to_cstr) g_rt.to_cstr = (cf_get_cstr_fn)dlsym(RTLD_DEFAULT, "CFStringGetCString");
-    if (!g_rt.std_assign) g_rt.std_assign = (cpp_assign_fn)dlsym(RTLD_DEFAULT, "_ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6assignEPKc");
+typedef struct {
+    void **ver_cf;
+    void **file_cf;
+    void *dir_str;
+    uint8_t *kind_ptr;
+} ygr_pri_out_t;
+
+typedef struct {
+    uint64_t a;
+    uint64_t b;
+    uint64_t c;
+} ygr_cpp_str_t;
+
+static ygr_syms_t g_syms;
+static char g_board_short[24];
+static const char *g_target_radio = NULL;
+static bool g_kcd_done = false;
+static void (*g_vec_push_fn)(void *, void *) = NULL;
+
+static int (*g_orig_set_hw)(const char *) = NULL;
+static int (*g_orig_pri)(ygr_pri_out_t *, void *, void *, uint64_t, void *, void *) = NULL;
+static int (*g_orig_gri)(void *, void *, void *, int, int, void *) = NULL;
+static ygr_cpp_str_t (*g_orig_lnk1)(int, int) = NULL;
+static ygr_cpp_str_t (*g_orig_lnk2)(int, int) = NULL;
+
+static void ensure_syms(void) {
+    if (!g_syms.cf_make) g_syms.cf_make = (ygr_cf_make_t)dlsym(RTLD_DEFAULT, "CFStringCreateWithCString");
+    if (!g_syms.cf_rel) g_syms.cf_rel = (ygr_cf_rel_t)dlsym(RTLD_DEFAULT, "CFRelease");
+    if (!g_syms.cf_cstr) g_syms.cf_cstr = (ygr_cf_cstr_t)dlsym(RTLD_DEFAULT, "CFStringGetCString");
+    if (!g_syms.str_set) g_syms.str_set = (ygr_str_set_t)dlsym(RTLD_DEFAULT, "_ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6assignEPKc");
 }
 
-static bool arm64_uses_pc(uint32_t op) {
-    return ((op & 0x1f000000u) == 0x10000000u) ||
-           ((op & 0x7c000000u) == 0x14000000u) ||
-           ((op & 0x7e000000u) == 0x34000000u) ||
-           ((op & 0x7e000000u) == 0x36000000u) ||
-           ((op & 0xff000010u) == 0x54000000u) ||
-           ((op & 0x3b000000u) == 0x18000000u);
+static bool find_image_info(const char *suffix, ygr_img_t *out) {
+    memset(out, 0, sizeof(*out));
+    size_t slen = strlen(suffix);
+    uint32_t cnt = _dyld_image_count();
+    for (uint32_t i = 0; i < cnt; i++) {
+        const char *name = _dyld_get_image_name(i);
+        if (!name) continue;
+        size_t nlen = strlen(name);
+        if (nlen < slen || strcmp(name + nlen - slen, suffix) != 0) continue;
+        const struct mach_header_64 *mh = (const struct mach_header_64 *)_dyld_get_image_header(i);
+        if (!mh || mh->magic != MH_MAGIC_64) return false;
+        intptr_t slide = _dyld_get_image_vmaddr_slide(i);
+        out->mh = mh;
+        out->slide = slide;
+        const uint8_t *p = (const uint8_t *)(mh + 1);
+        for (uint32_t c = 0; c < mh->ncmds; c++) {
+            const struct load_command *lc = (const struct load_command *)p;
+            if (lc->cmd == LC_SEGMENT_64) {
+                const struct segment_command_64 *sg = (const struct segment_command_64 *)lc;
+                if (strncmp(sg->segname, "__TEXT", 16) == 0) {
+                    const struct section_64 *sc = (const struct section_64 *)(sg + 1);
+                    for (uint32_t s = 0; s < sg->nsects; s++) {
+                        if (strncmp(sc[s].sectname, "__text", 16) == 0) {
+                            out->text_ptr = (const uint8_t *)((uintptr_t)sc[s].addr + (uintptr_t)slide);
+                            out->text_len = (size_t)sc[s].size;
+                            return true;
+                        }
+                    }
+                }
+            }
+            p += lc->cmdsize;
+        }
+        return true;
+    }
+    return false;
 }
 
-static int write_code_block(uint32_t *site, const uint32_t *words, size_t count) {
-    size_t byte_len = count * sizeof(uint32_t);
-    uint64_t page_lo = (uint64_t)site & ~0x3fffULL;
-    uint64_t page_hi = (((uint64_t)site + byte_len + 0x3fffULL) & ~0x3fffULL);
-    if (mach_vm_protect(mach_task_self(), page_lo, page_hi - page_lo, 0, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS) {
+static uint32_t *scan_u32_pattern(const uint8_t *base, size_t len, const uint32_t *pat, size_t nwords) {
+    if (!base || len < nwords * 4) return NULL;
+    const uint32_t *w = (const uint32_t *)base;
+    size_t total = len / 4;
+    uint32_t *hit = NULL;
+    for (size_t i = 0; i + nwords <= total; i++) {
+        bool eq = true;
+        for (size_t k = 0; k < nwords; k++) {
+            if (w[i + k] != pat[k]) {
+                eq = false;
+                break;
+            }
+        }
+        if (eq) {
+            if (hit) return NULL;
+            hit = (uint32_t *)&w[i];
+        }
+    }
+    return hit;
+}
+
+static bool insn_is_pc_rel(uint32_t op) {
+    if ((op & 0x1f000000u) == 0x10000000u) return true;
+    if ((op & 0x7c000000u) == 0x14000000u) return true;
+    if ((op & 0x7e000000u) == 0x34000000u) return true;
+    if ((op & 0x7e000000u) == 0x36000000u) return true;
+    if ((op & 0xff000010u) == 0x54000000u) return true;
+    if ((op & 0x3b000000u) == 0x18000000u) return true;
+    return false;
+}
+
+static int patch_words(uint32_t *dst, const uint32_t *src, size_t cnt) {
+    size_t bytes = cnt * sizeof(uint32_t);
+    uint64_t lo = (uint64_t)dst & ~0x3fffULL;
+    uint64_t hi = (((uint64_t)dst + bytes + 0x3fffULL) & ~0x3fffULL);
+    if (mach_vm_protect(mach_task_self(), lo, hi - lo, 0, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS) {
+        return -1;
+    }
+    memcpy(dst, src, bytes);
+    mach_vm_protect(mach_task_self(), lo, hi - lo, 0, VM_PROT_READ | VM_PROT_EXECUTE);
+    sys_icache_invalidate(dst, bytes);
+    return 0;
+}
+
+static void encode_far_jump(uint32_t out[4], const void *target) {
+    uint64_t va = (uint64_t)target;
+    out[0] = 0x58000050u;
+    out[1] = 0xd61f0200u;
+    out[2] = (uint32_t)(va & 0xffffffffu);
+    out[3] = (uint32_t)(va >> 32);
+}
+
+static int hook_function(uint32_t *fn, void *repl, void **orig_out) {
+    if (!fn) return -1;
+    while ((fn[0] & 0xfc000000u) == 0x14000000u) {
+        fn += ((int32_t)(fn[0] << 6)) >> 6;
+    }
+    for (int i = 0; i < 4; i++) {
+        if (insn_is_pc_rel(fn[i])) return -1;
+    }
+    uint32_t *tramp = (uint32_t *)mmap(NULL, 0x4000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (tramp == MAP_FAILED) return -2;
+    memcpy(tramp, fn, 16);
+    encode_far_jump(tramp + 4, fn + 4);
+    if (mprotect(tramp, 0x4000, PROT_READ | PROT_EXEC) != 0) {
+        munmap(tramp, 0x4000);
         return -3;
     }
-    memcpy(site, words, byte_len);
-    mach_vm_protect(mach_task_self(), page_lo, page_hi - page_lo, 0, VM_PROT_READ | VM_PROT_EXECUTE);
-    sys_icache_invalidate(site, byte_len);
-    return 0;
+    sys_icache_invalidate(tramp, 32);
+
+    uint32_t jmp[4];
+    encode_far_jump(jmp, repl);
+    int rc = patch_words(fn, jmp, 4);
+    if (rc == 0) *orig_out = tramp;
+    return rc;
 }
 
-static void build_abs_branch(uint32_t out_words[4], const void *dest) {
-    uint64_t addr = (uint64_t)dest;
-    out_words[0] = 0x58000050u;
-    out_words[1] = 0xd61f0200u;
-    out_words[2] = (uint32_t)(addr & 0xffffffffu);
-    out_words[3] = (uint32_t)(addr >> 32);
+static int replace_function(uint32_t *fn, void *repl) {
+    if (!fn) return -1;
+    uint32_t jmp[4];
+    encode_far_jump(jmp, repl);
+    return patch_words(fn, jmp, 4);
 }
 
-static int attach_detour(uint32_t *fn_site, void *replacement, void **trampoline_out) {
-    if (!fn_site) return -1;
-    while ((fn_site[0] & 0xfc000000u) == 0x14000000u) {
-        fn_site += ((int32_t)(fn_site[0] << 6)) >> 6;
+static uint64_t read_uleb(const uint8_t **cur, const uint8_t *end) {
+    uint64_t val = 0;
+    unsigned shift = 0;
+    while (*cur < end) {
+        uint8_t b = *(*cur)++;
+        if (shift < 64) val |= (uint64_t)(b & 0x7fu) << shift;
+        if ((b & 0x80u) == 0) break;
+        shift += 7;
     }
-    for (int idx = 0; idx < 4; idx++) {
-        if (arm64_uses_pc(fn_site[idx])) return -1;
+    return val;
+}
+
+static bool probe_once_getter(uint32_t *code, uint64_t *slot_out, bool *wide_out) {
+    if (!code) return false;
+    if (code[0] != 0xa9be4ff4u || code[1] != 0xa9017bfdu) return false;
+    if ((code[3] & 0x9f000000u) != 0x90000000u || code[5] != 0x08dffd08u) return false;
+    if ((code[6] & 0xff00001fu) != 0x36000008u || (code[7] & 0x9f000000u) != 0x90000000u) return false;
+
+    uint32_t ldr = code[8];
+    if ((ldr & 0xffc0001fu) == 0xb9400000u) *wide_out = true;
+    else if ((ldr & 0xffc0001fu) == 0x39400000u) *wide_out = false;
+    else return false;
+
+    uint32_t adrp = code[7];
+    int64_t rel = ((int64_t)((((adrp >> 5) & 0x7ffffu) << 2) | ((adrp >> 29) & 3u)) << 43) >> 31;
+    uint64_t page = ((uint64_t)&code[7]) & ~0xfffULL;
+    uint64_t off = ((ldr >> 10) & 0xfffu) * (*wide_out ? 4ULL : 1ULL);
+    *slot_out = page + (uint64_t)rel + off;
+    return true;
+}
+
+static void invoke_if_getter(uint32_t *fn) {
+    uint64_t slot = 0;
+    bool wide = false;
+    if (probe_once_getter(fn, &slot, &wide)) {
+        (void)((int (*)(void))fn)();
     }
-
-    uint32_t *stub = (uint32_t *)mmap(NULL, 0x4000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-    if (stub == MAP_FAILED) return -2;
-    memcpy(stub, fn_site, 16);
-    build_abs_branch(stub + 4, fn_site + 4);
-    mprotect(stub, 0x4000, PROT_READ | PROT_EXEC);
-    sys_icache_invalidate(stub, 32);
-
-    uint32_t jump_words[4];
-    build_abs_branch(jump_words, replacement);
-    int rc = write_code_block(fn_site, jump_words, 4);
-    if (rc != 0) return rc;
-    *trampoline_out = stub;
-    return 0;
 }
 
-static int redirect_fn(uint32_t *fn_site, void *replacement) {
-    if (!fn_site) return -1;
-    uint32_t jump_words[4];
-    build_abs_branch(jump_words, replacement);
-    return write_code_block(fn_site, jump_words, 4);
+static void set_cap_override(void *lib_tc, const char *sym, int val) {
+    uint32_t *fn = (uint32_t *)dlsym(lib_tc, sym);
+    uint64_t slot = 0;
+    bool wide = false;
+    if (!probe_once_getter(fn, &slot, &wide)) return;
+    (void)((int (*)(void))fn)();
+    if (wide) *(volatile int *)slot = val;
+    else *(volatile uint8_t *)slot = (uint8_t)val;
 }
 
-static uint8_t *locate_loaded_image(const char *tail) {
-    size_t tail_len = strlen(tail);
-    uint32_t total = _dyld_image_count();
-    for (uint32_t i = 0; i < total; i++) {
-        const char *img_path = _dyld_get_image_name(i);
-        if (!img_path) continue;
-        size_t full_len = strlen(img_path);
-        if (full_len >= tail_len && strcmp(img_path + full_len - tail_len, tail) == 0) {
-            return (uint8_t *)_dyld_get_image_header(i);
+typedef struct {
+    const uint8_t *trie;
+    const uint8_t *trie_end;
+    uintptr_t img_base;
+    const char *want_prefix;
+    size_t want_len;
+    char name_buf[256];
+} ygr_trie_ctx_t;
+
+static void walk_trie_node(ygr_trie_ctx_t *ctx, size_t off, size_t depth) {
+    if (off >= (size_t)(ctx->trie_end - ctx->trie)) return;
+    const uint8_t *p = ctx->trie + off;
+    uint64_t term_sz = read_uleb(&p, ctx->trie_end);
+    if (p + term_sz > ctx->trie_end) return;
+
+    if (term_sz > 0 && depth >= ctx->want_len + 2) {
+        if (memcmp(ctx->name_buf, ctx->want_prefix, ctx->want_len) == 0 &&
+            ctx->name_buf[depth - 2] == 'E' && ctx->name_buf[depth - 1] == 'v') {
+            const uint8_t *tp = p;
+            const uint8_t *tend = p + term_sz;
+            uint64_t flags = read_uleb(&tp, tend);
+            if ((flags & 0x18u) == 0) {
+                uint64_t sym_off = read_uleb(&tp, tend);
+                invoke_if_getter((uint32_t *)(ctx->img_base + (uintptr_t)sym_off));
+            }
         }
     }
-    return NULL;
+
+    const uint8_t *ch = p + term_sz;
+    if (ch >= ctx->trie_end) return;
+    uint8_t nchildren = *ch++;
+    for (uint8_t i = 0; i < nchildren && ch < ctx->trie_end; i++) {
+        size_t pos = depth;
+        bool match = true;
+        while (ch < ctx->trie_end && *ch != '\0') {
+            char c = (char)*ch++;
+            if (pos + 1 < sizeof(ctx->name_buf)) {
+                ctx->name_buf[pos] = c;
+            } else {
+                match = false;
+            }
+            if (pos < ctx->want_len && c != ctx->want_prefix[pos]) {
+                match = false;
+            }
+            pos++;
+        }
+        if (ch >= ctx->trie_end) break;
+        ch++;
+        uint64_t next_off = read_uleb(&ch, ctx->trie_end);
+        if (match && next_off > off && pos < sizeof(ctx->name_buf)) {
+            ctx->name_buf[pos] = '\0';
+            walk_trie_node(ctx, (size_t)next_off, pos);
+        }
+    }
 }
 
-typedef struct { char raw[24]; } ygr_sso_str_t;
+static void prime_exported_prefix(const ygr_img_t *tc_img, const char *prefix) {
+    if (!tc_img->mh) return;
+    uint64_t le_vm = 0, le_foff = 0;
+    uint32_t exp_off = 0, exp_sz = 0;
+    const uint8_t *p = (const uint8_t *)(tc_img->mh + 1);
+    for (uint32_t i = 0; i < tc_img->mh->ncmds; i++) {
+        const struct load_command *lc = (const struct load_command *)p;
+        if (lc->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64 *sg = (const struct segment_command_64 *)lc;
+            if (strncmp(sg->segname, "__LINKEDIT", 16) == 0) {
+                le_vm = sg->vmaddr;
+                le_foff = sg->fileoff;
+            }
+        } else if (lc->cmd == LC_DYLD_EXPORTS_TRIE) {
+            const struct linkedit_data_command *dc = (const struct linkedit_data_command *)lc;
+            exp_off = dc->dataoff;
+            exp_sz = dc->datasize;
+        } else if ((lc->cmd == LC_DYLD_INFO || lc->cmd == LC_DYLD_INFO_ONLY) && exp_sz == 0) {
+            const struct dyld_info_command *di = (const struct dyld_info_command *)lc;
+            exp_off = di->export_off;
+            exp_sz = di->export_size;
+        }
+        p += lc->cmdsize;
+    }
+    if (!le_vm || !exp_sz) return;
 
-static ygr_sso_str_t hooked_hw_cfg_str(void) {
-    ygr_sso_str_t res;
-    memset(&res, 0, sizeof(res));
-    size_t n = strlen(g_short_board);
+    uintptr_t le_base = (uintptr_t)tc_img->slide + (uintptr_t)le_vm - (uintptr_t)le_foff;
+    ygr_trie_ctx_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.trie = (const uint8_t *)(le_base + exp_off);
+    ctx.trie_end = ctx.trie + exp_sz;
+    ctx.img_base = (uintptr_t)tc_img->mh;
+    ctx.want_prefix = prefix;
+    ctx.want_len = strlen(prefix);
+    walk_trie_node(&ctx, 0, 0);
+}
+
+typedef struct { char raw[24]; } ygr_sso24_t;
+
+static ygr_sso24_t ygr_hw_cfg_str(void) {
+    ygr_sso24_t s;
+    memset(&s, 0, sizeof(s));
+    size_t n = strlen(g_board_short);
     if (n > 22) n = 22;
-    memcpy(res.raw, g_short_board, n);
-    res.raw[23] = (char)n;
-    return res;
+    memcpy(s.raw, g_board_short, n);
+    s.raw[23] = (char)n;
+    return s;
 }
 
-static int hooked_pdp_limit(void) { return 5; }
+static int ygr_pdp_count(void) { return 5; }
 
-static int (*orig_set_hw_model)(const char *) = NULL;
-static int hooked_set_hw_model(const char *hw_name) {
-    if (hw_name != NULL) {
-        if (strcmp(hw_name, "D101AP") == 0) hw_name = "D201AP";
-        else if (strcmp(hw_name, "D111AP") == 0) hw_name = "D211AP";
-        else if (strcmp(hw_name, "D10AP") == 0 || strcmp(hw_name, "D11AP") == 0) hw_name = "J208AP";
+static int ygr_set_hw_model(const char *hw) {
+    if (hw && (strcmp(hw, "D101AP") == 0 || strcmp(hw, "D111AP") == 0) && g_target_radio) {
+        hw = g_target_radio;
     }
-    return orig_set_hw_model(hw_name);
+    return g_orig_set_hw(hw);
 }
 
-static void on_kcd_loaded(const struct mach_header *mh, intptr_t slide) {
+static void on_image_added(const struct mach_header *mh, intptr_t slide) {
     (void)slide;
-    if (g_kcd_applied) return;
-    uint8_t *img_base = locate_loaded_image("/libCommCenterKCommandDrivers.dylib");
-    if (!img_base || (const void *)img_base != (const void *)mh) return;
-    g_kcd_applied = true;
+    if (g_kcd_done) return;
+    ygr_img_t kcd;
+    if (!find_image_info("/libCommCenterKCommandDrivers.dylib", &kcd)) return;
+    if ((const void *)kcd.mh != (const void *)mh || !kcd.text_ptr) return;
+    g_kcd_done = true;
 
-    static const uint64_t kLteRelOffs[2] = { 0x92424ULL, 0x92468ULL };
-    bool lte_valid = true;
-    for (int i = 0; i < 2; i++) {
-        uint32_t *ins = (uint32_t *)(img_base + kLteRelOffs[i]);
-        if (ins[0] != 0x12003ec0u || ins[-1] != 0x36000088u || (ins[1] >> 26) != 0x25u) {
-            lte_valid = false;
-        }
-    }
-    if (lte_valid) {
-        uint32_t repl = 0x110006c0u;
-        for (int i = 0; i < 2; i++) {
-            write_code_block((uint32_t *)(img_base + kLteRelOffs[i]), &repl, 1);
+    const uint32_t *w = (const uint32_t *)kcd.text_ptr;
+    size_t n = kcd.text_len / 4;
+    uint32_t lte_repl = 0x110006c0u;
+    for (size_t i = 1; i + 1 < n; i++) {
+        if (w[i - 1] == 0x36000088u && w[i] == 0x12003ec0u && (w[i + 1] >> 26) == 0x25u) {
+            patch_words((uint32_t *)&w[i], &lte_repl, 1);
         }
     }
 
     if (access("/var/yigitzra1n/novolte", F_OK) == 0) {
-        static const uint64_t kNoVolteOffs[2] = { 0xfbac8ULL, 0xfbbacULL };
-        bool nv_valid = true;
-        for (int i = 0; i < 2; i++) {
-            uint32_t *ins = (uint32_t *)(img_base + kNoVolteOffs[i]);
-            if (ins[-1] != 0x71000abfu || ins[0] != 0x52800068u || ins[1] != 0x1a9f0108u) {
-                nv_valid = false;
-            }
-        }
-        if (nv_valid) {
-            uint32_t repl = 0x52800008u;
-            for (int i = 0; i < 2; i++) {
-                write_code_block((uint32_t *)(img_base + kNoVolteOffs[i]), &repl, 1);
+        uint32_t nv_repl = 0x52800008u;
+        for (size_t i = 1; i + 1 < n; i++) {
+            if (w[i - 1] == 0x71000abfu && w[i] == 0x52800068u && w[i + 1] == 0x1a9f0108u) {
+                patch_words((uint32_t *)&w[i], &nv_repl, 1);
             }
         }
     }
 }
 
-typedef struct {
-    void **version_cf;
-    void **filename_cf;
-    void *bundle_dir;
-    uint8_t *kind_out;
-} ygr_pri_result_t;
-
-typedef struct { uint64_t w0, w1, w2; } ygr_str24_t;
-
-static int (*orig_pri_lookup)(ygr_pri_result_t *, void *, void *, uint64_t, void *, void *) = NULL;
-static int (*orig_gri_lookup)(void *, void *, void *, int, int, void *) = NULL;
-static ygr_str24_t (*orig_bundle_link1)(int, int) = NULL;
-static ygr_str24_t (*orig_bundle_link2)(int, int) = NULL;
-
-static bool cf_string_matches(void *cf_str, const char *expected) {
-    resolve_runtime_syms();
-    if (!cf_str || !g_rt.to_cstr) return false;
-    char tmp[64];
-    if (!g_rt.to_cstr(cf_str, tmp, sizeof(tmp), YGR_CF_UTF8_ENC)) return false;
-    return strcmp(tmp, expected) == 0;
+static bool cf_equals(void *cf, const char *lit) {
+    ensure_syms();
+    if (!cf || !g_syms.cf_cstr) return false;
+    char buf[64];
+    return g_syms.cf_cstr(cf, buf, sizeof(buf), YGR_UTF8) && strcmp(buf, lit) == 0;
 }
 
-static bool read_two_line_meta(const char *meta_path, char *out_first, size_t cap_first, char *out_second, size_t cap_second) {
-    int fd = open(meta_path, O_RDONLY);
+static bool load_pair_file(const char *path, char *a, size_t asz, char *b, size_t bsz) {
+    int fd = open(path, O_RDONLY);
     if (fd < 0) return false;
-    char raw[200];
-    ssize_t got = read(fd, raw, sizeof(raw) - 1);
+    char tmp[220];
+    ssize_t n = read(fd, tmp, sizeof(tmp) - 1);
     close(fd);
-    if (got <= 0) return false;
-    raw[got] = '\0';
-
-    char *nl1 = strchr(raw, '\n');
-    if (!nl1) return false;
-    *nl1 = '\0';
-    char *second = nl1 + 1;
-    char *nl2 = strchr(second, '\n');
+    if (n <= 0) return false;
+    tmp[n] = '\0';
+    char *nl = strchr(tmp, '\n');
+    if (!nl) return false;
+    *nl = '\0';
+    char *line2 = nl + 1;
+    char *nl2 = strchr(line2, '\n');
     if (nl2) *nl2 = '\0';
-    if (raw[0] == '\0' || second[0] == '\0') return false;
-
-    snprintf(out_first, cap_first, "%s", raw);
-    snprintf(out_second, cap_second, "%s", second);
+    if (!tmp[0] || !line2[0]) return false;
+    snprintf(a, asz, "%s", tmp);
+    snprintf(b, bsz, "%s", line2);
     return true;
 }
 
-static int hooked_pri_lookup(ygr_pri_result_t *out, void *name_key, void *ver_key, uint64_t pri_kind, void *dir_cpp, void *cb) {
-    int orig_rc = orig_pri_lookup(out, name_key, ver_key, pri_kind, dir_cpp, cb);
-    if (orig_rc != 0 || !cf_string_matches(name_key, "DerPriFileName")) return orig_rc;
+static int ygr_pri_hook(ygr_pri_out_t *out, void *k_name, void *k_ver, uint64_t kind, void *dir_s, void *cb) {
+    int rc = g_orig_pri(out, k_name, k_ver, kind, dir_s, cb);
+    if (rc != 0 || !out || !out->file_cf || !out->ver_cf || !out->dir_str || !out->kind_ptr || !dir_s || !cf_equals(k_name, "DerPriFileName")) return rc;
 
-    const uint8_t *bytes = (const uint8_t *)dir_cpp;
-    const char *dir_cstr = (bytes[23] & 0x80) ? *(const char *const *)dir_cpp : (const char *)dir_cpp;
-    if (!dir_cstr || dir_cstr[0] == '\0') return orig_rc;
+    const uint8_t *raw = (const uint8_t *)dir_s;
+    const char *dir_c = (raw[23] & 0x80) ? *(const char *const *)dir_s : (const char *)dir_s;
+    if (!dir_c || !dir_c[0]) return rc;
 
-    char resolved[1024];
-    const char *canonical = realpath(dir_cstr, resolved) ? resolved : dir_cstr;
-    const char *leaf = strrchr(canonical, '/');
-    leaf = (leaf && leaf[1]) ? (leaf + 1) : canonical;
+    char canon[1024];
+    const char *p = realpath(dir_c, canon) ? canon : dir_c;
+    const char *leaf = strrchr(p, '/');
+    leaf = (leaf && leaf[1]) ? leaf + 1 : p;
 
-    char staged_dir[256];
-    char meta_file[300];
-    snprintf(staged_dir, sizeof(staged_dir), YGR_CELL_DATA_ROOT "/pri/%s", leaf);
-    snprintf(meta_file, sizeof(meta_file), "%s/pri", staged_dir);
+    char sdir[256], mpath[300], pname[128], pver[128];
+    snprintf(sdir, sizeof(sdir), YGR_CELL_DIR "/pri/%s", leaf);
+    snprintf(mpath, sizeof(mpath), "%s/pri", sdir);
+    if (!load_pair_file(mpath, pname, sizeof(pname), pver, sizeof(pver))) return rc;
 
-    char pri_name[128], pri_ver[128];
-    if (!read_two_line_meta(meta_file, pri_name, sizeof(pri_name), pri_ver, sizeof(pri_ver))) return orig_rc;
+    ensure_syms();
+    if (!g_syms.cf_make || !g_syms.cf_rel || !g_syms.str_set) return rc;
 
-    resolve_runtime_syms();
-    if (!g_rt.create_str || !g_rt.release_obj || !g_rt.std_assign) return orig_rc;
-
-    if (*out->filename_cf) g_rt.release_obj(*out->filename_cf);
-    if (*out->version_cf) g_rt.release_obj(*out->version_cf);
-    *out->filename_cf = g_rt.create_str(NULL, pri_name, YGR_CF_UTF8_ENC);
-    *out->version_cf = g_rt.create_str(NULL, pri_ver, YGR_CF_UTF8_ENC);
-    g_rt.std_assign(out->bundle_dir, staged_dir);
-    *out->kind_out = (uint8_t)pri_kind;
+    if (*out->file_cf) g_syms.cf_rel(*out->file_cf);
+    if (*out->ver_cf) g_syms.cf_rel(*out->ver_cf);
+    *out->file_cf = g_syms.cf_make(NULL, pname, YGR_UTF8);
+    *out->ver_cf = g_syms.cf_make(NULL, pver, YGR_UTF8);
+    g_syms.str_set(out->dir_str, sdir);
+    *out->kind_ptr = (uint8_t)kind;
     return 1;
 }
 
-static int hooked_gri_lookup(void *ctx, void *k1, void *k2, int kind, int fmt, void *out_vec) {
-    int orig_rc = orig_gri_lookup(ctx, k1, k2, kind, fmt, out_vec);
-    if ((orig_rc & 1) || kind != 4 || fmt != 1) return orig_rc;
+static int ygr_gri_hook(void *ctx, void *k1, void *k2, int kind, int fmt, void *vec) {
+    int rc = g_orig_gri(ctx, k1, k2, kind, fmt, vec);
+    if ((rc & 1) || kind != 4 || fmt != 1 || !g_vec_push_fn) return rc;
 
-    char gri_name[128], gri_ver[128];
-    if (!read_two_line_meta(YGR_CELL_DATA_ROOT "/gri", gri_name, sizeof(gri_name), gri_ver, sizeof(gri_ver))) {
-        return orig_rc;
-    }
+    char gname[128], gver[128];
+    if (!load_pair_file(YGR_CELL_DIR "/gri", gname, sizeof(gname), gver, sizeof(gver))) return rc;
 
-    resolve_runtime_syms();
-    uint8_t *cc_base = locate_loaded_image("/CommCenter");
-    if (!g_rt.create_str || !g_rt.release_obj || !cc_base) return orig_rc;
+    ensure_syms();
+    if (!g_syms.cf_make || !g_syms.cf_rel) return rc;
 
-    struct { void *fname; void *fver; uint8_t format_id; } item = {
-        g_rt.create_str(NULL, gri_name, YGR_CF_UTF8_ENC),
-        g_rt.create_str(NULL, gri_ver, YGR_CF_UTF8_ENC),
+    struct { void *name; void *ver; uint8_t fmt_id; } rec = {
+        g_syms.cf_make(NULL, gname, YGR_UTF8),
+        g_syms.cf_make(NULL, gver, YGR_UTF8),
         (uint8_t)fmt,
     };
-    void (*vec_push)(void *, void *) = (void (*)(void *, void *))(cc_base + 0x5ccb1cULL);
-    vec_push(out_vec, &item);
-    if (item.fname) g_rt.release_obj(item.fname);
-    if (item.fver) g_rt.release_obj(item.fver);
+    g_vec_push_fn(vec, &rec);
+    if (rec.name) g_syms.cf_rel(rec.name);
+    if (rec.ver) g_syms.cf_rel(rec.ver);
     return 1;
 }
 
-static ygr_str24_t fallback_carrier_bundle(ygr_str24_t path_val, int kind) {
-    if (kind != 4) return path_val;
-    const char *cstr = ((int8_t)(path_val.w2 >> 56) < 0) ? (const char *)path_val.w0 : (const char *)&path_val;
-    if (access(cstr, F_OK) == 0) return path_val;
-    resolve_runtime_syms();
-    if (g_rt.std_assign) {
-        g_rt.std_assign(&path_val, "/System/Library/Carrier Bundles/iPhone/Default.bundle");
-    }
-    return path_val;
+static ygr_cpp_str_t ensure_bundle_exists(ygr_cpp_str_t s, int kind) {
+    if (kind != 4) return s;
+    const char *p = ((int8_t)(s.c >> 56) < 0) ? (const char *)s.a : (const char *)&s;
+    if (access(p, F_OK) == 0) return s;
+    ensure_syms();
+    if (g_syms.str_set) g_syms.str_set(&s, "/System/Library/Carrier Bundles/iPhone/Default.bundle");
+    return s;
 }
 
-static ygr_str24_t hooked_bundle_link1(int kind, int slot) { return fallback_carrier_bundle(orig_bundle_link1(kind, slot), kind); }
-static ygr_str24_t hooked_bundle_link2(int kind, int slot) { return fallback_carrier_bundle(orig_bundle_link2(kind, slot), kind); }
+static ygr_cpp_str_t ygr_lnk1_hook(int kind, int slot) { return ensure_bundle_exists(g_orig_lnk1(kind, slot), kind); }
+static ygr_cpp_str_t ygr_lnk2_hook(int kind, int slot) { return ensure_bundle_exists(g_orig_lnk2(kind, slot), kind); }
 
-static bool decode_cap_slot(uint32_t *fn_words, uint64_t *slot_addr, bool *is_u32) {
-    if (!fn_words) return false;
-    if (fn_words[0] != 0xa9be4ff4u || fn_words[1] != 0xa9017bfdu) return false;
-    if ((fn_words[3] & 0x9f000000u) != 0x90000000u || fn_words[5] != 0x08dffd08u) return false;
-    if ((fn_words[6] & 0xff00001fu) != 0x36000008u || (fn_words[7] & 0x9f000000u) != 0x90000000u) return false;
-
-    uint32_t ldr_op = fn_words[8];
-    if ((ldr_op & 0xffc0001fu) == 0xb9400000u) *is_u32 = true;
-    else if ((ldr_op & 0xffc0001fu) == 0x39400000u) *is_u32 = false;
-    else return false;
-
-    uint32_t adrp_op = fn_words[7];
-    int64_t page_delta = ((int64_t)((((adrp_op >> 5) & 0x7ffffu) << 2) | ((adrp_op >> 29) & 3u)) << 43) >> 31;
-    uint64_t page_base = ((uint64_t)&fn_words[7]) & ~0xfffULL;
-    uint64_t page_off = ((ldr_op >> 10) & 0xfffu) * (*is_u32 ? 4ULL : 1ULL);
-    *slot_addr = page_base + (uint64_t)page_delta + page_off;
-    return true;
-}
-
-static void prime_cap(void *lib_tc, const char *sym) {
-    uint32_t *fn_ptr = (uint32_t *)dlsym(lib_tc, sym);
-    uint64_t slot = 0;
-    bool is_u32 = false;
-    if (decode_cap_slot(fn_ptr, &slot, &is_u32)) {
-        (void)((int (*)(void))fn_ptr)();
-    }
-}
-
-static void override_cap(void *lib_tc, const char *sym, int value) {
-    uint32_t *fn_ptr = (uint32_t *)dlsym(lib_tc, sym);
-    uint64_t slot = 0;
-    bool is_u32 = false;
-    if (!decode_cap_slot(fn_ptr, &slot, &is_u32)) return;
-    (void)((int (*)(void))fn_ptr)();
-    if (is_u32) *(volatile int *)slot = value;
-    else *(volatile uint8_t *)slot = (uint8_t)value;
-}
-
-static const char *const kDisableDualSimCaps[] = {
+static const char *const kSingleSimOverrides[] = {
     "_ZN12capabilities2ct14supportsGeminiEv",
     "_ZN12capabilities2ct18defaultVinylSlotIDEv",
     "_ZN12capabilities2ct23defaultDebugVinylSlotIDEv",
-    "_ZN12capabilities2ct28firmwarePreflightVinylSlotIDEv",
-    "_ZN12capabilities2ct40cellularPlanDeleteSupportedOnVinylSlotIDEv",
-    "_ZN12capabilities2ct35defaultMobileEquipmentInfoCSNSlotIDEv",
-    "_ZN12capabilities2ct27supportsVinylFirmwareUpdateEv",
     "_ZN12capabilities2ct26defaultVinylCardTypeToGSMAEv",
-    "_ZN12capabilities2ct33supportsBundleUpdateFromVinylInfoEv",
-    "_ZN12capabilities2ct26supportsRemoteCellularPlanEv",
     "_ZN12capabilities2ct26supportsLocalCellularPlanSignupEv",
+    "_ZN12capabilities2ct26supportsRemoteCellularPlanEv",
+    "_ZN12capabilities2ct27supportsVinylFirmwareUpdateEv",
+    "_ZN12capabilities2ct28firmwarePreflightVinylSlotIDEv",
+    "_ZN12capabilities2ct33supportsBundleUpdateFromVinylInfoEv",
     "_ZN12capabilities2ct33supportsSIMProvisioningAsSignupSourceEv",
+    "_ZN12capabilities2ct35defaultMobileEquipmentInfoCSNSlotIDEv",
+    "_ZN12capabilities2ct40cellularPlanDeleteSupportedOnVinylSlotIDEv",
     NULL,
 };
 
-__attribute__((constructor))
-static void ygr_cellular_bootstrap(void) {
-    if (access("/var/yigitzra1n/cellular_off", F_OK) == 0) return;
+static void hook_commcenter_sites(void) {
+    ygr_img_t cc;
+    if (!find_image_info("/CommCenter", &cc) || !cc.text_ptr) return;
 
-    char model_buf[32] = {0};
-    size_t model_sz = sizeof(model_buf);
-    if (sysctlbyname("hw.model", model_buf, &model_sz, NULL, 0) != 0) return;
+    static const uint32_t kBandPat[4] = { 0xd10103a2u, 0x52800041u, 0xd63f0100u, 0xf85c83a1u };
+    static const uint32_t kPriPat[8] = {
+        0xd10143ffu, 0xa9015ff8u, 0xa90257f6u, 0xa9034ff4u,
+        0xa9047bfdu, 0x910103fdu, 0xaa0003f5u, 0xf90007e2u,
+    };
+    static const uint32_t kGriPat[10] = {
+        0xd10203ffu, 0xa9045ff8u, 0xa90557f6u, 0xa9064ff4u, 0xa9077bfdu,
+        0x9101c3fdu, 0xaa0503f3u, 0xaa0403f4u, 0xaa0303f5u, 0xaa0203f6u,
+    };
+    static const uint32_t kVecPat[8] = {
+        0xd100c3ffu, 0xa9014ff4u, 0xa9027bfdu, 0x910083fdu,
+        0xaa0103f4u, 0xaa0003f3u, 0xeb01001fu, 0x54000220u,
+    };
+    static const uint32_t kLnk1Pat[6] = {
+        0xd10183ffu, 0xa9044ff4u, 0xa9057bfdu, 0x910143fdu, 0xaa0803f3u, 0xa9027fffu,
+    };
+    static const uint32_t kLnk2Pat[6] = {
+        0xd10203ffu, 0xa9064ff4u, 0xa9077bfdu, 0x9101c3fdu, 0xaa0803f3u, 0xa93d7fbfu,
+    };
 
-    const char *mapped_radio = NULL;
-    bool qualcomm = false;
-    if (strcmp(model_buf, "D101AP") == 0) mapped_radio = "D201AP";
-    else if (strcmp(model_buf, "D111AP") == 0) mapped_radio = "D211AP";
-    else if (strcmp(model_buf, "D10AP") == 0 || strcmp(model_buf, "D11AP") == 0) {
-        mapped_radio = "J208AP";
-        qualcomm = true;
-    } else {
-        return;
+    if (access("/var/yigitzra1n/sendbands", F_OK) != 0) {
+        uint32_t *band = scan_u32_pattern(cc.text_ptr, cc.text_len, kBandPat, 4);
+        if (band) {
+            uint32_t nop = 0xd503201fu;
+            patch_words(band + 2, &nop, 1);
+        }
     }
 
-    size_t mlen = strlen(model_buf);
-    if (mlen > 2 && strcmp(model_buf + mlen - 2, "AP") == 0) mlen -= 2;
-    if (mlen >= sizeof(g_short_board)) mlen = sizeof(g_short_board) - 1;
-    memcpy(g_short_board, model_buf, mlen);
-    g_short_board[mlen] = '\0';
+    uint32_t *pri = scan_u32_pattern(cc.text_ptr, cc.text_len, kPriPat, 8);
+    if (pri) hook_function(pri, (void *)ygr_pri_hook, (void **)&g_orig_pri);
 
-    void *lib_tu = dlopen("/usr/lib/libTelephonyUtilDynamic.dylib", RTLD_NOW);
-    void *lib_tc = dlopen("/usr/lib/libTelephonyCapabilities.dylib", RTLD_NOW);
-    if (!lib_tu || !lib_tc) return;
+    g_vec_push_fn = (void (*)(void *, void *))scan_u32_pattern(cc.text_ptr, cc.text_len, kVecPat, 8);
+    uint32_t *gri = scan_u32_pattern(cc.text_ptr, cc.text_len, kGriPat, 10);
+    if (gri && g_vec_push_fn) hook_function(gri, (void *)ygr_gri_hook, (void **)&g_orig_gri);
 
-    const char *(*get_hw)(void) = dlsym(lib_tu, "TelephonyCapabilitiesGetHardwareModel");
-    int (*set_hw)(const char *) = dlsym(lib_tu, "TelephonyCapabilitiesSetHardwareModelFromString");
-    int (*get_prod)(void) = dlsym(lib_tu, "TelephonyRadiosGetProduct");
-    int (*parse_hw)(const char *, void *) = dlsym(lib_tu, "TelephonyUtilParseHardwareModel");
-    int (*det_radio)(void *) = dlsym(lib_tu, "TelephonyRadiosDetermineRadio");
+    uint32_t *lnk1 = scan_u32_pattern(cc.text_ptr, cc.text_len, kLnk1Pat, 6);
+    uint32_t *lnk2 = scan_u32_pattern(cc.text_ptr, cc.text_len, kLnk2Pat, 6);
+    if (lnk1 && lnk2) {
+        hook_function(lnk1, (void *)ygr_lnk1_hook, (void **)&g_orig_lnk1);
+        hook_function(lnk2, (void *)ygr_lnk2_hook, (void **)&g_orig_lnk2);
+    }
+}
+
+__attribute__((constructor))
+static void ygr_cellular_init(void) {
+    if (access("/var/yigitzra1n/cellular_off", F_OK) == 0) return;
+
+    char hw[32] = {0};
+    size_t hwsz = sizeof(hw);
+    if (sysctlbyname("hw.model", hw, &hwsz, NULL, 0) != 0) return;
+
+    if (strcmp(hw, "D101AP") == 0) g_target_radio = "D201AP";
+    else if (strcmp(hw, "D111AP") == 0) g_target_radio = "D211AP";
+    else return;
+
+    size_t n = strlen(hw);
+    if (n > 2 && strcmp(hw + n - 2, "AP") == 0) n -= 2;
+    if (n >= sizeof(g_board_short)) n = sizeof(g_board_short) - 1;
+    memcpy(g_board_short, hw, n);
+    g_board_short[n] = '\0';
+
+    void *tu = dlopen("/usr/lib/libTelephonyUtilDynamic.dylib", RTLD_NOW);
+    void *tc = dlopen("/usr/lib/libTelephonyCapabilities.dylib", RTLD_NOW);
+    if (!tu || !tc) return;
+
+    const char *(*get_hw)(void) = dlsym(tu, "TelephonyCapabilitiesGetHardwareModel");
+    int (*set_hw)(const char *) = dlsym(tu, "TelephonyCapabilitiesSetHardwareModelFromString");
+    int (*get_prod)(void) = dlsym(tu, "TelephonyRadiosGetProduct");
+    int (*parse_hw)(const char *, void *) = dlsym(tu, "TelephonyUtilParseHardwareModel");
+    int (*det_radio)(void *) = dlsym(tu, "TelephonyRadiosDetermineRadio");
     if (!get_hw || !set_hw || !get_prod || !parse_hw || !det_radio) return;
 
-    const char *seed_model = qualcomm ? "D52gAP" : "D79AP";
+    ygr_img_t tc_img;
+    if (!find_image_info("/libTelephonyCapabilities.dylib", &tc_img)) return;
+
     (void)get_hw();
     (void)get_prod();
 
     uint8_t parsed[16] = {0};
-    if (parse_hw(seed_model, parsed)) {
-        set_hw(seed_model);
+    if (parse_hw("D79AP", parsed)) {
+        set_hw("D79AP");
         det_radio(parsed);
     }
-    for (int i = 0; caps_ct[i] != NULL; i++) prime_cap(lib_tc, caps_ct[i]);
-    for (int i = 0; kDisableDualSimCaps[i] != NULL; i++) override_cap(lib_tc, kDisableDualSimCaps[i], 0);
-
-    override_cap(lib_tc, "_ZN12capabilities2ct24supportsExtendedLTEBandsEv", 0);
-    if (qualcomm) {
-        for (int i = 0; caps_ct[i] != NULL; i++) {
-            if (strstr(caps_ct[i], "5G")) override_cap(lib_tc, caps_ct[i], 0);
-        }
-        override_cap(lib_tc, "_ZN12capabilities2ct25supportsDataQMIExtensionsEv", 0);
-    } else {
-        override_cap(lib_tc, "_ZN12capabilities2ct23supportsECDSASignaturesEv", 0);
-        override_cap(lib_tc, "_ZN12capabilities2ct21supportsSHA2SignatureEv", 1);
+    prime_exported_prefix(&tc_img, "__ZN12capabilities2ct");
+    for (int i = 0; kSingleSimOverrides[i]; i++) {
+        set_cap_override(tc, kSingleSimOverrides[i], 0);
     }
+    set_cap_override(tc, "_ZN12capabilities2ct24supportsExtendedLTEBandsEv", 0);
+    set_cap_override(tc, "_ZN12capabilities2ct23supportsECDSASignaturesEv", 0);
+    set_cap_override(tc, "_ZN12capabilities2ct21supportsSHA2SignatureEv", 1);
 
-    set_hw(mapped_radio);
-    attach_detour((uint32_t *)set_hw, (void *)hooked_set_hw_model, (void **)&orig_set_hw_model);
+    set_hw(g_target_radio);
+    hook_function((uint32_t *)set_hw, (void *)ygr_set_hw_model, (void **)&g_orig_set_hw);
     memset(parsed, 0, sizeof(parsed));
-    if (parse_hw(mapped_radio, parsed)) det_radio(parsed);
-    for (int i = 0; caps_radio[i] != NULL; i++) prime_cap(lib_tc, caps_radio[i]);
+    if (parse_hw(g_target_radio, parsed)) det_radio(parsed);
+    prime_exported_prefix(&tc_img, "__ZN12capabilities5radio");
 
-    if (!qualcomm) {
-        override_cap(lib_tc, "_ZN12capabilities5radio6chipIDEv", 0x65);
-        override_cap(lib_tc, "_ZN12capabilities7updater17getProgrammerTypeEv", 2);
-    }
-    redirect_fn((uint32_t *)dlsym(lib_tc, "_ZN12capabilities2ct37compatibleHardwareConfigurationStringEv"), (void *)hooked_hw_cfg_str);
-    redirect_fn((uint32_t *)dlsym(lib_tc, "_ZN12capabilities2ct24supportedPDPContextCountEv"), (void *)hooked_pdp_limit);
+    set_cap_override(tc, "_ZN12capabilities5radio6chipIDEv", 0x65);
+    set_cap_override(tc, "_ZN12capabilities7updater17getProgrammerTypeEv", 2);
+    replace_function((uint32_t *)dlsym(tc, "_ZN12capabilities2ct37compatibleHardwareConfigurationStringEv"), (void *)ygr_hw_cfg_str);
+    replace_function((uint32_t *)dlsym(tc, "_ZN12capabilities2ct24supportedPDPContextCountEv"), (void *)ygr_pdp_count);
 
-    if (!qualcomm) {
-        _dyld_register_func_for_add_image(on_kcd_loaded);
-        uint8_t *cc_base = locate_loaded_image("/CommCenter");
-        if (cc_base != NULL) {
-            uint32_t *band_call = (uint32_t *)(cc_base + 0x20a05cULL);
-            if (access("/var/yigitzra1n/sendbands", F_OK) != 0 &&
-                band_call[-2] == 0xd10103a2u && band_call[-1] == 0x52800041u &&
-                band_call[0] == 0xd63f0100u && band_call[1] == 0xf85c83a1u) {
-                uint32_t nop_ins = 0xd503201fu;
-                write_code_block(band_call, &nop_ins, 1);
-            }
-            uint32_t *pri_fn = (uint32_t *)(cc_base + 0x5c5b90ULL);
-            if (pri_fn[0] == 0xd10143ffu && pri_fn[1] == 0xa9015ff8u && pri_fn[2] == 0xa90257f6u && pri_fn[3] == 0xa9034ff4u) {
-                attach_detour(pri_fn, (void *)hooked_pri_lookup, (void **)&orig_pri_lookup);
-            }
-            uint32_t *gri_fn = (uint32_t *)(cc_base + 0x5cae88ULL);
-            if (gri_fn[0] == 0xd10203ffu && gri_fn[1] == 0xa9045ff8u && gri_fn[2] == 0xa90557f6u && gri_fn[3] == 0xa9064ff4u) {
-                attach_detour(gri_fn, (void *)hooked_gri_lookup, (void **)&orig_gri_lookup);
-            }
-            uint32_t *lnk1 = (uint32_t *)(cc_base + 0x6a4340ULL);
-            uint32_t *lnk2 = (uint32_t *)(cc_base + 0x6a4568ULL);
-            if (lnk1[0] == 0xd10183ffu && lnk1[1] == 0xa9044ff4u && lnk2[0] == 0xd10203ffu && lnk2[1] == 0xa9064ff4u) {
-                attach_detour(lnk1, (void *)hooked_bundle_link1, (void **)&orig_bundle_link1);
-                attach_detour(lnk2, (void *)hooked_bundle_link2, (void **)&orig_bundle_link2);
-            }
-        }
-    }
+    _dyld_register_func_for_add_image(on_image_added);
+    hook_commcenter_sites();
 }

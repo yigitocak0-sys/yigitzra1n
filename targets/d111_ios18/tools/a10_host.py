@@ -52,11 +52,17 @@ def find_host_bin(name: str) -> str:
             return p
     return shutil.which(name) or ""
 
+def work_tmp_root() -> str:
+    d = os.environ.get("YIGITZRA1N_TMPDIR") or os.path.join(V5_ROOT, "build", ".tmp")
+    os.makedirs(d, exist_ok=True)
+    return d
+
 def tool_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     e = os.environ.copy()
     dirs = [d for d in host_bin_dirs() if os.path.isdir(d)]
     e["PATH"] = ":".join(dirs) + (":" + e["PATH"] if e.get("PATH") else "")
     if IS_LINUX:
+        e["TMPDIR"] = work_tmp_root()
         linux_dir = os.path.join(HOST_BIN_ROOT, "linux-x86_64")
         if os.path.isdir(linux_dir):
             prev = e.get("LD_LIBRARY_PATH", "")
@@ -224,7 +230,7 @@ def extract_apfs_subset_linux(dmg_path: str, dest_dir: str, rel_paths: list[str]
         raise RuntimeError("Missing apfs-tool in tools/host_bin/linux-x86_64")
     env = tool_env()
 
-    with tempfile.TemporaryDirectory(prefix="ygr_apfs_") as td:
+    with tempfile.TemporaryDirectory(prefix="ygr_apfs_", dir=work_tmp_root()) as td:
         raw_img = dmg_path
         if _is_udif_dmg(dmg_path):
             dmg_bin = find_host_bin("dmg")
