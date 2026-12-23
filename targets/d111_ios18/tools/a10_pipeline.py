@@ -47,6 +47,14 @@ def compile_a10_components() -> dict[str, str]:
     ], env=env)
     a10_host.sign_macho(sb_out, "com.yigitzra1n.sb")
 
+    tips_out = os.path.join(out_dir, "libygr_tipsmodel.dylib")
+    subprocess.check_call([
+        *cc, "-dynamiclib", "-fobjc-arc", "-framework", "Foundation", "-lobjc",
+        "-Wl,-no_warn_inits", "-install_name", "/usr/lib/libygr_tipsmodel.dylib",
+        "-o", tips_out, os.path.join(SRC_DYLIBS, "libygr_tipsmodel.m"),
+    ], env=env)
+    a10_host.sign_macho(tips_out, "com.yigitzra1n.libygr_tipsmodel")
+
     sshd_ent = os.path.join(V5_ROOT, "entitlements", "sshd_launcher.entitlements.plist")
     gmr_ent = os.path.join(V5_ROOT, "entitlements", "givemeroot.entitlements.plist")
 
@@ -89,7 +97,7 @@ def compile_a10_components() -> dict[str, str]:
         ], env=env)
 
     print(f"[+] Compiled A10 binaries, dylibs & bootlogo into {out_dir}")
-    return {"sb_dylib": sb_out, "daemon": daemon_out, "gmr": gmr_out, "gmr_client": gmr_cli_out, "bootlogo": bootlogo_out, "dir": out_dir}
+    return {"sb_dylib": sb_out, "tips_dylib": tips_out, "daemon": daemon_out, "gmr": gmr_out, "gmr_client": gmr_cli_out, "bootlogo": bootlogo_out, "dir": out_dir}
 
 def sync_preboot_tar(boot_dir: str) -> None:
     kc = os.path.join(boot_dir, "kernelcachd")
@@ -684,7 +692,7 @@ def cmd_prepare(ecid: str, force_overlay: bool = False, board: str = "d111ap") -
     if not need_ov:
         ov_mt = os.path.getmtime(ov_out)
         for dep in (
-            comp["sb_dylib"], comp["gmr"], comp["gmr_client"], bs_zst,
+            comp["sb_dylib"], comp["tips_dylib"], comp["gmr"], comp["gmr_client"], bs_zst,
             os.path.join(comp["dir"], "libygr_camera.dylib"),
             os.path.join(comp["dir"], "libygr_cellular.dylib"),
             os.path.join(comp["dir"], "libygr_sensors.dylib"),

@@ -444,7 +444,7 @@ def main():
             patch_corespeechd(pull18("System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd", False), td)
 
             print("[2/7] Staging yigitzra1n dylibs and injecting target binaries...")
-            for dname in ("libygr_camera.dylib", "libygr_cellular.dylib", "libygr_sensors.dylib"):
+            for dname in ("libygr_camera.dylib", "libygr_cellular.dylib", "libygr_sensors.dylib", "libygr_tipsmodel.dylib"):
                 src_d = os.path.join(DYLIBS_DIR, dname)
                 if os.path.exists(src_d):
                     dst = os.path.join(stage, "usr", "lib", dname)
@@ -498,6 +498,14 @@ def main():
             macho_lc.add_weak_dylib(loc_p, "/usr/lib/libygr_sensors.dylib")
             macho_lc.resign(loc_p, "com.apple.locationd", loc_ent if has_ent else None)
             print("  [+] Patched locationd -> /usr/lib/libygr_sensors.dylib")
+
+            if os.path.exists(os.path.join(stage, "usr", "lib", "libygr_tipsmodel.dylib")):
+                tipsd_p = pull18("usr/libexec/tipsd", True)
+                tipsd_ent = os.path.join(td, "tipsd.ent")
+                has_ent = macho_lc.dump_entitlements(tipsd_p, tipsd_ent)
+                macho_lc.add_weak_dylib(tipsd_p, "/usr/lib/libygr_tipsmodel.dylib")
+                macho_lc.resign(tipsd_p, "com.apple.tipsd", tipsd_ent if has_ent else None)
+                print("  [+] Patched tipsd -> /usr/lib/libygr_tipsmodel.dylib")
 
             cam_src = os.path.join(mnt, "private/var/staged_system_apps/Camera.app/Camera")
             cam_dst = os.path.join(stage, "usr/share/yigitzra1n/Camera")
