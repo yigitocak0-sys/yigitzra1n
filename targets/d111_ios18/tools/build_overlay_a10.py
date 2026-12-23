@@ -812,7 +812,7 @@ def main():
             os.makedirs(ygr_root, exist_ok=True)
             shutil.copy2(ssh_pub, os.path.join(ygr_root, "authorized_keys"))
             os.chmod(os.path.join(ygr_root, "authorized_keys"), 0o644)
-            open(os.path.join(stage, "yigitzra1n", "version"), "w").write(f"yigitzra1n-v5.0.0-{MODEL_DIR.lower()}-18.7.12\n")
+            open(os.path.join(stage, "yigitzra1n", "version"), "w").write(f"yigitzra1n-v5.0.1-{MODEL_DIR.lower()}-18.7.12\n")
 
             bin_sh = os.path.join(stage, "bin", "sh")
             os.makedirs(os.path.dirname(bin_sh), exist_ok=True)

@@ -116,7 +116,7 @@ def sync_preboot_tar(boot_dir: str) -> None:
 
 def print_banner(title: str) -> None:
     ver_p = os.path.join(V5_ROOT, "VERSION")
-    ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.0.0"
+    ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.0.1"
     print("")
     print("======================================================================")
     print(f"  yigitzra1n v{ver} :: {title}")
@@ -156,7 +156,7 @@ def board_meta(board: str) -> dict[str, str]:
 def cmd_doctor(board: str = "d111ap") -> int:
     bm = board_meta(board)
     print_banner(f"Doctor — {bm['name']} ({bm['board_upper']} · iOS 18.7.12)")
-    missing = 0
+    missing_tools = []
     tools = (
         ("irecovery", "iproxy", "idevice_id", "openra1n", "img4", "iBootpatch2", "ipsw", "clang", "codesign")
         if a10_host.IS_MACOS
@@ -169,13 +169,13 @@ def cmd_doctor(board: str = "d111ap") -> int:
     for t in tools:
         p = find_host_bin(t)
         if not p:
-            missing += 1
+            missing_tools.append(t)
         print(f"  [{'OK' if p else 'MISSING':7s}] {t:22s} -> {p or 'not found'}")
     if a10_host.IS_LINUX:
         lzvn_p = os.path.join(HOST_BIN, "linux-x86_64", "liblzvn.so")
         has_lzvn = os.path.isfile(lzvn_p)
         if not has_lzvn:
-            missing += 1
+            missing_tools.append("liblzvn.so")
         print(f"  [{'OK' if has_lzvn else 'MISSING':7s}] {'liblzvn.so':22s} -> {lzvn_p if has_lzvn else 'not found'}")
         has_mux = os.path.exists("/var/run/usbmuxd")
         if not has_mux and sys.stdin.isatty():
@@ -219,7 +219,10 @@ def cmd_doctor(board: str = "d111ap") -> int:
                     subprocess.run(["sudo", "udevadm", "trigger"], check=False)
                     has_udev = True
         print(f"  [{'OK' if has_udev else 'WARN':7s}] {'udev 05ac:4141':22s} -> {'configured' if has_udev else 'missing (needed for non-root DFU/PongoOS)'}")
-    return 1 if missing else 0
+    if missing_tools:
+        sys.stderr.write(f"[!] Doctor missing tools: {', '.join(missing_tools)}\n")
+        return 1
+    return 0
 
 def normalize_ecid(raw: str) -> str:
     s = (raw or "").strip()
@@ -325,7 +328,7 @@ def _curl_download(url: str, dst: str, executable: bool = False) -> None:
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     part = dst + ".part"
     print(f"  [GET] {os.path.basename(dst)}...", flush=True)
-    subprocess.check_call(["curl", "-fSL", "--retry", "5", "--retry-delay", "1", "-o", part, url])
+    subprocess.check_call(["curl", "-fsSL", "--retry", "5", "--retry-delay", "1", "-o", part, url])
     if executable:
         os.chmod(part, 0o755)
     if a10_host.IS_MACOS:
@@ -352,7 +355,7 @@ def ensure_linux_ipsw_cli(bin_dir: str) -> None:
     )
     with tempfile.TemporaryDirectory() as td:
         tgz = os.path.join(td, "ipsw.tar.gz")
-        subprocess.check_call(["curl", "-fSL", "--retry", "5", "--retry-delay", "1", "-o", tgz, dl_url])
+        subprocess.check_call(["curl", "-fsSL", "--retry", "5", "--retry-delay", "1", "-o", tgz, dl_url])
         subprocess.check_call(["tar", "-xzf", tgz, "-C", td, "ipsw"])
         os.makedirs(bin_dir, exist_ok=True)
         shutil.move(os.path.join(td, "ipsw"), dst)
@@ -531,7 +534,10 @@ def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str =
     img18 = os.path.join(deps_dir, "18images")
     im4m = os.path.join(boot_dir, "im4m")
     if not (os.path.isfile(im4m) and os.path.getsize(im4m) > 1000):
-        fetch_im4m_tss(os.path.join(raw, bm["manifest"]), ecid, im4m, board=board)
+        bm15_path = os.path.join(raw, bm["manifest"])
+        if not os.path.isfile(bm15_path):
+            raise SystemExit(f"[!] Missing prepared iOS 15.8.8 manifest ({bm15_path}). Run 'prepare' first.")
+        fetch_im4m_tss(bm15_path, ecid, im4m, board=board)
 
     img4_env = a10_host.tool_env()
     llb_img4 = os.path.join(boot_dir, "llb.img4")
