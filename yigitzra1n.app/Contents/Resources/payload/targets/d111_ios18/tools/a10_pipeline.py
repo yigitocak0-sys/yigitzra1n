@@ -117,7 +117,7 @@ def sync_preboot_tar(boot_dir: str) -> None:
 
 def print_banner(title: str) -> None:
     ver_p = os.path.join(V5_ROOT, "VERSION")
-    ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.0.4"
+    ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.0.5"
     print("")
     print("======================================================================")
     print(f"  yigitzra1n v{ver} :: {title}")

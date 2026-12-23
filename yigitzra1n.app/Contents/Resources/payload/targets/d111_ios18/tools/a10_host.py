@@ -129,22 +129,69 @@ def sign_macho(path: str, ident: str, ent_plist: str | None = None, der: bool = 
     cmd = [ldid, "-Cadhoc", f"-I{ident}", f"-S{ent_plist}" if has_ent else "-S", "-Hsha256", path]
     subprocess.check_call(cmd, env=tool_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+def _extract_macho_xml_entitlements(bin_path: str) -> bytes:
+    import struct
+    raw = open(bin_path, "rb").read()
+    if len(raw) < 32 or struct.unpack_from("<I", raw, 0)[0] != 0xFEEDFACF:
+        return b""
+    ncmds = struct.unpack_from("<I", raw, 16)[0]
+    off = 32
+    cs_off = cs_sz = 0
+    for _ in range(ncmds):
+        if off + 8 > len(raw):
+            break
+        cmd, cmdsize = struct.unpack_from("<2I", raw, off)
+        if cmd == 0x1D and cmdsize >= 16:
+            cs_off, cs_sz = struct.unpack_from("<2I", raw, off + 8)
+            break
+        off += cmdsize
+    if cs_off == 0 or cs_off + 12 > len(raw):
+        return b""
+    sb = raw[cs_off : cs_off + cs_sz]
+    if len(sb) < 12 or struct.unpack_from(">I", sb, 0)[0] != 0xFADE0CC0:
+        return b""
+    count = struct.unpack_from(">I", sb, 8)[0]
+    for i in range(count):
+        if 12 + (i + 1) * 8 > len(sb):
+            break
+        stype, boff = struct.unpack_from(">2I", sb, 12 + i * 8)
+        if stype == 5 and boff + 8 <= len(sb):
+            bmagic, blen = struct.unpack_from(">2I", sb, boff)
+            if bmagic == 0xFADE7171 and blen > 8 and boff + blen <= len(sb):
+                return sb[boff + 8 : boff + blen].rstrip(b"\x00")
+    return b""
+
 def dump_entitlements_macho(bin_path: str, out_plist: str) -> bool:
+    import plistlib
+    candidates = []
+    direct = _extract_macho_xml_entitlements(bin_path)
+    if direct:
+        candidates.append(direct)
     if IS_MACOS:
         r = subprocess.run(["codesign", "-d", "--entitlements", "-", "--xml", bin_path], capture_output=True)
-        data = r.stdout
+        if r.stdout:
+            candidates.append(r.stdout)
     else:
         ldid = find_host_bin("ldid")
         if not ldid:
             raise RuntimeError("Missing ldid in tools/host_bin/linux-x86_64")
         r = subprocess.run([ldid, "-e", bin_path], capture_output=True, env=tool_env())
-        data = r.stdout if r.returncode == 0 else b""
-    idx = data.find(b"<?xml")
-    if idx < 0:
-        idx = data.find(b"<plist")
-    if idx >= 0:
+        if r.returncode == 0 and r.stdout:
+            candidates.append(r.stdout)
+    for data in candidates:
+        idx = data.find(b"<?xml")
+        if idx < 0:
+            idx = data.find(b"<plist")
+        if idx < 0:
+            continue
+        end = data.find(b"</plist>", idx)
+        xml_bytes = (data[idx : end + len(b"</plist>")] + b"\n") if end >= 0 else data[idx:]
+        try:
+            plistlib.loads(xml_bytes)
+        except Exception:
+            continue
         with open(out_plist, "wb") as f:
-            f.write(data[idx:])
+            f.write(xml_bytes)
         return True
     return False
 
