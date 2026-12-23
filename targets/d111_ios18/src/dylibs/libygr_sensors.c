@@ -173,7 +173,7 @@ static void patch_spu_vtable(void) {
     if (!h) h = dlopen("/System/Library/PrivateFrameworks/AppleSPULib.framework/AppleSPULib", RTLD_LAZY);
     void **vt = (void **)dlsym(h ? h : RTLD_DEFAULT, "_ZN22AppleSPUHIDDriverClass7vtbl_v1E");
     if (!vt) return;
-    void **slot = &vt[0x50 / sizeof(void *)];
+    void **slot = &vt[0xc0 / sizeof(void *)];
     orig_spu_send = (spu_send_fn)(*slot);
     if (!orig_spu_send) return;
     uintptr_t pg = (uintptr_t)slot & ~(uintptr_t)0x3fff;

@@ -444,7 +444,7 @@ def main():
             patch_corespeechd(pull18("System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd", False), td)
 
             print("[2/7] Staging yigitzra1n dylibs and injecting target binaries...")
-            for dname in ("libygr_camera.dylib", "libygr_cellular.dylib", "libygr_sensors.dylib", "libygr_tipsmodel.dylib"):
+            for dname in ("libygr_camera.dylib", "libygr_cellular.dylib", "libygr_sensors.dylib", "libygr_tipsmodel.dylib", "libygr_audiofix.dylib"):
                 src_d = os.path.join(DYLIBS_DIR, dname)
                 if os.path.exists(src_d):
                     dst = os.path.join(stage, "usr", "lib", dname)
@@ -506,6 +506,14 @@ def main():
                 macho_lc.add_weak_dylib(tipsd_p, "/usr/lib/libygr_tipsmodel.dylib")
                 macho_lc.resign(tipsd_p, "com.apple.tipsd", tipsd_ent if has_ent else None)
                 print("  [+] Patched tipsd -> /usr/lib/libygr_tipsmodel.dylib")
+
+            if os.path.exists(os.path.join(stage, "usr", "lib", "libygr_audiofix.dylib")):
+                amx_p = pull18("usr/libexec/audiomxd", True)
+                amx_ent = os.path.join(td, "amx.ent")
+                has_ent = macho_lc.dump_entitlements(amx_p, amx_ent)
+                macho_lc.add_weak_dylib(amx_p, "/usr/lib/libygr_audiofix.dylib")
+                macho_lc.resign(amx_p, "com.apple.audiomxd", amx_ent if has_ent else None)
+                print("  [+] Patched audiomxd -> /usr/lib/libygr_audiofix.dylib")
 
             cam_src = os.path.join(mnt, "private/var/staged_system_apps/Camera.app/Camera")
             cam_dst = os.path.join(stage, "usr/share/yigitzra1n/Camera")
@@ -812,7 +820,26 @@ def main():
             os.makedirs(ygr_root, exist_ok=True)
             shutil.copy2(ssh_pub, os.path.join(ygr_root, "authorized_keys"))
             os.chmod(os.path.join(ygr_root, "authorized_keys"), 0o644)
-            open(os.path.join(stage, "yigitzra1n", "version"), "w").write(f"yigitzra1n-v5.0.1-{MODEL_DIR.lower()}-18.7.12\n")
+            ver_p = os.path.join(V5_ROOT, "VERSION")
+            ygr_ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.0.2"
+            open(os.path.join(stage, "yigitzra1n", "version"), "w").write(f"yigitzra1n-v{ygr_ver}-{MODEL_DIR.lower()}-18.7.12\n")
+            os.makedirs(os.path.join(stage, "usr", "local", "share", "yigitzra1n"), exist_ok=True)
+            import json as _json
+            _patches_manifest = {
+                "schema": 1,
+                "target": "a10_ios18",
+                "yigitzra1n_version": ygr_ver,
+                "patches": {
+                    "a10_tips_fix": {"version": "1.0.0"},
+                    "a10_sensors_fix": {"version": "1.1.0"},
+                    "a10_audio_fix": {"version": "1.0.0"},
+                    "a10_sb_tweak": {"version": ygr_ver},
+                    "a10_gmr_launcher": {"version": "1.1.0"},
+                },
+            }
+            open(os.path.join(stage, "usr", "local", "share", "yigitzra1n", "patches.json"), "w").write(
+                _json.dumps(_patches_manifest, indent=2) + "\n"
+            )
 
             bin_sh = os.path.join(stage, "bin", "sh")
             os.makedirs(os.path.dirname(bin_sh), exist_ok=True)

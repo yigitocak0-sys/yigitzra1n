@@ -283,6 +283,14 @@ static int run_tool(NSString *path, NSArray<NSString *> *args) {
     return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
 }
 
+static int run_killall_names(NSArray<NSString *> *names) {
+    NSString *ka = resolve_tool_path(@"killall");
+    if (!ka.length || names.count == 0) return -1;
+    NSMutableArray<NSString *> *args = [NSMutableArray arrayWithObject:@"-9"];
+    [args addObjectsFromArray:names];
+    return run_tool(ka, args);
+}
+
 static void ensure_rootfs_rw(void) {
     if (access("/Applications", W_OK) != 0) {
         run_tool(@"/sbin/mount", @[@"-u", @"-w", @"/"]);
@@ -831,6 +839,40 @@ static NSInteger compare_dot_versions(NSString *a, NSString *b);
 static NSDictionary *read_installed_patches(void) {
     if (is_a10_ios18_host()) {
         NSMutableDictionary *a10Out = [NSMutableDictionary dictionary];
+        NSData *d = [NSData dataWithContentsOfFile:@"/usr/local/share/yigitzra1n/patches.json"];
+        if (d) {
+            id obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+            NSDictionary *patches = [obj isKindOfClass:[NSDictionary class]] ? obj[@"patches"] : nil;
+            if ([patches isKindOfClass:[NSDictionary class]]) {
+                for (NSString *k in patches) {
+                    id v = patches[k];
+                    if ([v isKindOfClass:[NSDictionary class]] && [v[@"version"] isKindOfClass:[NSString class]]) {
+                        a10Out[k] = v[@"version"];
+                    } else if ([v isKindOfClass:[NSString class]]) {
+                        a10Out[k] = v;
+                    }
+                }
+            }
+        }
+        if (a10Out[@"a10_tips_fix"] &&
+            (access("/usr/lib/libygr_tipsmodel.dylib", F_OK) != 0 ||
+             !file_contains_ascii(@"/usr/libexec/tipsd", "libygr_tipsmodel.dylib"))) {
+            [a10Out removeObjectForKey:@"a10_tips_fix"];
+        }
+        if (a10Out[@"a10_audio_fix"] &&
+            (access("/usr/lib/libygr_audiofix.dylib", F_OK) != 0 ||
+             !file_contains_ascii(@"/usr/libexec/audiomxd", "libygr_audiofix.dylib"))) {
+            [a10Out removeObjectForKey:@"a10_audio_fix"];
+        }
+        if (a10Out[@"a10_sensors_fix"] && access("/usr/lib/libygr_sensors.dylib", F_OK) != 0) {
+            [a10Out removeObjectForKey:@"a10_sensors_fix"];
+        }
+        if (a10Out[@"a10_sb_tweak"] && access("/usr/lib/libyigitzra1n_sb.dylib", F_OK) != 0) {
+            [a10Out removeObjectForKey:@"a10_sb_tweak"];
+        }
+        if (a10Out[@"a10_gmr_launcher"] && access("/usr/local/libexec/ios16_sshd_launcher", F_OK) != 0) {
+            [a10Out removeObjectForKey:@"a10_gmr_launcher"];
+        }
         NSArray<NSString *> *legacyN71Ids = @[
             @"sn2400_charger", @"sshd_launcher", @"sb_tweak", @"photos_poster_fix",
             @"notes_fix", @"thermal_relief", @"sileo_dpkg_krw0", @"bbvoice_fix",
@@ -2557,6 +2599,54 @@ static BOOL inject_weak_dylib_and_adhoc_sign(NSString *binPath,
     return YES;
 }
 
+static BOOL patch_a10_tipsd_binary(NSString **errOut) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *tipsdBin = @"/usr/libexec/tipsd";
+    NSString *pErr = nil;
+    if (!inject_weak_dylib_and_adhoc_sign(tipsdBin, @"/usr/lib/libygr_tipsmodel.dylib", @"com.apple.tipsd", @"/usr/local/share/backups/tipsd.orig", &pErr)) {
+        if (errOut) *errOut = pErr ?: @"Failed patching tipsd";
+        return NO;
+    }
+    NSMutableArray<NSString *> *appTargets = [NSMutableArray array];
+    if ([fm fileExistsAtPath:@"/Applications/Tips.app/Tips"]) {
+        [appTargets addObject:@"/Applications/Tips.app/Tips"];
+    }
+    NSString *appsRoot = @"/private/var/containers/Bundle/Application";
+    for (NSString *uuid in ([fm contentsOfDirectoryAtPath:appsRoot error:nil] ?: @[])) {
+        NSString *cand = [[appsRoot stringByAppendingPathComponent:uuid] stringByAppendingPathComponent:@"Tips.app/Tips"];
+        if ([fm fileExistsAtPath:cand]) {
+            [appTargets addObject:cand];
+        }
+    }
+    for (NSString *binPath in appTargets) {
+        NSString *bak = [binPath hasPrefix:@"/Applications/"]
+            ? @"/usr/local/share/backups/Tips.orig"
+            : @"/usr/local/share/backups/Tips.container.orig";
+        NSString *appErr = nil;
+        if (!inject_weak_dylib_and_adhoc_sign(binPath, @"/usr/lib/libygr_tipsmodel.dylib", @"com.apple.tips", bak, &appErr)) {
+            if (errOut) *errOut = appErr ?: @"Failed patching Tips.app";
+            return NO;
+        }
+    }
+    NSString *cacheDir = @"/private/var/mobile/Library/Caches/com.apple.tipsd";
+    for (NSString *item in ([fm contentsOfDirectoryAtPath:cacheDir error:nil] ?: @[])) {
+        [fm removeItemAtPath:[cacheDir stringByAppendingPathComponent:item] error:nil];
+    }
+    run_killall_names(@[@"Tips", @"tipsd"]);
+    return YES;
+}
+
+static BOOL patch_a10_audiomxd_binary(NSString **errOut) {
+    NSString *bin = @"/usr/libexec/audiomxd";
+    NSString *pErr = nil;
+    if (!inject_weak_dylib_and_adhoc_sign(bin, @"/usr/lib/libygr_audiofix.dylib", @"com.apple.audiomxd", @"/usr/local/share/backups/audiomxd.orig", &pErr)) {
+        if (errOut) *errOut = pErr ?: @"Failed patching audiomxd";
+        return NO;
+    }
+    run_killall_names(@[@"audiomxd"]);
+    return YES;
+}
+
 static BOOL patch_all_mobile_notes_binaries(NSString **errOut) {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSMutableArray<NSString *> *targets = [NSMutableArray array];
@@ -3591,6 +3681,7 @@ static void save_installed_patches_updates(NSDictionary<NSString *, NSString *> 
     }
     NSString *nowIso = utc_now_iso_str();
     root[@"schema"] = @1;
+    if (is_a10_ios18_host()) root[@"target"] = @"a10_ios18";
     if (toolVer.length) root[@"yigitzra1n_version"] = toolVer;
     root[@"updated_at"] = nowIso;
     NSMutableDictionary *pmap = [root[@"patches"] isKindOfClass:[NSMutableDictionary class]]
@@ -3613,16 +3704,7 @@ static void save_installed_patches_updates(NSDictionary<NSString *, NSString *> 
 }
 
 static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSString *filterId) {
-    if (is_a10_ios18_host()) {
-        print_json(@{
-            @"ok": @YES,
-            @"applied": @[],
-            @"needs_respring": @NO,
-            @"needs_reboot": @NO,
-            @"installed_patches": read_installed_patches()
-        });
-        return 0;
-    }
+    BOOL isA10 = is_a10_ios18_host();
     if (expectedSha.length == 64) {
         NSString *got = sha256_file_hex(zipPath);
         if (!got || ![got.lowercaseString isEqualToString:expectedSha.lowercaseString]) {
@@ -3649,6 +3731,17 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
     if (![mObj isKindOfClass:[NSDictionary class]] || ![mObj[@"patches"] isKindOfClass:[NSArray class]]) {
         [fm removeItemAtPath:tmpDir error:nil];
         print_json(@{@"ok": @NO, @"error": @"Invalid OTA manifest.json"});
+        return 1;
+    }
+    NSString *manifestTarget = [mObj[@"target"] isKindOfClass:[NSString class]] ? mObj[@"target"] : @"a9_ios16";
+    if (isA10 && ![manifestTarget isEqualToString:@"a10_ios18"]) {
+        [fm removeItemAtPath:tmpDir error:nil];
+        print_json(@{@"ok": @NO, @"error": @"OTA archive is not built for A10 iOS 18"});
+        return 1;
+    }
+    if (!isA10 && [manifestTarget isEqualToString:@"a10_ios18"]) {
+        [fm removeItemAtPath:tmpDir error:nil];
+        print_json(@{@"ok": @NO, @"error": @"OTA archive is built for A10 iOS 18, not iPhone 6s"});
         return 1;
     }
 
@@ -3796,7 +3889,23 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
             } else if ([act isEqualToString:@"fix_jb_apps"]) {
                 fix_jb_apps_and_tweaks(NO);
             } else if ([act isEqualToString:@"reload_healthd"]) {
-                run_tool(@"/var/jb/usr/bin/killall", @[@"-9", @"Health", @"healthappd", @"healthd"]);
+                run_killall_names(@[@"Health", @"healthappd", @"healthd"]);
+            } else if ([act isEqualToString:@"patch_a10_tipsd"]) {
+                NSString *tErr = nil;
+                if (!patch_a10_tipsd_binary(&tErr)) {
+                    [fm removeItemAtPath:tmpDir error:nil];
+                    print_json(@{@"ok": @NO, @"error": tErr ?: @"Failed patching tipsd"});
+                    return 1;
+                }
+            } else if ([act isEqualToString:@"patch_a10_audiomxd"]) {
+                NSString *aErr = nil;
+                if (!patch_a10_audiomxd_binary(&aErr)) {
+                    [fm removeItemAtPath:tmpDir error:nil];
+                    print_json(@{@"ok": @NO, @"error": aErr ?: @"Failed patching audiomxd"});
+                    return 1;
+                }
+            } else if ([act isEqualToString:@"restart_locationd"]) {
+                run_killall_names(@[@"locationd"]);
             } else if ([act isEqualToString:@"respring"]) {
                 needsRespring = YES;
             } else {
@@ -3819,7 +3928,9 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
         save_installed_patches_updates(manifestUpdates, toolVer);
     }
     [fm removeItemAtPath:tmpDir error:nil];
-    sync();
+    if (!isA10) {
+        sync();
+    }
 
     print_json(@{
         @"ok": @YES,
@@ -3845,7 +3956,7 @@ static int cmd_relaunch(void) {
             if (dn > 2) close(dn);
         }
         usleep(300000);
-        run_tool(@"/var/jb/usr/bin/killall", @[@"-9", @"yigitzra1n"]);
+        run_killall_names(@[@"yigitzra1n"]);
         usleep(350000);
         if (access("/var/jb/usr/bin/uiopen", X_OK) == 0) {
             run_tool(@"/var/jb/usr/bin/uiopen", @[@"--bundleid", @"com.yigitzra1n.app"]);

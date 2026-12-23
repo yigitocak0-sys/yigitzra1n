@@ -294,7 +294,14 @@ def install_a10(build_dir: str, boot_dir: str, overlay_tar: str, iproxy_bin: str
         vol_re = re.compile(rf"^{re.escape(dev_prefix)}(\d+)$")
         before = sorted(d for d in cli.listdir("/dev") if vol_re.match(d))
         print(f"[2/7] Creating fresh YGRoot18 APFS volume on {c_dev}...", flush=True)
-        cli.exec(["/sbin/newfs_apfs", "-A", "-D", "-o", "role=r", "-v", "YGRoot18", c_dev], timeout=120.0)
+        rc_mk, out_mk = cli.exec(["/sbin/newfs_apfs", "-A", "-D", "-o", "role=r", "-v", "YGRoot18", c_dev], timeout=120.0, check=False)
+        if rc_mk != 0:
+            if rc_mk == 73 or "File exists" in out_mk:
+                raise SystemExit(
+                    f"[!] An existing APFS system/recovery volume already exists on {c_dev} (slices={before}). "
+                    "Restore clean stock iOS 15.8.8 in Finder/iTunes before running Install."
+                )
+            raise RuntimeError(f"EXEC /sbin/newfs_apfs -A -D -o role=r -v YGRoot18 {c_dev} failed ({rc_mk}):\n{out_mk}")
         time.sleep(2.0)
         after = sorted(d for d in cli.listdir("/dev") if vol_re.match(d))
         created = [d for d in after if d not in before]

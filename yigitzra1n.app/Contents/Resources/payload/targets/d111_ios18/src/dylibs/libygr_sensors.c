@@ -109,22 +109,61 @@ static const Interpose kInterposes[] = {
 
 typedef int (*spu_send_fn)(void *self, uint32_t cmd, void *in_buf, uint32_t in_len, void *out_buf, uint32_t *out_len);
 static spu_send_fn orig_spu_send = NULL;
-static uint32_t g_fitlen[256];
+
+typedef struct {
+    uint32_t cmd;
+    uint32_t orig_len;
+    int32_t fit_len;
+    uint32_t used;
+} SpuCacheEntry;
+
+static SpuCacheEntry g_spu_cache[64];
+
+static int32_t spu_cache_lookup(uint32_t cmd, uint32_t orig_len) {
+    for (int i = 0; i < 64; i++) {
+        if (g_spu_cache[i].used && g_spu_cache[i].cmd == cmd && g_spu_cache[i].orig_len == orig_len) {
+            return g_spu_cache[i].fit_len;
+        }
+    }
+    return 0;
+}
+
+static void spu_cache_store(uint32_t cmd, uint32_t orig_len, int32_t fit_len) {
+    for (int i = 0; i < 64; i++) {
+        if (!g_spu_cache[i].used || (g_spu_cache[i].cmd == cmd && g_spu_cache[i].orig_len == orig_len)) {
+            g_spu_cache[i].cmd = cmd;
+            g_spu_cache[i].orig_len = orig_len;
+            g_spu_cache[i].fit_len = fit_len;
+            g_spu_cache[i].used = 1;
+            return;
+        }
+    }
+}
 
 static int my_spu_send(void *self, uint32_t cmd, void *in_buf, uint32_t in_len, void *out_buf, uint32_t *out_len) {
-    if (cmd < 256 && g_fitlen[cmd] && g_fitlen[cmd] < in_len) {
-        in_len = g_fitlen[cmd];
+    if (in_len <= 4096) {
+        int32_t cached = spu_cache_lookup(cmd, in_len);
+        if (cached > 0) {
+            return orig_spu_send(self, cmd, in_buf, (uint32_t)cached, out_buf, out_len);
+        }
+        if (cached < 0) {
+            return (int)0xe00002c7;
+        }
     }
     int r = orig_spu_send(self, cmd, in_buf, in_len, out_buf, out_len);
-    if (r == (int)0xe00002c7 && in_len > 1) {
+    if (r == (int)0xe00002c7 && in_len > 1 && in_len <= 4096) {
         for (uint32_t l = in_len - 1; l >= 1; l--) {
             int r2 = orig_spu_send(self, cmd, in_buf, l, out_buf, out_len);
             if (r2 == 0) {
-                if (cmd < 256) g_fitlen[cmd] = l;
+                spu_cache_store(cmd, in_len, (int32_t)l);
                 return 0;
             }
-            if (r2 != (int)0xe00002c7) return r2;
+            if (r2 != (int)0xe00002c7) {
+                spu_cache_store(cmd, in_len, -1);
+                return r2;
+            }
         }
+        spu_cache_store(cmd, in_len, -1);
     }
     return r;
 }
@@ -134,7 +173,7 @@ static void patch_spu_vtable(void) {
     if (!h) h = dlopen("/System/Library/PrivateFrameworks/AppleSPULib.framework/AppleSPULib", RTLD_LAZY);
     void **vt = (void **)dlsym(h ? h : RTLD_DEFAULT, "_ZN22AppleSPUHIDDriverClass7vtbl_v1E");
     if (!vt) return;
-    void **slot = &vt[0x50 / sizeof(void *)];
+    void **slot = &vt[0xc0 / sizeof(void *)];
     orig_spu_send = (spu_send_fn)(*slot);
     if (!orig_spu_send) return;
     uintptr_t pg = (uintptr_t)slot & ~(uintptr_t)0x3fff;

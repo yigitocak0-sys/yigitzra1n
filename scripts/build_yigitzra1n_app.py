@@ -246,11 +246,11 @@ def main() -> None:
         os.chmod(app_bin, 0o755)
         subprocess.run(["xattr", "-cr", str(stage_app)], check=False)
         subprocess.run(
-            ["codesign", "-f", "-s", "-", "--pagesize", "4096", "--entitlements", str(ent_path), str(helper_bin)],
+            ["codesign", "-f", "-s", "-", "--pagesize", "4096", "--generate-entitlement-der", "--entitlements", str(ent_path), str(helper_bin)],
             check=True,
         )
         subprocess.run(
-            ["codesign", "-f", "-s", "-", "--pagesize", "4096", "--entitlements", str(ent_path), str(stage_app)],
+            ["codesign", "-f", "-s", "-", "--pagesize", "4096", "--generate-entitlement-der", "--entitlements", str(ent_path), str(stage_app)],
             check=True,
         )
 
@@ -311,7 +311,7 @@ def main() -> None:
             env=build_env,
         )
         subprocess.run(
-            ["codesign", "-f", "-s", "-", "--pagesize", "4096", "--entitlements", str(root / "entitlements/sshd_launcher.entitlements.plist"), str(launcher_stage)],
+            ["codesign", "-f", "-s", "-", "--pagesize", "4096", "--generate-entitlement-der", "--entitlements", str(root / "entitlements/sshd_launcher.entitlements.plist"), str(launcher_stage)],
             check=True,
         )
         launcher_bin = root / "build/bin/ios16_sshd_launcher"

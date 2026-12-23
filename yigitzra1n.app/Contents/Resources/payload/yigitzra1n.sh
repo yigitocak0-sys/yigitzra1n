@@ -874,7 +874,10 @@ maybe_enter_recovery_from_ios() {
   echo "  [*] Booted iOS detected ($udid) — entering Recovery mode..."
   local entered=0 er_err=""
   for er_bin in "${er_cands[@]}"; do
-    er_err="$("$er_bin" "$udid" 2>&1)" && { entered=1; break; }
+    if er_err="$("$er_bin" "$udid" 2>&1)"; then
+      entered=1
+      break
+    fi
   done
   if [[ "$entered" -eq 1 ]]; then
     local w

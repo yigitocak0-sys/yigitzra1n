@@ -80,6 +80,7 @@ def compile_a10_components() -> dict[str, str]:
         ("libygr_cellular", ["-Wl,-no_warn_inits"]),
         ("libygr_sensors", ["-framework", "CoreFoundation", "-Wl,-undefined,dynamic_lookup,-not_for_dyld_shared_cache,-no_warn_inits"]),
         ("libygr_camera", ["-Wl,-no_warn_inits"]),
+        ("libygr_audiofix", ["-Wl,-undefined,dynamic_lookup,-not_for_dyld_shared_cache,-no_warn_inits"]),
     ]:
         out_p = os.path.join(out_dir, f"{name}.dylib")
         subprocess.check_call([
@@ -116,7 +117,7 @@ def sync_preboot_tar(boot_dir: str) -> None:
 
 def print_banner(title: str) -> None:
     ver_p = os.path.join(V5_ROOT, "VERSION")
-    ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.0.1"
+    ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.0.2"
     print("")
     print("======================================================================")
     print(f"  yigitzra1n v{ver} :: {title}")
@@ -335,24 +336,36 @@ def _curl_download(url: str, dst: str, executable: bool = False) -> None:
         subprocess.call(["xattr", "-cr", part], stderr=subprocess.DEVNULL)
     os.replace(part, dst)
 
-def ensure_linux_ipsw_cli(bin_dir: str) -> None:
+def ensure_ipsw_cli(bin_dir: str) -> None:
     if find_host_bin("ipsw"):
         return
     dst = os.path.join(bin_dir, "ipsw")
     if os.path.isfile(dst) and os.access(dst, os.X_OK):
         return
-    print("  [GET] ipsw CLI (Linux x86_64)...", flush=True)
+    if a10_host.IS_MACOS:
+        want_subs = ("macOS_universal.tar.gz", f"macOS_{a10_host.HOST_ARCH}.tar.gz")
+        label = "macOS universal"
+    else:
+        want_subs = (f"linux_{a10_host.HOST_ARCH}.tar.gz", "linux_x86_64.tar.gz")
+        label = f"Linux {a10_host.HOST_ARCH}"
+    print(f"  [GET] ipsw CLI ({label})...", flush=True)
     req = urllib.request.Request(
         "https://api.github.com/repos/blacktop/ipsw/releases/latest",
         headers={"User-Agent": "yigitzra1n-v5", "Accept": "application/vnd.github+json"},
     )
     with urllib.request.urlopen(req, timeout=20) as r:
         rel = json.loads(r.read().decode("utf-8"))
-    dl_url = next(
-        a["browser_download_url"]
-        for a in rel.get("assets", [])
-        if a["name"].startswith("ipsw_") and "linux_x86_64.tar.gz" in a["name"] and "extras" not in a["name"]
-    )
+    dl_url = ""
+    for sub in want_subs:
+        for a in rel.get("assets", []):
+            nm = a.get("name", "")
+            if nm.startswith("ipsw_") and sub in nm and "extras" not in nm and "frida" not in nm:
+                dl_url = a["browser_download_url"]
+                break
+        if dl_url:
+            break
+    if not dl_url:
+        raise RuntimeError(f"Could not find ipsw release asset for {label}")
     with tempfile.TemporaryDirectory() as td:
         tgz = os.path.join(td, "ipsw.tar.gz")
         subprocess.check_call(["curl", "-fsSL", "--retry", "5", "--retry-delay", "1", "-o", tgz, dl_url])
@@ -360,6 +373,8 @@ def ensure_linux_ipsw_cli(bin_dir: str) -> None:
         os.makedirs(bin_dir, exist_ok=True)
         shutil.move(os.path.join(td, "ipsw"), dst)
         os.chmod(dst, 0o755)
+        if a10_host.IS_MACOS:
+            subprocess.call(["xattr", "-cr", dst], stderr=subprocess.DEVNULL)
 
 def ensure_a10_boot_tools(deps_dir: str) -> None:
     tools = os.path.join(deps_dir, "boot_tools")
@@ -386,8 +401,7 @@ def ensure_a10_boot_tools(deps_dir: str) -> None:
     ]
     for rel, url, is_exec in downloads:
         _curl_download(url, os.path.join(tools, rel), executable=is_exec)
-    if a10_host.IS_LINUX:
-        ensure_linux_ipsw_cli(bin_dir)
+    ensure_ipsw_cli(bin_dir)
 
 def fetch_im4m_tss(bm15_path: str, ecid_hex: str, out_im4m: str, board: str = "d111ap") -> None:
     if os.path.isfile(out_im4m) and os.path.getsize(out_im4m) > 1000:
@@ -702,6 +716,7 @@ def cmd_prepare(ecid: str, force_overlay: bool = False, board: str = "d111ap") -
             os.path.join(comp["dir"], "libygr_camera.dylib"),
             os.path.join(comp["dir"], "libygr_cellular.dylib"),
             os.path.join(comp["dir"], "libygr_sensors.dylib"),
+            os.path.join(comp["dir"], "libygr_audiofix.dylib"),
             os.path.join(app_out, "yigitzra1n"), os.path.join(app_out, "yigitzra1n-helper"),
             os.path.join(SCRIPT_DIR, "build_overlay_a10.py"),
         ):

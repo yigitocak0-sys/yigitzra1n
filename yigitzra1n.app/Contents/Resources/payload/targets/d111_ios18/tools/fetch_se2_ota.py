@@ -307,6 +307,7 @@ def main():
 
     if proc is not None:
         proc.stdin.close()
+        proc.stdin = None
         _, err = proc.communicate()
         if proc.returncode != 0:
             print(f"  [aa rc={proc.returncode}] {err.decode('utf-8', 'replace')[:300]}", flush=True)

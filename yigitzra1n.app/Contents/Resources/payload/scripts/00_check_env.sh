@@ -585,7 +585,24 @@ ensure_python_venv() {
     echo "[*] Creating Python virtual environment at $VENV_DIR..."
     if ! python3 -m venv "$VENV_DIR" 2>/dev/null; then
       rm -rf "$VENV_DIR" 2>/dev/null || true
-      python3 -m venv --copies "$VENV_DIR"
+      if ! python3 -m venv --copies "$VENV_DIR" 2>/dev/null; then
+        rm -rf "$VENV_DIR" 2>/dev/null || true
+        if python3 -m venv --without-pip "$VENV_DIR" 2>/dev/null; then
+          echo "[*] System ensurepip unavailable; bootstrapping pip into $VENV_DIR..."
+          curl -fsSL "https://bootstrap.pypa.io/get-pip.py" | "$VENV_DIR/bin/python3" - --quiet || {
+            rm -rf "$VENV_DIR" 2>/dev/null || true
+            local py_mm
+            py_mm="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")' 2>/dev/null || echo 3)"
+            echo "[ERROR] Failed creating Python venv. Install venv support first: sudo apt install python3-venv python${py_mm}-venv" >&2
+            exit 1
+          }
+        else
+          local py_mm
+          py_mm="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")' 2>/dev/null || echo 3)"
+          echo "[ERROR] Failed creating Python venv. Install venv support first: sudo apt install python3-venv python${py_mm}-venv" >&2
+          exit 1
+        fi
+      fi
     fi
   fi
   if ! "$VENV_DIR/bin/python3" -c "import pyimg4, capstone, remotezip, requests" >/dev/null 2>&1; then

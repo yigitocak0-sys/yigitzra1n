@@ -121,7 +121,7 @@ def fetch_member(url: str, entries: dict, name: str, dst: str) -> None:
             if not (os.path.exists(part_file) and os.path.getsize(part_file) == expected):
                 for attempt in range(10):
                     cmd = [
-                        "curl", "-fSL", "--speed-limit", "10000", "--speed-time", "30",
+                        "curl", "-fsSL", "--speed-limit", "10000", "--speed-time", "30",
                         "--connect-timeout", "20", "-r", f"{data_off + rel_s}-{data_off + rel_e}",
                         "-o", part_file, url,
                     ]
@@ -155,7 +155,7 @@ def fetch_member(url: str, entries: dict, name: str, dst: str) -> None:
             os.remove(done_log)
     else:
         subprocess.check_call(
-            ["curl", "--http1.1", "-fSL", "--retry", "5", "--retry-delay", "1", "--retry-all-errors", "-r", f"{data_off}-{data_off + csize - 1}", "-o", tmp, url],
+            ["curl", "--http1.1", "-fsSL", "--retry", "5", "--retry-delay", "1", "--retry-all-errors", "-r", f"{data_off}-{data_off + csize - 1}", "-o", tmp, url],
             stderr=subprocess.DEVNULL,
         )
     if method == 0:

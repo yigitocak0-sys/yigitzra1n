@@ -154,6 +154,104 @@ def build_extra_ota_binaries(root: Path, sdk: Path, clang: Path, out_dir: Path) 
     }
 
 
+def build_a10_ota_binaries(root: Path, sdk: Path, clang: Path, out_dir: Path) -> dict[str, Path]:
+    env = os.environ.copy()
+    env.pop("SDKROOT", None)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    src_dylibs = root / "targets/d111_ios18/src/dylibs"
+
+    tips_dylib = out_dir / "libygr_tipsmodel.dylib"
+    print("[+] Building A10 libygr_tipsmodel.dylib (arm64-apple-ios16.0)...")
+    subprocess.run(
+        [
+            str(clang),
+            "-isysroot", str(sdk),
+            "-target", "arm64-apple-ios16.0",
+            "-O2", "-dynamiclib", "-fobjc-arc",
+            "-framework", "Foundation", "-lobjc",
+            "-Wl,-no_warn_inits",
+            "-install_name", "/usr/lib/libygr_tipsmodel.dylib",
+            str(src_dylibs / "libygr_tipsmodel.m"),
+            "-o", str(tips_dylib),
+        ],
+        check=True,
+        env=env,
+    )
+    subprocess.run(["codesign", "-f", "-s", "-", "-i", "com.yigitzra1n.libygr_tipsmodel", "--pagesize", "4096", str(tips_dylib)], check=True)
+    os.chmod(tips_dylib, 0o755)
+
+    sensors_dylib = out_dir / "libygr_sensors.dylib"
+    print("[+] Building A10 libygr_sensors.dylib (arm64-apple-ios16.0)...")
+    subprocess.run(
+        [
+            str(clang),
+            "-isysroot", str(sdk),
+            "-target", "arm64-apple-ios16.0",
+            "-O2", "-dynamiclib",
+            "-framework", "CoreFoundation",
+            "-Wl,-undefined,dynamic_lookup,-not_for_dyld_shared_cache,-no_warn_inits",
+            "-install_name", "/usr/lib/libygr_sensors.dylib",
+            str(src_dylibs / "libygr_sensors.c"),
+            "-o", str(sensors_dylib),
+        ],
+        check=True,
+        env=env,
+    )
+    subprocess.run(["codesign", "-f", "-s", "-", "-i", "com.yigitzra1n.libygr_sensors", "--pagesize", "4096", str(sensors_dylib)], check=True)
+    os.chmod(sensors_dylib, 0o755)
+
+    audio_dylib = out_dir / "libygr_audiofix.dylib"
+    print("[+] Building A10 libygr_audiofix.dylib (arm64-apple-ios16.0)...")
+    subprocess.run(
+        [
+            str(clang),
+            "-isysroot", str(sdk),
+            "-target", "arm64-apple-ios16.0",
+            "-O2", "-dynamiclib",
+            "-Wl,-undefined,dynamic_lookup,-not_for_dyld_shared_cache,-no_warn_inits",
+            "-install_name", "/usr/lib/libygr_audiofix.dylib",
+            str(src_dylibs / "libygr_audiofix.c"),
+            "-o", str(audio_dylib),
+        ],
+        check=True,
+        env=env,
+    )
+    subprocess.run(["codesign", "-f", "-s", "-", "-i", "com.yigitzra1n.libygr_audiofix", "--pagesize", "4096", str(audio_dylib)], check=True)
+    os.chmod(audio_dylib, 0o755)
+
+    gmr_bin = out_dir / "ios16_sshd_launcher_a10"
+    print("[+] Building A10 ios16_sshd_launcher (arm64-apple-ios16.0 + DER)...")
+    subprocess.run(
+        [
+            str(clang),
+            "-isysroot", str(sdk),
+            "-target", "arm64-apple-ios16.0",
+            "-O2", "-Wall", "-Wextra",
+            str(root / "src/ios16_sshd_launcher.c"),
+            "-o", str(gmr_bin),
+        ],
+        check=True,
+        env=env,
+    )
+    subprocess.run(
+        [
+            "codesign", "-f", "-s", "-", "-i", "com.yigitzra1n.gmr", "--pagesize", "4096",
+            "--generate-entitlement-der",
+            "--entitlements", str(root / "entitlements/sshd_launcher.entitlements.plist"),
+            str(gmr_bin),
+        ],
+        check=True,
+    )
+    os.chmod(gmr_bin, 0o755)
+
+    return {
+        "libygr_tipsmodel.dylib": tips_dylib,
+        "libygr_sensors.dylib": sensors_dylib,
+        "libygr_audiofix.dylib": audio_dylib,
+        "ios16_sshd_launcher": gmr_bin,
+    }
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Build yigitzra1n iOS App & OTA Patch release assets")
     ap.add_argument("--root", default=str(SCRIPT_DIR.parent))
@@ -388,13 +486,14 @@ def main() -> None:
 
         inner_manifest = {
             "schema": 1,
+            "target": "a9_ios16",
             "yigitzra1n_version": ver,
             "built_at": int(time.time()),
             "patches": patches_list,
             "desktop_only": desktop_only,
         }
 
-        print("=== [3/3] Packaging yigitzra1n-ota-patches.zip & yigitzra1n-ota-manifest.json ===")
+        print("=== [3/4] Packaging iPhone 6s OTA patches & manifest ===")
         ota_zip = out_dir / "yigitzra1n-ota-patches.zip"
         with zipfile.ZipFile(ota_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             zf.writestr("manifest.json", json.dumps(inner_manifest, indent=2) + "\n")
@@ -404,6 +503,7 @@ def main() -> None:
         zip_sha = sha256_file(ota_zip)
         public_manifest = {
             "schema": 1,
+            "target": "a9_ios16",
             "yigitzra1n_version": ver,
             "built_at": inner_manifest["built_at"],
             "archive_sha256": zip_sha,
@@ -423,11 +523,147 @@ def main() -> None:
         pub_manifest_path = out_dir / "yigitzra1n-ota-manifest.json"
         pub_manifest_path.write_text(json.dumps(public_manifest, indent=2) + "\n", encoding="utf-8")
 
+        print("=== [4/4] Building & packaging A10 (iPhone 7 / 7 Plus) iOS 18 OTA patches ===")
+        a10_dir = td / "a10_files"
+        a10_bins = build_a10_ota_binaries(root, sdk, clang, a10_dir)
+        a10_files: dict[str, Path] = {
+            "files/libygr_tipsmodel.dylib": a10_bins["libygr_tipsmodel.dylib"],
+            "files/libygr_sensors.dylib": a10_bins["libygr_sensors.dylib"],
+            "files/libygr_audiofix.dylib": a10_bins["libygr_audiofix.dylib"],
+            "files/libyigitzra1n_sb.dylib": sb_src,
+            "files/ios16_sshd_launcher": a10_bins["ios16_sshd_launcher"],
+        }
+        a10_patches_list = [
+            {
+                "id": "a10_tips_fix",
+                "version": "1.0.0",
+                "title": "Tips App Fix (A2275)",
+                "summary": "Installs libygr_tipsmodel.dylib into tipsd and Tips.app so Apple Tips loads properly on iOS 18.",
+                "requires_respring": False,
+                "requires_reboot": False,
+                "files": [
+                    {
+                        "src": "files/libygr_tipsmodel.dylib",
+                        "dst": "/usr/lib/libygr_tipsmodel.dylib",
+                        "mode": "0755",
+                        "sha256": sha256_file(a10_files["files/libygr_tipsmodel.dylib"]),
+                    }
+                ],
+                "actions": ["patch_a10_tipsd"],
+            },
+            {
+                "id": "a10_sensors_fix",
+                "version": "1.1.0",
+                "title": "Sensors & locationd CPU Fix",
+                "summary": "Fixes AppleSPUHIDDriver SendCommand vtable slot (0xc0) to eliminate continuous 20-35% locationd CPU usage and overheating.",
+                "requires_respring": False,
+                "requires_reboot": False,
+                "files": [
+                    {
+                        "src": "files/libygr_sensors.dylib",
+                        "dst": "/usr/lib/libygr_sensors.dylib",
+                        "mode": "0755",
+                        "sha256": sha256_file(a10_files["files/libygr_sensors.dylib"]),
+                    }
+                ],
+                "actions": ["restart_locationd"],
+            },
+            {
+                "id": "a10_audio_fix",
+                "version": "1.0.0",
+                "title": "Audio & Taptic Workgroup Fix",
+                "summary": "Installs libygr_audiofix.dylib into audiomxd to stop HALS_IOThread workgroup EINVAL log spam and idle CPU drain.",
+                "requires_respring": False,
+                "requires_reboot": False,
+                "files": [
+                    {
+                        "src": "files/libygr_audiofix.dylib",
+                        "dst": "/usr/lib/libygr_audiofix.dylib",
+                        "mode": "0755",
+                        "sha256": sha256_file(a10_files["files/libygr_audiofix.dylib"]),
+                    }
+                ],
+                "actions": ["patch_a10_audiomxd"],
+            },
+            {
+                "id": "a10_sb_tweak",
+                "version": ver,
+                "title": "SpringBoard Tweak Library",
+                "summary": "Updates /usr/lib/libyigitzra1n_sb.dylib for status bar & Dynamic Island tweaks.",
+                "requires_respring": True,
+                "requires_reboot": False,
+                "files": [
+                    {
+                        "src": "files/libyigitzra1n_sb.dylib",
+                        "dst": "/usr/lib/libyigitzra1n_sb.dylib",
+                        "mode": "0755",
+                        "sha256": sha256_file(a10_files["files/libyigitzra1n_sb.dylib"]),
+                    }
+                ],
+                "actions": ["respring"],
+            },
+            {
+                "id": "a10_gmr_launcher",
+                "version": "1.1.0",
+                "title": "GMR Root Helper Daemon",
+                "summary": "Updates /usr/local/libexec/ios16_sshd_launcher (gmr daemon) for yigitzra1n.app root actions.",
+                "requires_respring": False,
+                "requires_reboot": True,
+                "files": [
+                    {
+                        "src": "files/ios16_sshd_launcher",
+                        "dst": "/usr/local/libexec/ios16_sshd_launcher",
+                        "mode": "0755",
+                        "sha256": sha256_file(a10_files["files/ios16_sshd_launcher"]),
+                    }
+                ],
+                "actions": [],
+            },
+        ]
+        a10_inner_manifest = {
+            "schema": 1,
+            "target": "a10_ios18",
+            "yigitzra1n_version": ver,
+            "built_at": inner_manifest["built_at"],
+            "patches": a10_patches_list,
+            "desktop_only": [],
+        }
+        a10_ota_zip = out_dir / "yigitzra1n-ota-patches-d111.zip"
+        with zipfile.ZipFile(a10_ota_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("manifest.json", json.dumps(a10_inner_manifest, indent=2) + "\n")
+            for arc_name, src_p in a10_files.items():
+                zf.write(src_p, arcname=arc_name)
+
+        a10_zip_sha = sha256_file(a10_ota_zip)
+        a10_public_manifest = {
+            "schema": 1,
+            "target": "a10_ios18",
+            "yigitzra1n_version": ver,
+            "built_at": inner_manifest["built_at"],
+            "archive_sha256": a10_zip_sha,
+            "patches": [
+                {
+                    "id": p["id"],
+                    "version": p["version"],
+                    "title": p["title"],
+                    "summary": p["summary"],
+                    "requires_respring": p["requires_respring"],
+                    "requires_reboot": p["requires_reboot"],
+                }
+                for p in a10_patches_list
+            ],
+            "desktop_only": [],
+        }
+        a10_pub_manifest_path = out_dir / "yigitzra1n-ota-manifest-d111.json"
+        a10_pub_manifest_path.write_text(json.dumps(a10_public_manifest, indent=2) + "\n", encoding="utf-8")
+
     print("")
     print(f"[+] Built OTA release artifacts in: {out_dir}")
     print(f"    - {app_zip.name} ({app_zip.stat().st_size // 1024} KB)")
     print(f"    - {ota_zip.name} ({ota_zip.stat().st_size // 1024} KB, sha256={zip_sha[:16]}...)")
     print(f"    - {pub_manifest_path.name} ({pub_manifest_path.stat().st_size} B)")
+    print(f"    - {a10_ota_zip.name} ({a10_ota_zip.stat().st_size // 1024} KB, sha256={a10_zip_sha[:16]}...)")
+    print(f"    - {a10_pub_manifest_path.name} ({a10_pub_manifest_path.stat().st_size} B)")
 
 
 if __name__ == "__main__":

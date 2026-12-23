@@ -47,6 +47,14 @@ def compile_a10_components() -> dict[str, str]:
     ], env=env)
     a10_host.sign_macho(sb_out, "com.yigitzra1n.sb")
 
+    tips_out = os.path.join(out_dir, "libygr_tipsmodel.dylib")
+    subprocess.check_call([
+        *cc, "-dynamiclib", "-fobjc-arc", "-framework", "Foundation", "-lobjc",
+        "-Wl,-no_warn_inits", "-install_name", "/usr/lib/libygr_tipsmodel.dylib",
+        "-o", tips_out, os.path.join(SRC_DYLIBS, "libygr_tipsmodel.m"),
+    ], env=env)
+    a10_host.sign_macho(tips_out, "com.yigitzra1n.libygr_tipsmodel")
+
     sshd_ent = os.path.join(V5_ROOT, "entitlements", "sshd_launcher.entitlements.plist")
     gmr_ent = os.path.join(V5_ROOT, "entitlements", "givemeroot.entitlements.plist")
 
@@ -72,6 +80,7 @@ def compile_a10_components() -> dict[str, str]:
         ("libygr_cellular", ["-Wl,-no_warn_inits"]),
         ("libygr_sensors", ["-framework", "CoreFoundation", "-Wl,-undefined,dynamic_lookup,-not_for_dyld_shared_cache,-no_warn_inits"]),
         ("libygr_camera", ["-Wl,-no_warn_inits"]),
+        ("libygr_audiofix", ["-Wl,-undefined,dynamic_lookup,-not_for_dyld_shared_cache,-no_warn_inits"]),
     ]:
         out_p = os.path.join(out_dir, f"{name}.dylib")
         subprocess.check_call([
@@ -89,7 +98,7 @@ def compile_a10_components() -> dict[str, str]:
         ], env=env)
 
     print(f"[+] Compiled A10 binaries, dylibs & bootlogo into {out_dir}")
-    return {"sb_dylib": sb_out, "daemon": daemon_out, "gmr": gmr_out, "gmr_client": gmr_cli_out, "bootlogo": bootlogo_out, "dir": out_dir}
+    return {"sb_dylib": sb_out, "tips_dylib": tips_out, "daemon": daemon_out, "gmr": gmr_out, "gmr_client": gmr_cli_out, "bootlogo": bootlogo_out, "dir": out_dir}
 
 def sync_preboot_tar(boot_dir: str) -> None:
     kc = os.path.join(boot_dir, "kernelcachd")
@@ -108,7 +117,7 @@ def sync_preboot_tar(boot_dir: str) -> None:
 
 def print_banner(title: str) -> None:
     ver_p = os.path.join(V5_ROOT, "VERSION")
-    ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.0.0"
+    ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.0.2"
     print("")
     print("======================================================================")
     print(f"  yigitzra1n v{ver} :: {title}")
@@ -148,7 +157,7 @@ def board_meta(board: str) -> dict[str, str]:
 def cmd_doctor(board: str = "d111ap") -> int:
     bm = board_meta(board)
     print_banner(f"Doctor — {bm['name']} ({bm['board_upper']} · iOS 18.7.12)")
-    missing = 0
+    missing_tools = []
     tools = (
         ("irecovery", "iproxy", "idevice_id", "openra1n", "img4", "iBootpatch2", "ipsw", "clang", "codesign")
         if a10_host.IS_MACOS
@@ -161,13 +170,13 @@ def cmd_doctor(board: str = "d111ap") -> int:
     for t in tools:
         p = find_host_bin(t)
         if not p:
-            missing += 1
+            missing_tools.append(t)
         print(f"  [{'OK' if p else 'MISSING':7s}] {t:22s} -> {p or 'not found'}")
     if a10_host.IS_LINUX:
         lzvn_p = os.path.join(HOST_BIN, "linux-x86_64", "liblzvn.so")
         has_lzvn = os.path.isfile(lzvn_p)
         if not has_lzvn:
-            missing += 1
+            missing_tools.append("liblzvn.so")
         print(f"  [{'OK' if has_lzvn else 'MISSING':7s}] {'liblzvn.so':22s} -> {lzvn_p if has_lzvn else 'not found'}")
         has_mux = os.path.exists("/var/run/usbmuxd")
         if not has_mux and sys.stdin.isatty():
@@ -211,7 +220,10 @@ def cmd_doctor(board: str = "d111ap") -> int:
                     subprocess.run(["sudo", "udevadm", "trigger"], check=False)
                     has_udev = True
         print(f"  [{'OK' if has_udev else 'WARN':7s}] {'udev 05ac:4141':22s} -> {'configured' if has_udev else 'missing (needed for non-root DFU/PongoOS)'}")
-    return 1 if missing else 0
+    if missing_tools:
+        sys.stderr.write(f"[!] Doctor missing tools: {', '.join(missing_tools)}\n")
+        return 1
+    return 0
 
 def normalize_ecid(raw: str) -> str:
     s = (raw or "").strip()
@@ -317,38 +329,52 @@ def _curl_download(url: str, dst: str, executable: bool = False) -> None:
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     part = dst + ".part"
     print(f"  [GET] {os.path.basename(dst)}...", flush=True)
-    subprocess.check_call(["curl", "-fSL", "--retry", "5", "--retry-delay", "1", "-o", part, url])
+    subprocess.check_call(["curl", "-fsSL", "--retry", "5", "--retry-delay", "1", "-o", part, url])
     if executable:
         os.chmod(part, 0o755)
     if a10_host.IS_MACOS:
         subprocess.call(["xattr", "-cr", part], stderr=subprocess.DEVNULL)
     os.replace(part, dst)
 
-def ensure_linux_ipsw_cli(bin_dir: str) -> None:
+def ensure_ipsw_cli(bin_dir: str) -> None:
     if find_host_bin("ipsw"):
         return
     dst = os.path.join(bin_dir, "ipsw")
     if os.path.isfile(dst) and os.access(dst, os.X_OK):
         return
-    print("  [GET] ipsw CLI (Linux x86_64)...", flush=True)
+    if a10_host.IS_MACOS:
+        want_subs = ("macOS_universal.tar.gz", f"macOS_{a10_host.HOST_ARCH}.tar.gz")
+        label = "macOS universal"
+    else:
+        want_subs = (f"linux_{a10_host.HOST_ARCH}.tar.gz", "linux_x86_64.tar.gz")
+        label = f"Linux {a10_host.HOST_ARCH}"
+    print(f"  [GET] ipsw CLI ({label})...", flush=True)
     req = urllib.request.Request(
         "https://api.github.com/repos/blacktop/ipsw/releases/latest",
         headers={"User-Agent": "yigitzra1n-v5", "Accept": "application/vnd.github+json"},
     )
     with urllib.request.urlopen(req, timeout=20) as r:
         rel = json.loads(r.read().decode("utf-8"))
-    dl_url = next(
-        a["browser_download_url"]
-        for a in rel.get("assets", [])
-        if a["name"].startswith("ipsw_") and "linux_x86_64.tar.gz" in a["name"] and "extras" not in a["name"]
-    )
+    dl_url = ""
+    for sub in want_subs:
+        for a in rel.get("assets", []):
+            nm = a.get("name", "")
+            if nm.startswith("ipsw_") and sub in nm and "extras" not in nm and "frida" not in nm:
+                dl_url = a["browser_download_url"]
+                break
+        if dl_url:
+            break
+    if not dl_url:
+        raise RuntimeError(f"Could not find ipsw release asset for {label}")
     with tempfile.TemporaryDirectory() as td:
         tgz = os.path.join(td, "ipsw.tar.gz")
-        subprocess.check_call(["curl", "-fSL", "--retry", "5", "--retry-delay", "1", "-o", tgz, dl_url])
+        subprocess.check_call(["curl", "-fsSL", "--retry", "5", "--retry-delay", "1", "-o", tgz, dl_url])
         subprocess.check_call(["tar", "-xzf", tgz, "-C", td, "ipsw"])
         os.makedirs(bin_dir, exist_ok=True)
         shutil.move(os.path.join(td, "ipsw"), dst)
         os.chmod(dst, 0o755)
+        if a10_host.IS_MACOS:
+            subprocess.call(["xattr", "-cr", dst], stderr=subprocess.DEVNULL)
 
 def ensure_a10_boot_tools(deps_dir: str) -> None:
     tools = os.path.join(deps_dir, "boot_tools")
@@ -375,8 +401,7 @@ def ensure_a10_boot_tools(deps_dir: str) -> None:
     ]
     for rel, url, is_exec in downloads:
         _curl_download(url, os.path.join(tools, rel), executable=is_exec)
-    if a10_host.IS_LINUX:
-        ensure_linux_ipsw_cli(bin_dir)
+    ensure_ipsw_cli(bin_dir)
 
 def fetch_im4m_tss(bm15_path: str, ecid_hex: str, out_im4m: str, board: str = "d111ap") -> None:
     if os.path.isfile(out_im4m) and os.path.getsize(out_im4m) > 1000:
@@ -523,7 +548,10 @@ def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str =
     img18 = os.path.join(deps_dir, "18images")
     im4m = os.path.join(boot_dir, "im4m")
     if not (os.path.isfile(im4m) and os.path.getsize(im4m) > 1000):
-        fetch_im4m_tss(os.path.join(raw, bm["manifest"]), ecid, im4m, board=board)
+        bm15_path = os.path.join(raw, bm["manifest"])
+        if not os.path.isfile(bm15_path):
+            raise SystemExit(f"[!] Missing prepared iOS 15.8.8 manifest ({bm15_path}). Run 'prepare' first.")
+        fetch_im4m_tss(bm15_path, ecid, im4m, board=board)
 
     img4_env = a10_host.tool_env()
     llb_img4 = os.path.join(boot_dir, "llb.img4")
@@ -684,10 +712,11 @@ def cmd_prepare(ecid: str, force_overlay: bool = False, board: str = "d111ap") -
     if not need_ov:
         ov_mt = os.path.getmtime(ov_out)
         for dep in (
-            comp["sb_dylib"], comp["gmr"], comp["gmr_client"], bs_zst,
+            comp["sb_dylib"], comp["tips_dylib"], comp["gmr"], comp["gmr_client"], bs_zst,
             os.path.join(comp["dir"], "libygr_camera.dylib"),
             os.path.join(comp["dir"], "libygr_cellular.dylib"),
             os.path.join(comp["dir"], "libygr_sensors.dylib"),
+            os.path.join(comp["dir"], "libygr_audiofix.dylib"),
             os.path.join(app_out, "yigitzra1n"), os.path.join(app_out, "yigitzra1n-helper"),
             os.path.join(SCRIPT_DIR, "build_overlay_a10.py"),
         ):
