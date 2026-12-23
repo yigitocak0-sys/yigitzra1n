@@ -25,14 +25,31 @@ YGR_PORT = 41818
     OP_REBOOT,
 ) = range(1, 13)
 
+def _pick_free_local_port(preferred: int = YGR_PORT) -> int:
+    for port in (preferred, 0):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.bind(("127.0.0.1", port))
+            return int(s.getsockname()[1])
+        except OSError:
+            pass
+        finally:
+            try:
+                s.close()
+            except Exception:
+                pass
+    return preferred
+
 class YgrStreamClient:
-    def __init__(self, iproxy_bin: str, local_port: int = 41818):
+    def __init__(self, iproxy_bin: str, local_port: int = 0):
         self.iproxy_bin = iproxy_bin
-        self.local_port = local_port
+        self.local_port = local_port or _pick_free_local_port(YGR_PORT)
         self.proxy: subprocess.Popen | None = None
         self.sock: socket.socket | None = None
 
-    def _iproxy_cmd(self) -> list[str]:
+    def _iproxy_cmd(self, legacy: bool = False) -> list[str]:
+        if legacy:
+            return [self.iproxy_bin, str(self.local_port), str(YGR_PORT)]
         try:
             r = subprocess.run([self.iproxy_bin, "--help"], capture_output=True, text=True, timeout=3.0)
             help_txt = (r.stdout or "") + "\n" + (r.stderr or "")
@@ -45,7 +62,9 @@ class YgrStreamClient:
         return [self.iproxy_bin, f"{self.local_port}:{YGR_PORT}"]
 
     def connect(self, timeout_sec: float = 120.0) -> None:
-        cmd = self._iproxy_cmd()
+        legacy_syntax = False
+        port_retries = 0
+        cmd = self._iproxy_cmd(legacy=legacy_syntax)
         self.proxy = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
@@ -60,8 +79,19 @@ class YgrStreamClient:
                         out = (self.proxy.stdout.read() or "").strip() if self.proxy.stdout else ""
                     except Exception:
                         pass
-                    if ":" in cmd[-1]:
-                        cmd = [self.iproxy_bin, str(self.local_port), str(YGR_PORT)]
+                    if "Address already in use" in out and port_retries < 5:
+                        port_retries += 1
+                        self.local_port = _pick_free_local_port(0)
+                        cmd = self._iproxy_cmd(legacy=legacy_syntax)
+                        self.proxy = subprocess.Popen(
+                            cmd,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                        )
+                        time.sleep(0.3)
+                        continue
+                    if not legacy_syntax and ":" in cmd[-1]:
+                        legacy_syntax = True
+                        cmd = self._iproxy_cmd(legacy=True)
                         self.proxy = subprocess.Popen(
                             cmd,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
