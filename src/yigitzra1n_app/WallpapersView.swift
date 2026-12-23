@@ -186,7 +186,7 @@ struct WallpapersView: View {
                     pendingUnsafePath = nil
                 }
             } message: {
-                Text("This package includes a full PosterBoard SQLite database. Its schema may be incompatible with iOS 16.7.16. Continue anyway?")
+                Text("This package includes a full PosterBoard SQLite database. Its schema may be incompatible with this iOS version. Continue anyway?")
             }
             .alert("Clear PosterBoard", isPresented: $showResetConfirm) {
                 Button("Cancel", role: .cancel) {}

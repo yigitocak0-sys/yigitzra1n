@@ -37,7 +37,7 @@ extern char **environ;
 #define GMR_DUP_BASE  64
 #define GMR_DEFAULT_PATH "/var/jb/usr/local/sbin:/var/jb/usr/local/bin:/var/jb/usr/sbin:/var/jb/usr/bin:/var/jb/sbin:/var/jb/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-static const char GMR_DAEMON_MARKER[] __attribute__((used)) = "yigitzra1n_gmr_daemon_v7_3_ellekit_apt";
+static const char GMR_DAEMON_MARKER[] __attribute__((used)) = "yigitzra1n_gmr_daemon_v7_4_ellekit_apt";
 #define ELLEKIT_LOADED_MARKER "/var/run/yigitzra1n_ellekit.loaded"
 #define SAFE_MODE_MARKER      "/private/var/jb/.yigitzra1n_safe_mode"
 #define ELLEKIT_LOADER_BIN    "/var/jb/usr/libexec/ellekit/loader"
@@ -616,7 +616,22 @@ static pid_t find_springboard_pid(void) {
     return 0;
 }
 
+static const char *resolve_launchctl_bin(void) {
+    if (access("/bin/launchctl", X_OK) == 0) return "/bin/launchctl";
+    if (access("/cores/binpack/bin/launchctl", X_OK) == 0) return "/cores/binpack/bin/launchctl";
+    if (access("/var/jb/usr/bin/launchctl", X_OK) == 0) return "/var/jb/usr/bin/launchctl";
+    return NULL;
+}
+
+static const char *resolve_uicache_bin(void) {
+    if (access("/cores/binpack/usr/bin/uicache", X_OK) == 0) return "/cores/binpack/usr/bin/uicache";
+    if (access("/var/jb/usr/bin/uicache", X_OK) == 0) return "/var/jb/usr/bin/uicache";
+    return NULL;
+}
+
 static void load_jb_launch_daemons(void) {
+    const char *lctl = resolve_launchctl_bin();
+    if (!lctl) return;
     const char *dir_path = "/var/jb/Library/LaunchDaemons";
     DIR *dir = opendir(dir_path);
     if (!dir) return;
@@ -629,8 +644,8 @@ static void load_jb_launch_daemons(void) {
         snprintf(full, sizeof(full), "%s/%s", dir_path, ent->d_name);
         struct stat st;
         if (stat(full, &st) == 0 && S_ISREG(st.st_mode)) {
-            char *lc_args[] = { "/bin/launchctl", "load", "-w", full, NULL };
-            run_cmd("/bin/launchctl", lc_args);
+            char *lc_args[] = { (char *)lctl, "load", "-w", full, NULL };
+            run_cmd(lctl, lc_args);
         }
     }
     closedir(dir);
@@ -677,7 +692,12 @@ static int activate_ellekit_sync(int bounce_sb_if_running) {
 
     pid_t sb_before = find_springboard_pid();
     char *ek_args[] = { ELLEKIT_LOADER_BIN, NULL };
-    int rc = run_cmd(ELLEKIT_LOADER_BIN, ek_args);
+    int rc = -1;
+    for (int attempt = 0; attempt < 4; attempt++) {
+        rc = run_cmd(ELLEKIT_LOADER_BIN, ek_args);
+        if (rc == 0) break;
+        sleep(2);
+    }
     if (rc == 0) {
         touch_marker(ELLEKIT_LOADED_MARKER);
         run_jb_rc_d(1);
@@ -686,7 +706,11 @@ static int activate_ellekit_sync(int bounce_sb_if_running) {
             sleep(2);
             pid_t sb_now = find_springboard_pid();
             if (sb_now == sb_before && sb_now > 1) {
-                kill(sb_now, SIGKILL);
+                const char *lctl = resolve_launchctl_bin();
+                char *ks_args[] = { (char *)(lctl ? lctl : "/bin/launchctl"), "kickstart", "-k", "user/501/com.apple.SpringBoard", NULL };
+                if (!lctl || run_cmd(lctl, ks_args) != 0) {
+                    kill(sb_now, SIGTERM);
+                }
             }
         }
         return 0;
@@ -723,7 +747,44 @@ int main(int argc, char **argv) {
         return 0;
     }
 
-    if (argc >= 2 && strcmp(argv[1], "--gmr-daemon") == 0) {
+    if (argc >= 2 && (strcmp(argv[1], "--gmr-daemon") == 0 || strcmp(argv[1], "--gmr-service") == 0)) {
+        int foreground = (strcmp(argv[1], "--gmr-service") == 0);
+        int lock_fd = open("/var/run/yigitzra1n_gmr_init.lock", O_WRONLY | O_CREAT | O_EXCL, 0644);
+        if (lock_fd >= 0) {
+            close(lock_fd);
+            pid_t init_bg = fork();
+            if (init_bg == 0) {
+                setsid();
+                int dn = open("/dev/null", O_RDWR);
+                if (dn >= 0) {
+                    dup2(dn, STDIN_FILENO);
+                    dup2(dn, STDOUT_FILENO);
+                    dup2(dn, STDERR_FILENO);
+                    if (dn > STDERR_FILENO) close(dn);
+                }
+                sleep(2);
+                const char *uc = resolve_uicache_bin();
+                if (uc && access("/Applications/Sileo.app/Sileo", X_OK) == 0 &&
+                    access("/private/var/jb/.yigitzra1n_sileo_ready", F_OK) != 0) {
+                    char *uc_s[] = { (char *)uc, "-p", "/Applications/Sileo.app", NULL };
+                    if (run_cmd(uc, uc_s) == 0) {
+                        touch_marker("/private/var/jb/.yigitzra1n_sileo_ready");
+                    }
+                }
+                if (access(SAFE_MODE_MARKER, F_OK) != 0 &&
+                    access(ELLEKIT_LOADED_MARKER, F_OK) != 0 &&
+                    access(ELLEKIT_LOADER_BIN, X_OK) == 0) {
+                    (void)activate_ellekit_sync(0);
+                }
+                unlink("/var/run/yigitzra1n_gmr_init.lock");
+                _exit(0);
+            } else if (init_bg < 0) {
+                unlink("/var/run/yigitzra1n_gmr_init.lock");
+            }
+        }
+        if (foreground) {
+            return run_gmr_daemon(1);
+        }
         return ensure_gmr_daemon_started(1);
     }
 

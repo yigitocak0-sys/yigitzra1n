@@ -1,0 +1,824 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+import argparse
+import hashlib
+import json
+import os
+import plistlib
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+import uuid
+import zipfile
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, SCRIPT_DIR)
+import a10_host
+
+TARGET_DIR = os.path.dirname(SCRIPT_DIR)
+V5_ROOT = os.path.dirname(os.path.dirname(TARGET_DIR))
+BUILD_DIR = os.path.join(V5_ROOT, "build", "d111_ios18")
+SRC_DYLIBS = os.path.join(TARGET_DIR, "src", "dylibs")
+SRC_INST = os.path.join(TARGET_DIR, "src", "installer")
+SRC_SPLIT = os.path.join(TARGET_DIR, "src", "apfs_split")
+HOST_BIN = os.path.join(V5_ROOT, "tools", "host_bin")
+
+def find_host_bin(name: str) -> str:
+    return a10_host.find_host_bin(name)
+
+def compile_a10_components() -> dict[str, str]:
+    out_dir = os.path.join(BUILD_DIR, "compiled")
+    os.makedirs(out_dir, exist_ok=True)
+    env = a10_host.tool_env()
+    ios_sdk = subprocess.check_output(
+        [sys.executable, os.path.join(V5_ROOT, "scripts", "prepare_ios_sdk.py"), V5_ROOT], text=True, env=env
+    ).strip()
+    print(f"[*] Using yigitzra1n iOS SDK: {ios_sdk}", flush=True)
+    cc = a10_host.apple_clang_cmd(ios_sdk, ios_ver="16.0")
+
+    sb_out = os.path.join(out_dir, "libyigitzra1n_sb.dylib")
+    subprocess.check_call([
+        *cc, "-dynamiclib", "-fobjc-arc", "-framework", "Foundation", "-lobjc",
+        "-Wl,-no_warn_inits", "-install_name", "/usr/lib/libyigitzra1n_sb.dylib",
+        "-o", sb_out, os.path.join(V5_ROOT, "src", "libyigitzra1n_sb.m"),
+    ], env=env)
+    a10_host.sign_macho(sb_out, "com.yigitzra1n.sb")
+
+    sshd_ent = os.path.join(V5_ROOT, "entitlements", "sshd_launcher.entitlements.plist")
+    gmr_ent = os.path.join(V5_ROOT, "entitlements", "givemeroot.entitlements.plist")
+
+    daemon_out = os.path.join(out_dir, "ygr_a10_daemon")
+    subprocess.check_call([
+        *cc, "-o", daemon_out, os.path.join(SRC_INST, "ygr_a10_daemon.c"),
+    ], env=env)
+    a10_host.sign_macho(daemon_out, "com.yigitzra1n.daemon", ent_plist=sshd_ent, der=True)
+
+    gmr_out = os.path.join(out_dir, "ios16_sshd_launcher")
+    subprocess.check_call([
+        *cc, "-o", gmr_out, os.path.join(V5_ROOT, "src", "ios16_sshd_launcher.c"),
+    ], env=env)
+    a10_host.sign_macho(gmr_out, "com.yigitzra1n.gmr", ent_plist=sshd_ent, der=True)
+
+    gmr_cli_out = os.path.join(out_dir, "yigitzra1n_givemeroot")
+    subprocess.check_call([
+        *cc, "-o", gmr_cli_out, os.path.join(V5_ROOT, "src", "yigitzra1n_givemeroot.c"),
+    ], env=env)
+    a10_host.sign_macho(gmr_cli_out, "com.yigitzra1n.givemeroot", ent_plist=gmr_ent, der=True)
+
+    for name, extra in [
+        ("libygr_cellular", ["-Wl,-no_warn_inits"]),
+        ("libygr_sensors", ["-framework", "CoreFoundation", "-Wl,-undefined,dynamic_lookup,-not_for_dyld_shared_cache,-no_warn_inits"]),
+        ("libygr_camera", ["-Wl,-no_warn_inits"]),
+    ]:
+        out_p = os.path.join(out_dir, f"{name}.dylib")
+        subprocess.check_call([
+            *cc, "-dynamiclib", "-install_name", f"/usr/lib/{name}.dylib",
+            *extra, "-o", out_p, os.path.join(SRC_DYLIBS, f"{name}.c"),
+        ], env=env)
+        a10_host.sign_macho(out_p, f"com.yigitzra1n.{name}")
+
+    bootlogo_src = os.path.join(TARGET_DIR, "src", "bootlogo", "ygr_a10_bootlogo.c")
+    bootlogo_out = os.path.join(out_dir, "ygr_a10_bootlogo.bin")
+    if os.path.isfile(bootlogo_src):
+        subprocess.check_call([
+            *a10_host.apple_kext_cmd(),
+            bootlogo_src, "-o", bootlogo_out,
+        ], env=env)
+
+    print(f"[+] Compiled A10 binaries, dylibs & bootlogo into {out_dir}")
+    return {"sb_dylib": sb_out, "daemon": daemon_out, "gmr": gmr_out, "gmr_client": gmr_cli_out, "bootlogo": bootlogo_out, "dir": out_dir}
+
+def sync_preboot_tar(boot_dir: str) -> None:
+    kc = os.path.join(boot_dir, "kernelcachd")
+    pb_tar = os.path.join(boot_dir, "preboot.tar")
+    if not (os.path.isfile(kc) and os.path.isfile(pb_tar)):
+        return
+    with tempfile.TemporaryDirectory() as td:
+        subprocess.check_call(["tar", "-xf", pb_tar, "-C", td])
+        dst_kc = os.path.join(td, "System", "Library", "Caches", "com.apple.kernelcaches", "kernelcachd")
+        os.makedirs(os.path.dirname(dst_kc), exist_ok=True)
+        shutil.copy2(kc, dst_kc)
+        tmp_tar = pb_tar + ".tmp"
+        a10_host.tar_create(tmp_tar, td)
+        os.replace(tmp_tar, pb_tar)
+        print(f"[+] Synchronized {pb_tar} with latest kernelcachd ({os.path.getsize(kc)} B)")
+
+def print_banner(title: str) -> None:
+    ver_p = os.path.join(V5_ROOT, "VERSION")
+    ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.0.0"
+    print("")
+    print("======================================================================")
+    print(f"  yigitzra1n v{ver} :: {title}")
+    print("======================================================================")
+
+def board_meta(board: str) -> dict[str, str]:
+    if board == "d101ap":
+        return {
+            "board": "d101ap",
+            "board_upper": "D101AP",
+            "name": "iPhone 7 (Experimental)",
+            "short_name": "iPhone 7",
+            "family": "d10",
+            "manifest": "BuildManifest_iphone7_15.8.8.plist",
+            "dt_in": "DeviceTree_d101ap_15.8.8.im4p",
+            "dt_out": "DeviceTree_d101ap_18.bin",
+            "llb_in": "LLB.d10.im4p",
+            "llb_out": "llb_d10.bin",
+            "f15_dir": "15files_d101",
+            "overlay": "ygr_overlay_d101.tar",
+        }
+    return {
+        "board": "d111ap",
+        "board_upper": "D111AP",
+        "name": "iPhone 7 Plus",
+        "short_name": "iPhone 7 Plus",
+        "family": "d11",
+        "manifest": "BuildManifest_iphone7p_15.8.8.plist",
+        "dt_in": "DeviceTree_d111ap_15.8.8.im4p",
+        "dt_out": "DeviceTree_d111ap_18.bin",
+        "llb_in": "LLB.d11.im4p",
+        "llb_out": "llb_d11.bin",
+        "f15_dir": "15files",
+        "overlay": "ygr_overlay_d111.tar",
+    }
+
+def cmd_doctor(board: str = "d111ap") -> int:
+    bm = board_meta(board)
+    print_banner(f"Doctor — {bm['name']} ({bm['board_upper']} · iOS 18.7.12)")
+    missing = 0
+    tools = (
+        ("irecovery", "iproxy", "idevice_id", "openra1n", "img4", "iBootpatch2", "ipsw", "clang", "codesign")
+        if a10_host.IS_MACOS
+        else (
+            "irecovery", "iproxy", "idevice_id", "openra1n", "img4", "iBootpatch2",
+            "ipsw", "clang", "arm64-apple-darwin-ld", "ldid", "apfs-tool", "dmg",
+            "mkfs.hfsplus", "fsck.hfsplus",
+        )
+    )
+    for t in tools:
+        p = find_host_bin(t)
+        if not p:
+            missing += 1
+        print(f"  [{'OK' if p else 'MISSING':7s}] {t:22s} -> {p or 'not found'}")
+    if a10_host.IS_LINUX:
+        lzvn_p = os.path.join(HOST_BIN, "linux-x86_64", "liblzvn.so")
+        has_lzvn = os.path.isfile(lzvn_p)
+        if not has_lzvn:
+            missing += 1
+        print(f"  [{'OK' if has_lzvn else 'MISSING':7s}] {'liblzvn.so':22s} -> {lzvn_p if has_lzvn else 'not found'}")
+        has_mux = os.path.exists("/var/run/usbmuxd")
+        if not has_mux and sys.stdin.isatty():
+            print("  [WARN   ] usbmuxd                -> not running (required for USB transfer / install)")
+            ans = input("  [?] Start usbmuxd now with sudo? [Y/n]: ").strip().lower()
+            if ans in ("", "y", "yes"):
+                r = subprocess.run(["sudo", "systemctl", "start", "usbmuxd"])
+                if r.returncode != 0:
+                    subprocess.Popen(["sudo", "usbmuxd", "-f"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                import time as _t
+                for _ in range(10):
+                    if os.path.exists("/var/run/usbmuxd"):
+                        has_mux = True
+                        break
+                    _t.sleep(0.3)
+        print(f"  [{'OK' if has_mux else 'WARN':7s}] {'usbmuxd':22s} -> {'/var/run/usbmuxd' if has_mux else 'not running (sudo systemctl start usbmuxd)'}")
+        has_udev = False
+        for d in ("/etc/udev/rules.d", "/lib/udev/rules.d", "/usr/lib/udev/rules.d"):
+            if os.path.isdir(d):
+                for fn in os.listdir(d):
+                    if fn.endswith(".rules"):
+                        try:
+                            if "4141" in open(os.path.join(d, fn), errors="ignore").read():
+                                has_udev = True
+                                break
+                        except OSError:
+                            pass
+            if has_udev:
+                break
+        if not has_udev and sys.stdin.isatty() and os.geteuid() != 0:
+            print("  [WARN   ] udev 05ac:4141         -> missing (required for non-root DFU/PongoOS)")
+            ans = input("  [?] Install udev rules now with sudo? [Y/n]: ").strip().lower()
+            if ans in ("", "y", "yes"):
+                rule_txt = (
+                    'ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="4141", TAG+="uaccess", MODE="0666"\n'
+                    'ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="122[27]|128[0-3]|1338", TAG+="uaccess", MODE="0666"\n'
+                )
+                r1 = subprocess.run(["sudo", "tee", "/etc/udev/rules.d/99-yigitzra1n-pongo.rules"], input=rule_txt, text=True, stdout=subprocess.DEVNULL)
+                if r1.returncode == 0:
+                    subprocess.run(["sudo", "udevadm", "control", "--reload-rules"], check=False)
+                    subprocess.run(["sudo", "udevadm", "trigger"], check=False)
+                    has_udev = True
+        print(f"  [{'OK' if has_udev else 'WARN':7s}] {'udev 05ac:4141':22s} -> {'configured' if has_udev else 'missing (needed for non-root DFU/PongoOS)'}")
+    return 1 if missing else 0
+
+def normalize_ecid(raw: str) -> str:
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    if s.lower().startswith("0x"):
+        return f"{int(s, 16):X}"
+    if all(c in "0123456789" for c in s) and len(s) >= 13:
+        return f"{int(s, 10):X}"
+    return f"{int(s, 16):X}"
+
+def detect_connected_ecid(board: str = "d111ap") -> str:
+    want_bdids = {"0x0a"} if board == "d101ap" else {"0x0c", "0x0e"}
+    want_prods = {"iPhone9,3"} if board == "d101ap" else {"iPhone9,4", "iPhone9,2"}
+    want_prefix = "d101" if board == "d101ap" else "d11"
+    irec = find_host_bin("irecovery")
+    if irec:
+        try:
+            r = subprocess.run([irec, "-q"], capture_output=True, text=True, timeout=2.0)
+            kv = {}
+            for ln in (r.stdout + "\n" + r.stderr).splitlines():
+                if ":" in ln:
+                    k, v = ln.split(":", 1)
+                    kv[k.strip().upper()] = v.strip()
+            if kv.get("ECID") and kv.get("CPID", "").lower() == "0x8010" and kv.get("BDID", "").lower() in want_bdids:
+                return normalize_ecid(kv["ECID"])
+        except Exception:
+            pass
+    idev = find_host_bin("ideviceinfo")
+    if idev:
+        for extra in (["-s"], []):
+            try:
+                r = subprocess.run([idev, *extra], capture_output=True, text=True, timeout=2.5)
+                if r.returncode == 0 and r.stdout.strip():
+                    kv = {}
+                    for ln in r.stdout.splitlines():
+                        if ":" in ln:
+                            k, v = ln.split(":", 1)
+                            kv[k.strip()] = v.strip()
+                    prod = kv.get("ProductType", "")
+                    hw = kv.get("HardwareModel", "").lower()
+                    ecid_v = kv.get("UniqueChipID", "")
+                    if ecid_v and (prod in want_prods or hw.startswith(want_prefix)):
+                        return normalize_ecid(ecid_v)
+            except Exception:
+                pass
+    return ""
+
+def resolve_ecid(explicit_ecid: str | None, required: bool = True, board: str = "d111ap") -> str:
+    if explicit_ecid:
+        return normalize_ecid(explicit_ecid)
+    live = detect_connected_ecid(board)
+    if live:
+        return live
+    boot_root = os.path.join(BUILD_DIR, "boot")
+    if os.path.isdir(boot_root):
+        cands = []
+        for name in os.listdir(boot_root):
+            p = os.path.join(boot_root, name)
+            if os.path.isdir(p) and not name.startswith((".", "_")):
+                bf = os.path.join(p, ".board")
+                if os.path.isfile(bf):
+                    if open(bf, "r", encoding="utf-8", errors="ignore").read().strip().lower() != board:
+                        continue
+                elif board != "d111ap":
+                    continue
+                try:
+                    cands.append((os.path.getmtime(p), normalize_ecid(name)))
+                except ValueError:
+                    pass
+        if cands:
+            cands.sort(reverse=True)
+            return cands[0][1]
+    if not required:
+        return ""
+    dev_nm = board_meta(board)["name"]
+    raise SystemExit(
+        f"[!] Could not detect {dev_nm} ECID automatically. "
+        "Connect your device over USB or pass --ecid <HEX>."
+    )
+
+def ensure_v5_a10_workspace(ecid: str) -> tuple[str, str]:
+    deps_dir = os.path.join(BUILD_DIR, "deps")
+    boot_dir = os.path.join(BUILD_DIR, "boot", ecid)
+    legacy = os.environ.get("YIGITZRA1N_A10_LEGACY_7P", "")
+    if legacy:
+        if not os.path.exists(deps_dir) and os.path.isdir(os.path.join(legacy, "deps")):
+            os.makedirs(BUILD_DIR, exist_ok=True)
+            os.symlink(os.path.join(legacy, "deps"), deps_dir)
+        if not os.path.exists(boot_dir) and os.path.isdir(os.path.join(legacy, "boot", ecid)):
+            os.makedirs(os.path.dirname(boot_dir), exist_ok=True)
+            os.symlink(os.path.join(legacy, "boot", ecid), boot_dir)
+    return deps_dir, boot_dir
+
+def verify_manifest(files: list[str], label: str) -> None:
+    missing = [p for p in files if not os.path.isfile(p)]
+    if missing:
+        raise SystemExit(f"[!] Missing mandatory {label} artifact(s):\n  " + "\n  ".join(missing))
+
+def _curl_download(url: str, dst: str, executable: bool = False) -> None:
+    if os.path.isfile(dst) and os.path.getsize(dst) > 0:
+        return
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    part = dst + ".part"
+    print(f"  [GET] {os.path.basename(dst)}...", flush=True)
+    subprocess.check_call(["curl", "-fSL", "--retry", "5", "--retry-delay", "1", "-o", part, url])
+    if executable:
+        os.chmod(part, 0o755)
+    if a10_host.IS_MACOS:
+        subprocess.call(["xattr", "-cr", part], stderr=subprocess.DEVNULL)
+    os.replace(part, dst)
+
+def ensure_linux_ipsw_cli(bin_dir: str) -> None:
+    if find_host_bin("ipsw"):
+        return
+    dst = os.path.join(bin_dir, "ipsw")
+    if os.path.isfile(dst) and os.access(dst, os.X_OK):
+        return
+    print("  [GET] ipsw CLI (Linux x86_64)...", flush=True)
+    req = urllib.request.Request(
+        "https://api.github.com/repos/blacktop/ipsw/releases/latest",
+        headers={"User-Agent": "yigitzra1n-v5", "Accept": "application/vnd.github+json"},
+    )
+    with urllib.request.urlopen(req, timeout=20) as r:
+        rel = json.loads(r.read().decode("utf-8"))
+    dl_url = next(
+        a["browser_download_url"]
+        for a in rel.get("assets", [])
+        if a["name"].startswith("ipsw_") and "linux_x86_64.tar.gz" in a["name"] and "extras" not in a["name"]
+    )
+    with tempfile.TemporaryDirectory() as td:
+        tgz = os.path.join(td, "ipsw.tar.gz")
+        subprocess.check_call(["curl", "-fSL", "--retry", "5", "--retry-delay", "1", "-o", tgz, dl_url])
+        subprocess.check_call(["tar", "-xzf", tgz, "-C", td, "ipsw"])
+        os.makedirs(bin_dir, exist_ok=True)
+        shutil.move(os.path.join(td, "ipsw"), dst)
+        os.chmod(dst, 0o755)
+
+def ensure_a10_boot_tools(deps_dir: str) -> None:
+    tools = os.path.join(deps_dir, "boot_tools")
+    bin_dir = os.path.join(tools, "bin")
+    os.makedirs(bin_dir, exist_ok=True)
+    palera1n_url = (
+        "https://github.com/palera1n/palera1n/releases/download/v2.4/palera1n-macos-universal"
+        if a10_host.IS_MACOS
+        else "https://github.com/palera1n/palera1n/releases/download/v2.4/palera1n-linux-x86_64"
+    )
+    hfsplus_url = (
+        "https://raw.githubusercontent.com/LukeZGD/Legacy-iOS-Kit/145fe0b9be1a3de979d3cc396fca478ea58b8e67/bin/macos/hfsplus"
+        if a10_host.IS_MACOS
+        else "https://raw.githubusercontent.com/LukeZGD/Legacy-iOS-Kit/145fe0b9be1a3de979d3cc396fca478ea58b8e67/bin/linux/x86_64/hfsplus"
+    )
+    downloads = [
+        ("Pongo.bin", "https://github.com/asdfugil/ipad6-ipados18/releases/download/2025.11.17/Pongo.bin", False),
+        ("ramdisk.dmg", "https://github.com/asdfugil/ipad6-ipados18/releases/download/2025.11.17/ramdisk.dmg", False),
+        ("checkra1n-kpf-pongo", "https://github.com/asdfugil/ipad6-ipados18/releases/download/2025.11.17/checkra1n-kpf-pongo", False),
+        ("binpack.dmg", "https://github.com/asdfugil/ipad6-ipados18/releases/download/2025.11.17/binpack.dmg", False),
+        ("sep_racer", "https://sep.lol/files/releases/v1.0.4/046aaa68a518c270f3050363c4ce6e0eab0129797a8a0b711f1e9f526266970c47eb4b482298d620e9b8d6546f764fd3/sep_racer", False),
+        ("palera1n", palera1n_url, True),
+        ("bin/hfsplus", hfsplus_url, True),
+    ]
+    for rel, url, is_exec in downloads:
+        _curl_download(url, os.path.join(tools, rel), executable=is_exec)
+    if a10_host.IS_LINUX:
+        ensure_linux_ipsw_cli(bin_dir)
+
+def fetch_im4m_tss(bm15_path: str, ecid_hex: str, out_im4m: str, board: str = "d111ap") -> None:
+    if os.path.isfile(out_im4m) and os.path.getsize(out_im4m) > 1000:
+        return
+    print(f"[*] Fetching Apple-signed 15.8.8 IM4M ticket via TSS (ECID={ecid_hex}, board={board})...", flush=True)
+    bm = plistlib.load(open(bm15_path, "rb"))
+    bi = next(
+        b for b in bm["BuildIdentities"]
+        if b.get("Info", {}).get("DeviceClass", "").lower() == board.lower()
+        and b.get("Info", {}).get("RestoreBehavior") == "Erase"
+    )
+    req = {
+        "@ApImg4Ticket": True,
+        "@HostPlatformInfo": "mac",
+        "@UUID": str(uuid.uuid4()).upper(),
+        "@VersionInfo": "libauthinstall-850.0.1.0.1",
+        "ApBoardID": int(bi["ApBoardID"], 16),
+        "ApChipID": int(bi["ApChipID"], 16),
+        "ApECID": int(ecid_hex, 16),
+        "ApNonce": hashlib.sha384(b"\x11" * 8).digest()[:32],
+        "ApProductionMode": True,
+        "ApSecurityDomain": int(bi["ApSecurityDomain"], 16),
+        "ApSecurityMode": True,
+        "SepNonce": bytes(20),
+        "UniqueBuildID": bi["UniqueBuildID"],
+    }
+    for name, item in bi["Manifest"].items():
+        if name in ("BasebandFirmware", "OS", "FTAB"):
+            continue
+        info = item.get("Info", {})
+        if info.get("IsFTAB") or "Digest" not in item:
+            continue
+        if not (item.get("Trusted", False) or info.get("Personalize", False)):
+            continue
+        entry = {"Digest": item["Digest"], "Trusted": bool(item.get("Trusted", False))}
+        for rule in info.get("RestoreRequestRules", []):
+            conds = rule.get("Conditions", {})
+            ok = True
+            for ck, cv in conds.items():
+                if ck in ("ApRawProductionMode", "ApCurrentProductionMode", "ApRawSecurityMode", "ApRequiresImage4") and cv is not True:
+                    ok = False
+                elif ck in ("ApDemotionPolicyOverride", "ApInRomDFU"):
+                    ok = False
+            if ok:
+                for ak, av in rule.get("Actions", {}).items():
+                    if av != 255:
+                        entry[ak] = av
+        req[name] = entry
+    body = plistlib.dumps(req, fmt=plistlib.FMT_XML)
+    curl_bin = "/usr/bin/curl" if os.path.isfile("/usr/bin/curl") else "curl"
+    p = subprocess.run(
+        [
+            curl_bin, "-fsS", "--retry", "3", "--retry-delay", "1", "--max-time", "25",
+            "-X", "POST",
+            "-H", "User-Agent: InetURL/1.0",
+            "-H", 'Content-Type: text/xml; charset="utf-8"',
+            "--data-binary", "@-",
+            "https://gs.apple.com/TSS/controller?action=2",
+        ],
+        input=body,
+        capture_output=True,
+    )
+    if p.returncode != 0:
+        p = subprocess.run(
+            [
+                curl_bin, "-fsS", "--retry", "3", "--retry-delay", "1", "--max-time", "25",
+                "-X", "POST",
+                "-H", "User-Agent: InetURL/1.0",
+                "-H", 'Content-Type: text/xml; charset="utf-8"',
+                "--data-binary", "@-",
+                "http://gs.apple.com/TSS/controller?action=2",
+            ],
+            input=body,
+            capture_output=True,
+        )
+    if p.returncode != 0:
+        raise RuntimeError(f"Apple TSS curl failed (rc={p.returncode}): {p.stderr.decode('utf-8', 'replace')[:300]}")
+    resp = p.stdout.decode("utf-8", "replace")
+    kv = dict(part.split("=", 1) for part in resp.split("&") if "=" in part)
+    if kv.get("STATUS") != "0":
+        raise RuntimeError(f"Apple TSS request failed ({kv.get('STATUS')}): {kv.get('MESSAGE')}")
+    pl = plistlib.loads(kv["REQUEST_STRING"].encode("utf-8"))
+    ticket = pl["ApImg4Ticket"]
+    os.makedirs(os.path.dirname(out_im4m), exist_ok=True)
+    with open(out_im4m, "wb") as f:
+        f.write(ticket)
+    print(f"[+] Saved Apple-signed IM4M ({len(ticket)} B) -> {out_im4m}", flush=True)
+
+def ensure_a10_built_images(deps_dir: str, env: dict[str, str], board: str = "d111ap") -> None:
+    bm = board_meta(board)
+    raw = os.path.join(deps_dir, "raw")
+    built = os.path.join(deps_dir, "built")
+    os.makedirs(built, exist_ok=True)
+
+    custom_sep = os.path.join(built, "custom_sep.im4p")
+    if not os.path.isfile(custom_sep):
+        subprocess.check_call([
+            sys.executable, os.path.join(SCRIPT_DIR, "build_sep_a10.py"),
+            "--src", os.path.join(raw, "sep-firmware.j121.im4p"),
+            "--dst", os.path.join(raw, "sep-firmware.j171ap.im4p"),
+            "--out", custom_sep,
+        ], env=env)
+
+    dt_out = os.path.join(built, bm["dt_out"])
+    if not os.path.isfile(dt_out):
+        subprocess.check_call([
+            sys.executable, os.path.join(SCRIPT_DIR, "build_dt_a10.py"),
+            "--base", os.path.join(raw, bm["dt_in"]),
+            "--dt17", os.path.join(raw, "DeviceTree_j171ap_17.7.im4p"),
+            "--dt18", os.path.join(raw, "DeviceTree_j171ap_18.7.12.im4p"),
+            "--out", dt_out,
+        ], env=env)
+
+    kc_im4p = os.path.join(built, "kernelcache_d111_18.7.12.im4p")
+    if not os.path.isfile(kc_im4p):
+        subprocess.check_call([
+            sys.executable, os.path.join(SCRIPT_DIR, "build_kernel_a10.py"),
+            "--raw-dir", raw,
+            "--bindings", os.path.join(SCRIPT_DIR, "a10_22h390_bindings.json"),
+            "--out-raw", os.path.join(built, "kernelcache_d111_18.7.12.bin"),
+            "--out-im4p", kc_im4p,
+        ], env=env)
+
+    llb_bin = os.path.join(built, bm["llb_out"])
+    if not os.path.isfile(llb_bin):
+        subprocess.check_call([
+            sys.executable, os.path.join(SCRIPT_DIR, "build_llb_a10.py"),
+            "--in", os.path.join(raw, bm["llb_in"]),
+            "--family", bm["family"],
+            "--out", llb_bin,
+        ], env=env)
+
+def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str = "d111ap", force_rebuild: bool = False) -> None:
+    bm = board_meta(board)
+    os.makedirs(boot_dir, exist_ok=True)
+    with open(os.path.join(boot_dir, ".board"), "w", encoding="utf-8") as bf:
+        bf.write(board + "\n")
+    img4 = find_host_bin("img4")
+    if not img4:
+        raise SystemExit("[!] img4 tool not found in tools/host_bin")
+
+    raw = os.path.join(deps_dir, "raw")
+    built = os.path.join(deps_dir, "built")
+    img18 = os.path.join(deps_dir, "18images")
+    im4m = os.path.join(boot_dir, "im4m")
+    if not (os.path.isfile(im4m) and os.path.getsize(im4m) > 1000):
+        fetch_im4m_tss(os.path.join(raw, bm["manifest"]), ecid, im4m, board=board)
+
+    img4_env = a10_host.tool_env()
+    llb_img4 = os.path.join(boot_dir, "llb.img4")
+    if force_rebuild or not os.path.isfile(llb_img4):
+        subprocess.check_call([img4, "-i", os.path.join(built, bm["llb_out"]), "-o", llb_img4, "-M", im4m, "-A", "-T", "ibss"],
+                              env=img4_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        print(f"[+] Built {llb_img4}", flush=True)
+
+    kc_img4 = os.path.join(boot_dir, "kernelcachd")
+    if force_rebuild or not os.path.isfile(kc_img4):
+        subprocess.check_call([img4, "-i", os.path.join(built, "kernelcache_d111_18.7.12.im4p"), "-o", kc_img4, "-M", im4m],
+                              env=img4_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        print(f"[+] Built {kc_img4}", flush=True)
+
+    pb_tar = os.path.join(boot_dir, "preboot.tar")
+    if force_rebuild or not os.path.isfile(pb_tar):
+        with tempfile.TemporaryDirectory() as td:
+            kc_dir = os.path.join(td, "System", "Library", "Caches", "com.apple.kernelcaches")
+            fw_dir = os.path.join(td, "usr", "standalone", "firmware")
+            fud_dir = os.path.join(fw_dir, "FUD")
+            os.makedirs(kc_dir, exist_ok=True)
+            os.makedirs(fud_dir, exist_ok=True)
+            shutil.copy2(kc_img4, os.path.join(kc_dir, "kernelcachd"))
+            subprocess.check_call([img4, "-i", os.path.join(built, bm["dt_out"]),
+                                   "-o", os.path.join(fw_dir, "devicetred.img4"), "-M", im4m, "-A", "-T", "dtre"],
+                                  env=img4_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.check_call([img4, "-i", os.path.join(raw, "AOP.im4p"),
+                                   "-o", os.path.join(fud_dir, "AOP.img4"), "-M", im4m],
+                                  env=img4_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.check_call([img4, "-i", os.path.join(raw, "AVE18.im4p"),
+                                   "-o", os.path.join(fud_dir, "EVA.img4"), "-M", im4m],
+                                  env=img4_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            a10_host.tar_create(pb_tar, td)
+            print(f"[+] Built {pb_tar}", flush=True)
+
+    cx_tar = os.path.join(boot_dir, "cryptex.tar")
+    if force_rebuild or not os.path.isfile(cx_tar):
+        with tempfile.TemporaryDirectory() as td:
+            for fn in ("app.dmg.root_hash", "app.dmg.trustcache", "os.dmg.root_hash", "os.dmg.trustcache"):
+                src = os.path.join(img18, fn)
+                if not os.path.isfile(src):
+                    raise SystemExit(f"[!] Missing cryptex metadata file: {src}")
+                shutil.copy2(src, os.path.join(td, fn))
+            for board_tag in ("d10ap", "d101ap", "d11ap", "d111ap", "j171ap"):
+                shutil.copy2(im4m, os.path.join(td, f"apticket.{board_tag}.{ecid}.im4m"))
+            a10_host.tar_create(cx_tar, td)
+            print(f"[+] Built {cx_tar}", flush=True)
+
+def cmd_prepare(ecid: str, force_overlay: bool = False, board: str = "d111ap") -> int:
+    bm = board_meta(board)
+    ecid_label = f"ECID {ecid}" if ecid else "device-agnostic"
+    print_banner(f"Prepare — {bm['name']} ({bm['board_upper']} · iOS 18.7.12 · {ecid_label})")
+    os.makedirs(BUILD_DIR, exist_ok=True)
+    deps_dir, boot_dir = ensure_v5_a10_workspace(ecid or "_pending")
+
+    env = a10_host.tool_env({"YIGITZRA1N_A10_DEPS": deps_dir})
+
+    ensure_a10_boot_tools(deps_dir)
+    if not find_host_bin("ipsw"):
+        raise SystemExit(
+            "[!] Missing required host tool 'ipsw' (needed to decrypt AEA rootfs & decompress kernelcaches).\n"
+            "    Install via Homebrew: brew install blacktop/tap/ipsw"
+        )
+
+    need_small_files = [
+        os.path.join(deps_dir, "raw", "sep-firmware.j171ap.im4p"),
+        os.path.join(deps_dir, "raw", "ramdisk15_update.im4p"),
+        os.path.join(deps_dir, "raw", "kernelcache_iphone8_16.6.im4p"),
+        os.path.join(deps_dir, "raw", "kernelcache_ipadpro2_17.7.11.im4p"),
+        os.path.join(deps_dir, "raw", bm["dt_in"]),
+        os.path.join(deps_dir, "raw", bm["llb_in"]),
+        os.path.join(deps_dir, "raw", bm["manifest"]),
+        os.path.join(deps_dir, "18images", "app.dmg"),
+        os.path.join(deps_dir, "18images", "os.dmg.root_hash"),
+        os.path.join(deps_dir, "18images", "app.dmg.trustcache"),
+    ]
+    if any(not os.path.isfile(p) for p in need_small_files):
+        subprocess.check_call([sys.executable, os.path.join(SCRIPT_DIR, "fetch_deps.py"), "small", "--board", board], env=env)
+    if not (os.path.isfile(os.path.join(deps_dir, "18images", "root.dmg")) and os.path.isfile(os.path.join(deps_dir, "18images", "os.dmg"))):
+        subprocess.check_call([sys.executable, os.path.join(SCRIPT_DIR, "fetch_deps.py"), "18images"], env=env)
+    if not os.path.isfile(os.path.join(deps_dir, bm["f15_dir"], ".complete")):
+        subprocess.check_call([sys.executable, os.path.join(SCRIPT_DIR, "fetch_deps.py"), "15files", "--board", board], env=env)
+    se2_ok = os.path.isfile(os.path.join(deps_dir, "se2_18", ".complete")) or (
+        os.path.isfile(os.path.join(deps_dir, "se2_18", "extracted", "Applications", "MobilePhone.app", "MobilePhone"))
+        and os.path.isfile(os.path.join(deps_dir, "se2_18", "extracted", "usr", "sbin", "fairplayd.H2"))
+        and os.path.isfile(os.path.join(deps_dir, "se2_18", "extracted", "System", "Library", "ThermalMonitor", "D79AP-Info.plist"))
+    )
+    if not se2_ok:
+        subprocess.check_call([sys.executable, os.path.join(SCRIPT_DIR, "fetch_se2_ota.py")], env=env)
+
+    ensure_a10_built_images(deps_dir, env, board=board)
+    if ecid:
+        ensure_a10_boot_bundle(deps_dir, boot_dir, ecid, board=board)
+    else:
+        print(f"[*] No {bm['short_name']} connected yet — ECID-signed boot bundle will be generated automatically at Install/Boot.", flush=True)
+
+    bp_src = os.path.join(deps_dir, "boot_tools", "binpack.dmg")
+    rd15_src = os.path.join(deps_dir, "raw", "ramdisk15_update.im4p")
+    rd_src = os.path.join(deps_dir, "raw", "ramdisk17_update.im4p")
+    hfsplus = os.path.join(deps_dir, "boot_tools", "bin", "hfsplus")
+    req_inputs = [
+        os.path.join(deps_dir, "18images", "root.dmg"),
+        os.path.join(deps_dir, "18images", "os.dmg"),
+        os.path.join(deps_dir, "18images", "app.dmg"),
+        os.path.join(deps_dir, "raw", "sep-firmware.j171ap.im4p"),
+        os.path.join(deps_dir, "built", "custom_sep.im4p"),
+        bp_src, rd15_src, rd_src, hfsplus,
+    ]
+    if ecid:
+        req_inputs.extend([
+            os.path.join(boot_dir, "llb.img4"),
+            os.path.join(boot_dir, "preboot.tar"),
+            os.path.join(boot_dir, "cryptex.tar"),
+            os.path.join(boot_dir, "kernelcachd"),
+        ])
+    verify_manifest(req_inputs, "A10 prepare input")
+
+    comp = compile_a10_components()
+
+    procursus_cache = os.path.join(V5_ROOT, ".cache", "procursus")
+    bs_zst = os.path.join(procursus_cache, "bootstrap-iphoneos-arm64.tar.zst")
+    has_ek = os.path.isdir(os.path.join(procursus_cache, "debs")) and any(
+        fn.startswith("ellekit_") and fn.endswith(".deb")
+        for fn in os.listdir(os.path.join(procursus_cache, "debs"))
+    )
+    if force_overlay or not os.path.isfile(bs_zst) or not has_ek:
+        subprocess.check_call([
+            sys.executable, os.path.join(V5_ROOT, "scripts", "resolve_procursus_debs.py"),
+            "--cache-dir", procursus_cache,
+        ], env=env)
+
+    app_out = os.path.join(V5_ROOT, "build", "yigitzra1n.app")
+    prebuilt_zip = os.path.join(a10_host.ASSETS_DIR, "yigitzra1n-app.zip")
+    if a10_host.IS_MACOS and subprocess.call(
+        [sys.executable, os.path.join(V5_ROOT, "scripts", "build_yigitzra1n_app.py"),
+         "--root", V5_ROOT, "--out-app", app_out],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    ) == 0:
+        print(f"[+] Built full v5 yigitzra1n.app from source with Xcode -> {app_out}")
+    elif os.path.isfile(prebuilt_zip):
+        if os.path.isdir(app_out):
+            shutil.rmtree(app_out)
+        os.makedirs(os.path.dirname(app_out), exist_ok=True)
+        with zipfile.ZipFile(prebuilt_zip, "r") as zf:
+            zf.extractall(os.path.dirname(app_out))
+        for bname in ("yigitzra1n", "yigitzra1n-helper"):
+            bp = os.path.join(app_out, bname)
+            if os.path.isfile(bp):
+                os.chmod(bp, 0o755)
+        print(f"[+] Staged bundled v5 yigitzra1n.app -> {app_out}")
+    elif os.path.isdir(app_out):
+        print(f"[=] Reusing verified v5 yigitzra1n.app -> {app_out}")
+    else:
+        raise SystemExit(f"[!] Missing {app_out}; install Xcode or bundled targets/d111_ios18/assets/yigitzra1n-app.zip")
+
+    ov_out = os.path.join(BUILD_DIR, bm["overlay"])
+    need_ov = force_overlay or not os.path.isfile(ov_out)
+    if not need_ov:
+        ov_mt = os.path.getmtime(ov_out)
+        for dep in (
+            comp["sb_dylib"], comp["gmr"], comp["gmr_client"], bs_zst,
+            os.path.join(comp["dir"], "libygr_camera.dylib"),
+            os.path.join(comp["dir"], "libygr_cellular.dylib"),
+            os.path.join(comp["dir"], "libygr_sensors.dylib"),
+            os.path.join(app_out, "yigitzra1n"), os.path.join(app_out, "yigitzra1n-helper"),
+            os.path.join(SCRIPT_DIR, "build_overlay_a10.py"),
+        ):
+            if os.path.isfile(dep) and os.path.getmtime(dep) > ov_mt:
+                need_ov = True
+                break
+    if need_ov:
+        subprocess.check_call([sys.executable, os.path.join(SCRIPT_DIR, "build_overlay_a10.py"), "--board", board], env=env)
+
+    bp_out = os.path.join(BUILD_DIR, "ygr_binpack.dmg")
+    subprocess.check_call([
+        sys.executable, os.path.join(SCRIPT_DIR, "build_ygr_binpack.py"),
+        "--base", bp_src, "--out", bp_out, "--hfsplus", hfsplus, "--daemon", comp["daemon"],
+    ])
+
+    rd1_out = os.path.join(BUILD_DIR, "ygr_a10_stage1_rd.dmg")
+    subprocess.check_call([
+        sys.executable, os.path.join(SCRIPT_DIR, "build_installer_ramdisk.py"),
+        "--rd-im4p", rd15_src, "--hfsplus", hfsplus, "--out", rd1_out,
+        "--target-ios", "15.0", "--no-split",
+    ])
+    rd_out = os.path.join(BUILD_DIR, "ygr_a10_installer_rd.dmg")
+    subprocess.check_call([
+        sys.executable, os.path.join(SCRIPT_DIR, "build_installer_ramdisk.py"),
+        "--rd-im4p", rd_src, "--hfsplus", hfsplus, "--out", rd_out,
+    ])
+
+    if ecid:
+        sync_preboot_tar(boot_dir)
+    verify_manifest([ov_out, bp_out, rd1_out, rd_out], "A10 prepare output")
+    print("[+] Prepare complete.")
+    return 0
+
+def cmd_install(ecid: str, stage: int = 2, board: str = "d111ap") -> int:
+    bm = board_meta(board)
+    deps_dir, boot_dir = ensure_v5_a10_workspace(ecid)
+    if not os.path.isfile(os.path.join(boot_dir, "llb.img4")) or not os.path.isfile(os.path.join(boot_dir, "preboot.tar")):
+        ensure_a10_boot_bundle(deps_dir, boot_dir, ecid, board=board)
+    iproxy = find_host_bin("iproxy")
+    if not iproxy:
+        raise SystemExit("[!] iproxy not found")
+    env = os.environ.copy()
+    env["YIGITZRA1N_A10_DEPS"] = deps_dir
+
+    if stage == 1:
+        print_banner(f"Install Step 1/2 — {bm['name']}")
+        rd1_dmg = os.path.join(BUILD_DIR, "ygr_a10_stage1_rd.dmg")
+        verify_manifest([rd1_dmg, os.path.join(boot_dir, "preboot.tar")], "A10 install stage 1")
+        print("[*] Booting Step 1 ramdisk...", flush=True)
+        subprocess.check_call([
+            sys.executable, os.path.join(SCRIPT_DIR, "a10_boot.py"),
+            "--direct-pongo", "--ramdisk", rd1_dmg, "--ecid", ecid, "--board", board, "--no-overlay",
+        ], env=env)
+        subprocess.check_call([
+            sys.executable, os.path.join(SCRIPT_DIR, "ygr_a10_install.py"),
+            "--build-dir", deps_dir,
+            "--boot-dir", boot_dir,
+            "--ecid", ecid,
+            "--board", board,
+            "--iproxy", iproxy,
+            "--stage1-preboot-only",
+        ], env=env)
+        return 0
+
+    print_banner(f"Install Step 2/2 — {bm['name']} (iOS 18.7.12)")
+    rd_dmg = os.path.join(BUILD_DIR, "ygr_a10_installer_rd.dmg")
+    ov_tar = os.path.join(BUILD_DIR, bm["overlay"])
+    llb = os.path.join(boot_dir, "llb.img4")
+    sep = os.path.join(deps_dir, "raw", "sep-firmware.j171ap.im4p")
+    verify_manifest([
+        rd_dmg, ov_tar, llb, sep,
+        os.path.join(boot_dir, "preboot.tar"),
+        os.path.join(boot_dir, "cryptex.tar"),
+        os.path.join(deps_dir, "built", "custom_sep.im4p"),
+        os.path.join(BUILD_DIR, "ygr_binpack.dmg"),
+    ], "A10 install + boot prerequisites")
+    print("[*] Booting installer ramdisk...", flush=True)
+    subprocess.check_call([
+        sys.executable, os.path.join(SCRIPT_DIR, "a10_boot.py"),
+        "--llb", llb, "--sep", sep, "--ramdisk", rd_dmg, "--ecid", ecid, "--board", board, "--no-overlay",
+    ], env=env)
+    cmd = [
+        sys.executable, os.path.join(SCRIPT_DIR, "ygr_a10_install.py"),
+        "--build-dir", deps_dir,
+        "--boot-dir", boot_dir,
+        "--overlay", ov_tar,
+        "--board", board,
+        "--iproxy", iproxy,
+    ]
+    subprocess.check_call(cmd, env=env)
+    return 0
+
+def cmd_boot(ecid: str, boot_args: str | None, board: str = "d111ap") -> int:
+    bm = board_meta(board)
+    print_banner(f"Tethered Boot — {bm['name']} (iOS 18.7.12)")
+    deps_dir, boot_dir = ensure_v5_a10_workspace(ecid)
+    if not os.path.isfile(os.path.join(boot_dir, "llb.img4")):
+        ensure_a10_boot_bundle(deps_dir, boot_dir, ecid, board=board)
+    llb = os.path.join(boot_dir, "llb.img4")
+    sep = os.path.join(deps_dir, "built", "custom_sep.im4p")
+    ygr_bp = os.path.join(BUILD_DIR, "ygr_binpack.dmg")
+    verify_manifest([llb, sep, ygr_bp], "A10 boot")
+    env = os.environ.copy()
+    env["YIGITZRA1N_A10_DEPS"] = deps_dir
+    env["YGR_BINPACK_DMG"] = ygr_bp
+    cmd = [sys.executable, os.path.join(SCRIPT_DIR, "a10_boot.py"), "--llb", llb, "--sep", sep, "--ecid", ecid, "--board", board]
+    if boot_args:
+        cmd += ["--boot-args", boot_args]
+    subprocess.check_call(cmd, env=env)
+    return 0
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=["doctor", "prepare", "install", "boot"])
+    ap.add_argument("--ecid", default=None)
+    ap.add_argument("--boot-args", default=None)
+    ap.add_argument("--force", action="store_true")
+    ap.add_argument("--stage", type=int, choices=[1, 2], default=2)
+    ap.add_argument("--board", default="d111ap", choices=["d111ap", "d101ap"])
+    args = ap.parse_args()
+    if args.cmd == "doctor":
+        return cmd_doctor(board=args.board)
+    ecid = resolve_ecid(args.ecid, required=(args.cmd != "prepare"), board=args.board)
+    if args.cmd == "prepare":
+        return cmd_prepare(ecid, force_overlay=args.force, board=args.board)
+    if args.cmd == "install":
+        return cmd_install(ecid, stage=args.stage, board=args.board)
+    return cmd_boot(ecid, args.boot_args, board=args.board)
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        raise SystemExit(130)

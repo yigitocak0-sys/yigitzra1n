@@ -97,7 +97,7 @@ ensure_desktop_gui_installed() {
     local dst_app="$app_sup/yigitzra1n.app"
     local sig_file="$app_sup/.gui_app_sig"
     local bin_sz=""
-    bin_sz="$(stat -f '%z:%m' "$src_app/Contents/MacOS/yigitzra1n" "$ROOT_DIR/yigitzra1n.sh" "$ROOT_DIR/gui/ui/app.js" 2>/dev/null | tr '\n' '|' || echo 0)"
+    bin_sz="$(stat -f '%z:%m' "$src_app/Contents/MacOS/yigitzra1n" "$src_app/Contents/Info.plist" "$ROOT_DIR/yigitzra1n.sh" "$ROOT_DIR/gui/ui/app.js" "$ROOT_DIR/gui/ui/index.html" "$ROOT_DIR/gui/ui/style.css" "$ROOT_DIR/scripts/gui_bridge.py" 2>/dev/null | tr '\n' '|' || echo 0)"
     local want_sig="${cur_ver}:${bin_sz}"
     local have_sig=""
     [[ -f "$sig_file" ]] && have_sig="$(cat "$sig_file" 2>/dev/null || true)"
@@ -106,7 +106,7 @@ ensure_desktop_gui_installed() {
       mkdir -p "$app_sup/ipsw" "$app_sup/build/engine/block/archive" "$app_sup/build/engine/image4" 2>/dev/null || return 0
       if [[ ! -x "$dst_app/Contents/MacOS/yigitzra1n" || "$have_sig" != "$want_sig" ]]; then
         local it=""
-        for it in yigitzra1n.sh VERSION LICENSE README.md config entitlements scripts src tools gui; do
+        for it in yigitzra1n.sh VERSION LICENSE README.md config entitlements scripts src tools gui targets; do
           [[ -e "$ROOT_DIR/$it" ]] && ditto --norsrc "$ROOT_DIR/$it" "$app_sup/$it" 2>/dev/null || true
         done
         rm -rf "$dst_app" 2>/dev/null || true
@@ -142,6 +142,12 @@ ensure_desktop_gui_installed() {
         bn="$(basename "$f")"
         [[ -f "$app_sup/build/engine/image4/$bn" ]] || cp -n "$f" "$app_sup/build/engine/image4/$bn" 2>/dev/null || true
       done
+      if [[ -d "$ROOT_DIR/build/d111_ios18" && ! -e "$app_sup/build/d111_ios18" ]]; then
+        ln -s "$ROOT_DIR/build/d111_ios18" "$app_sup/build/d111_ios18" 2>/dev/null || true
+      fi
+      if [[ -d "$ROOT_DIR/build/yigitzra1n.app" && ! -e "$app_sup/build/yigitzra1n.app" ]]; then
+        ln -s "$ROOT_DIR/build/yigitzra1n.app" "$app_sup/build/yigitzra1n.app" 2>/dev/null || true
+      fi
     else
       xattr -dr com.apple.quarantine "$dst_app" 2>/dev/null || true
       printf '%s\n' "$want_sig" > "$sig_file" 2>/dev/null || true
@@ -206,7 +212,7 @@ ensure_desktop_gui_installed() {
       mkdir -p "$share_dir/ipsw" "$share_dir/build/engine/block/archive" "$share_dir/build/engine/image4" 2>/dev/null || return 0
       if [[ ! -x "$dst_bin" || "$have_sig" != "$want_sig" ]]; then
         local it=""
-        for it in yigitzra1n.sh VERSION LICENSE README.md config entitlements scripts src tools gui yigitzra1n-gui; do
+        for it in yigitzra1n.sh VERSION LICENSE README.md config entitlements scripts src tools gui targets yigitzra1n-gui; do
           [[ -e "$ROOT_DIR/$it" ]] && cp -a "$ROOT_DIR/$it" "$share_dir/" 2>/dev/null || true
         done
         chmod +x "$dst_bin" "$share_dir/yigitzra1n.sh" 2>/dev/null || true
@@ -264,7 +270,7 @@ ensure_desktop_gui_installed() {
 [Desktop Entry]
 Type=Application
 Name=yigitzra1n
-Comment=iOS 16.7.16 (20H392) for iPhone 6s
+Comment=iOS 16.7.16 (iPhone 6s) & iOS 18.7.12 (iPhone 7 Plus)
 Exec="$dst_bin"
 Icon=$icon_val
 Terminal=false
@@ -339,14 +345,14 @@ usage() {
   local ver="3.0"
   [[ -f "$ROOT_DIR/VERSION" ]] && ver="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo 3.0)"
   cat <<EOF
-yigitzra1n v${ver} — iOS 16.7.16 (20H392) for iPhone 6s (macOS & Linux x86_64 | Real SEP + AppleD2255PMU + Baseband + yigitzra1n.app)
-Prerequisite: Your iPhone 6s must be running stock iOS 15.8.8 (19H422) before installation.
+yigitzra1n v${ver} — Unified iOS 16.7.16 (iPhone 6s) & iOS 18.7.12 (iPhone 7 Plus)
+Prerequisite: Device must be running stock iOS 15.8.8 (19H422) before installation.
 
 Commands:
   doctor        Check host tools, IPSWs & connected device.
-  prepare       Download stock IPSWs and build all patched iOS 16.7.16 images.
-  install       Guided DFU restore & boot-block setup.
-  boot          Tethered boot into iOS 16.7.16 (--verbose, --sealed-ssv).
+  prepare       Download stock IPSWs and build all patched images for the target device.
+  install       Install iOS via DFU (requires stock iOS 15.8.8).
+  boot          Tethered boot into iOS 16.7.16 (6s) or iOS 18.7.12 (7 Plus) (--verbose, --sealed-ssv).
   patch         Apply versioned system patches over USB SSH (PMU/Site5 kernel, DeviceTree,
                 Thermal, Sileo/dpkg, Photos wallpaper fix & launcher; --restore, --rebuild).
   install-app   Install or update yigitzra1n.app & SpringBoard tweak over USB SSH.
@@ -373,6 +379,8 @@ Options:
   --yes, -y          Skip interactive confirmation prompts
   --skip-download    Fail instead of downloading missing IPSWs/assets
   --no-update        Skip automatic GitHub update check on startup
+  --show-errors      Show full Python/shell error tracebacks in output
+  --target TARGET    Device target: auto (default), n71_ios16 (6s iOS 16.7.16), d111_ios18 (7 Plus iOS 18.7.12), d101_ios18 (7 Intel iOS 18.7.12, experimental)
   --force            Override unsupported CPID safety guard
 EOF
 }
@@ -384,8 +392,12 @@ case "$CMD" in
 esac
 shift
 
+TARGET_ID="${YIGITZRA1N_TARGET:-auto}"
+SHOW_ERRORS="${YIGITZRA1N_SHOW_ERRORS:-0}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --target) [[ $# -ge 2 ]] || { echo "[ERROR] Missing argument for $1" >&2; exit 2; }; TARGET_ID="$2"; shift 2 ;;
+    --show-errors|--debug) SHOW_ERRORS=1; shift ;;
     --ipsw-dir) [[ $# -ge 2 ]] || { echo "[ERROR] Missing argument for $1" >&2; exit 2; }; IPSW_DIR="$2"; shift 2 ;;
     --skip-download) SKIP_DOWNLOAD=1; shift ;;
     --force) FORCE=1; shift ;;
@@ -422,6 +434,7 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+export YIGITZRA1N_SHOW_ERRORS="$SHOW_ERRORS"
 
 resolve_update_python() {
   if [[ -x "$VENV_PY" ]]; then
@@ -469,6 +482,10 @@ run_self_update() {
 
   local upd_rc=0
   "$py_bin" "$updater" "${args[@]}" || upd_rc=$?
+  if [[ "$upd_rc" -eq 130 ]]; then
+    echo "[*] Stopped by user." >&2
+    exit 130
+  fi
   if [[ "$mode" == "apply" || "$mode" == "version" ]]; then
     if [[ "$upd_rc" -eq 10 || "$upd_rc" -eq 0 ]]; then
       return 0
@@ -524,7 +541,7 @@ if [[ "$CMD" != "clean" && "$CMD" != "messages" && "$CMD" != "update" && "$CMD" 
   export YIGITZRA1N_MSG_CHECKED=1
   telemetry_check_unread_messages || true
 fi
-trap 'exit 130' INT
+trap 'echo ""; echo "[*] Stopped by user." >&2; exit 130' INT TERM
 trap 'telemetry_on_exit "$TELEMETRY_CMD" "$TELEMETRY_STEP" "$?"' EXIT
 trap 'telemetry_trap_err "$TELEMETRY_CMD" "$TELEMETRY_STEP" "yigitzra1n.sh" "$LINENO" "$?" "${BASH_COMMAND:-}"' ERR
 
@@ -830,32 +847,69 @@ is_dfu_mode() {
 }
 
 maybe_enter_recovery_from_ios() {
-  command -v idevice_id >/dev/null 2>&1 || return 0
-  command -v ideviceenterrecovery >/dev/null 2>&1 || return 0
+  local id_bin="" er_bin=""
+  for c in /opt/homebrew/bin/idevice_id /usr/local/bin/idevice_id /usr/bin/idevice_id "$ROOT_DIR/tools/host_bin/macos-universal/idevice_id"; do
+    [[ -x "$c" ]] && { id_bin="$c"; break; }
+  done
+  [[ -n "$id_bin" ]] || id_bin="$(command -v idevice_id 2>/dev/null || true)"
+  [[ -n "$id_bin" ]] || return 0
+
+  local -a er_cands=()
+  for c in /opt/homebrew/bin/ideviceenterrecovery /usr/local/bin/ideviceenterrecovery /usr/bin/ideviceenterrecovery "$ROOT_DIR/tools/host_bin/macos-universal/ideviceenterrecovery"; do
+    [[ -x "$c" ]] && er_cands+=("$c")
+  done
+  if [[ ${#er_cands[@]} -eq 0 ]]; then
+    er_bin="$(command -v ideviceenterrecovery 2>/dev/null || true)"
+    [[ -n "$er_bin" ]] && er_cands+=("$er_bin")
+  fi
+  [[ ${#er_cands[@]} -gt 0 ]] || return 0
 
   local udid=""
-  udid="$(idevice_id -l 2>/dev/null | head -n 1 | tr -d '\r' || true)"
+  udid="$("$id_bin" -l 2>/dev/null | head -n 1 | tr -d '\r' || true)"
   [[ -n "$udid" ]] || return 0
   if [[ "$udid" == *SSHRD* || "$udid" == ffffffff* ]]; then
     return 0
   fi
 
   echo "  [*] Booted iOS detected ($udid) — entering Recovery mode..."
-  if ideviceenterrecovery "$udid" >/dev/null 2>&1; then
+  local entered=0 er_err=""
+  for er_bin in "${er_cands[@]}"; do
+    er_err="$("$er_bin" "$udid" 2>&1)" && { entered=1; break; }
+  done
+  if [[ "$entered" -eq 1 ]]; then
     local w
-    for w in $(seq 1 15); do
+    for w in $(seq 1 18); do
       sleep 1
       if [[ "$(get_irec_mode)" == "Recovery" ]]; then
         return 0
       fi
     done
   else
-    echo "  [!] Could not auto-enter Recovery (unlock phone & tap Trust if prompted, or enter DFU manually)."
+    echo "  [!] Could not auto-enter Recovery (${er_err:-unlock phone & tap Trust, or enter DFU manually})."
   fi
   return 0
 }
 
 try_confirm_dfu() {
+  if [[ "${RESOLVED_TARGET:-n71_ios16}" == "d111_ios18" || "${RESOLVED_TARGET:-n71_ios16}" == "d101_ios18" ]]; then
+    local irec
+    irec="$(find_irecovery_bin)"
+    local q=""
+    q="$("$irec" -q 2>/dev/null || true)"
+    if [[ "$RESOLVED_TARGET" == "d101_ios18" ]]; then
+      if echo "$q" | grep -qi "CPID: 0x8010" && echo "$q" | grep -qi "BDID: 0x0a"; then
+        return 0
+      fi
+      echo "  [!] DFU handle dropped or wrong device (expected iPhone 7 Intel D101, BDID 0x0a). Hold POWER + VOLUME DOWN for ~10s to reset, then enter DFU again."
+    else
+      if echo "$q" | grep -qi "CPID: 0x8010" && echo "$q" | grep -qiE "BDID: 0x0[ce]"; then
+        return 0
+      fi
+      echo "  [!] DFU handle dropped or wrong device (expected iPhone 7 Plus D11/D111). Hold POWER + VOLUME DOWN for ~10s to reset, then enter DFU again."
+    fi
+    sleep 1
+    return 1
+  fi
   local cpid_rc=0
   check_device_cpid "$FORCE" || cpid_rc=$?
   if [[ "$cpid_rc" -eq 0 ]]; then
@@ -872,6 +926,18 @@ prompt_dfu() {
   local step_title="$1"
   local irec
   irec="$(find_irecovery_bin)"
+  local is_a10=0
+  local dev_label="iPhone 6s"
+  local sec_btn="HOME"
+  if [[ "${RESOLVED_TARGET:-n71_ios16}" == "d111_ios18" ]]; then
+    is_a10=1
+    dev_label="iPhone 7 Plus"
+    sec_btn="VOLUME DOWN"
+  elif [[ "${RESOLVED_TARGET:-n71_ios16}" == "d101_ios18" ]]; then
+    is_a10=1
+    dev_label="iPhone 7 (Experimental)"
+    sec_btn="VOLUME DOWN"
+  fi
 
   while true; do
     echo ""
@@ -904,11 +970,11 @@ prompt_dfu() {
     fi
 
     echo ""
-    echo "  [NOTE] Avoid USB-C to Lightning cables on A9 — use USB-A to Lightning (+ adapter if needed)."
+    echo "  [NOTE] Avoid USB-C to Lightning cables — use USB-A to Lightning (+ adapter if needed)."
     echo ""
     echo "  Waiting for DFU mode — choose either method:"
-    echo "    • Put your iPhone 6s into DFU directly at any time (auto-detected immediately!)"
-    echo "    • Or press [Enter] for Guided DFU countdown (4s POWER+HOME -> 10s HOME), or 'q' to abort."
+    echo "    • Put your $dev_label into DFU directly at any time (auto-detected immediately!)"
+    echo "    • Or press [Enter] for Guided DFU countdown (4s POWER+$sec_btn -> 10s $sec_btn), or 'q' to abort."
     echo ""
 
     local wait_rc=0
@@ -989,11 +1055,12 @@ finally:
     fi
 
     local dfu_rc=0
-    python3 - "$irec" "$in_recovery" <<'PY' || dfu_rc=$?
+    python3 - "$irec" "$in_recovery" "$sec_btn" <<'PY' || dfu_rc=$?
 import subprocess, sys, time
 
 irec = sys.argv[1]
 in_recovery = int(sys.argv[2]) == 1
+sec_btn = sys.argv[3]
 
 def query_mode(timeout=0.5):
     try:
@@ -1020,7 +1087,7 @@ for idx, c in enumerate((3, 2, 1), start=1):
 sys.stdout.write("\r    GO!    \n")
 sys.stdout.flush()
 
-sys.stdout.write("  STEP 1: Hold POWER + HOME together (4 sec)\n")
+sys.stdout.write(f"  STEP 1: Hold POWER + {sec_btn} together (4 sec)\n")
 sys.stdout.flush()
 t_step1 = time.monotonic()
 reboot_fired = False
@@ -1040,7 +1107,7 @@ for sec in range(1, 5):
         sys.stdout.write(f"\r    [{bar}] (4/4 sec — 0s left) -> RELEASE POWER NOW!\n")
     sys.stdout.flush()
 
-sys.stdout.write("  STEP 2: Release POWER, keep holding HOME (10 sec)\n")
+sys.stdout.write(f"  STEP 2: Release POWER, keep holding {sec_btn} (10 sec)\n")
 sys.stdout.flush()
 t_step2 = time.monotonic()
 for sec in range(1, 11):
@@ -1050,7 +1117,7 @@ for sec in range(1, 11):
             bar = "=" * sec + " " * (10 - sec)
             rem = 10 - sec
             sys.stdout.write(f"\r    [{bar}] ({sec}/10 sec — {rem}s left)   \n")
-            sys.stdout.write(f"  [+] DFU mode detected at {sec}s! You can release HOME.\n")
+            sys.stdout.write(f"  [+] DFU mode detected at {sec}s! You can release {sec_btn}.\n")
             sys.stdout.flush()
             sys.exit(0)
         sleep_rem = min(0.25, target - time.monotonic())
@@ -1061,7 +1128,7 @@ for sec in range(1, 11):
     sys.stdout.write(f"\r    [{bar}] ({sec}/10 sec — {rem}s left)   ")
     sys.stdout.flush()
     if sec >= 2 and query_mode(timeout=0.45) == "DFU":
-        sys.stdout.write(f"\n  [+] DFU mode detected at {sec}s! You can release HOME.\n")
+        sys.stdout.write(f"\n  [+] DFU mode detected at {sec}s! You can release {sec_btn}.\n")
         sys.stdout.flush()
         sys.exit(0)
 
@@ -1158,7 +1225,7 @@ cmd_prepare() {
   printf 'n71_j71_v3_d2255\n' > "$BUILD_DIR/.n71ap_dt_rev"
 
   TELEMETRY_STEP="PREPARE_6_RAMDISK"
-  echo ">>> [yigitzra1n 6/7] Building Restore RamDisk (Real-SEP) & Maintenance SSH RamDisk..."
+  echo ">>> [yigitzra1n 6/7] Building Restore & SSH RamDisks..."
   telemetry_run_py "05_build_ramdisk.py" \
     --ipsw-ipad5 "$ipsw_ipad5" \
     --out-restore-rd "$BUILD_DIR/098-68700-067.dmg" \
@@ -1205,7 +1272,7 @@ ensure_patched_engine() {
   local f15=""
   f15="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$IPSW_6S_1588_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
   if [[ -d "$raw_dir" && -n "$f15" ]]; then
-    echo "[*] Updating engine patches (Real-SEP v3)..."
+    echo "[*] Updating engine patches..."
     telemetry_run_py "02_patch_engine.py" \
       --raw-dir "$raw_dir" \
       --out-dir "$ENGINE_DIR" \
@@ -1650,7 +1717,7 @@ cmd_boot() {
   local boot_args_str="${BOOT_ARGS:-$default_boot_args}"
   local helper_flags=(-T -X)
 
-  local boot_title="Tethered Boot — iOS 16.7.16 (Real-SEP)"
+  local boot_title="Tethered Boot — iOS 16.7.16"
   prompt_dfu "$boot_title"
 
   local dev_ecid="${YIGITZRA1N_DEVICE_ECID_DEC:-}"
@@ -2273,18 +2340,91 @@ cmd_id() {
 }
 
 cmd_clean() {
-  echo "[*] Removing $BUILD_DIR (keeping ipsw/, .cache/, and saved device boot blocks)..."
   local keep_tmp=""
-  if [[ -d "$ENGINE_DIR/block" || -d "$ENGINE_DIR/image4" ]]; then
-    keep_tmp="$(mktemp -d "${TMPDIR:-/tmp}/yigitzra1n_keep_blocks.XXXXXX")"
-    [[ -d "$ENGINE_DIR/block" ]] && cp -a "$ENGINE_DIR/block" "$keep_tmp/block"
-    [[ -d "$ENGINE_DIR/image4" ]] && cp -a "$ENGINE_DIR/image4" "$keep_tmp/image4"
+  local safe_tmp="/tmp"
+  if [[ "$TARGET_ID" == "d101_ios18" ]]; then
+    echo "[*] Removing experimental iPhone 7 (D101AP) artifacts under $BUILD_DIR/d111_ios18 (keeping shared deps, iPhone 7 Plus overlay, saved boot bundles, and iPhone 6s build)..."
+    rm -f "$BUILD_DIR/d111_ios18/ygr_overlay_d101.tar" \
+          "$BUILD_DIR/d111_ios18/deps/built/llb_d10.bin" \
+          "$BUILD_DIR/d111_ios18/deps/built/DeviceTree_d101ap_18.bin"
+    rm -rf "$BUILD_DIR/d111_ios18/deps/15files_d101"
+    echo "[+] Clean complete (iPhone 7 Experimental)."
+    return 0
+  fi
+
+  if [[ "$TARGET_ID" == "d111_ios18" ]]; then
+    echo "[*] Removing iPhone 7 Plus build artifacts under $BUILD_DIR/d111_ios18 (keeping saved device boot/im4m bundles and iPhone 6s build)..."
+    if [[ -d "$BUILD_DIR/d111_ios18/boot" ]]; then
+      keep_tmp="$(mktemp -d "$safe_tmp/yigitzra1n_keep_a10.XXXXXX")"
+      cp -a "$BUILD_DIR/d111_ios18/boot" "$keep_tmp/boot" || {
+        echo "[ERROR] Failed to back up A10 boot bundles before clean; aborting." >&2
+        rm -rf "$keep_tmp"
+        return 1
+      }
+    fi
+    rm -rf "$BUILD_DIR/d111_ios18"
+    if [[ -n "$keep_tmp" && -d "$keep_tmp/boot" ]]; then
+      mkdir -p "$BUILD_DIR/d111_ios18"
+      mv "$keep_tmp/boot" "$BUILD_DIR/d111_ios18/boot"
+      rm -rf "$keep_tmp"
+    fi
+    echo "[+] Clean complete (iPhone 7 Plus)."
+    return 0
+  fi
+
+  if [[ "$TARGET_ID" == "n71_ios16" ]]; then
+    echo "[*] Removing iPhone 6s build artifacts (keeping ipsw/, .cache/, saved A9 boot blocks, and iPhone 7 Plus build)..."
+    if [[ -d "$BUILD_DIR/d111_ios18" || -d "$ENGINE_DIR/block" || -d "$ENGINE_DIR/image4" ]]; then
+      keep_tmp="$(mktemp -d "$safe_tmp/yigitzra1n_keep_a9.XXXXXX")"
+      if [[ -d "$ENGINE_DIR/block" ]]; then
+        cp -a "$ENGINE_DIR/block" "$keep_tmp/block" || { rm -rf "$keep_tmp"; return 1; }
+      fi
+      if [[ -d "$ENGINE_DIR/image4" ]]; then
+        cp -a "$ENGINE_DIR/image4" "$keep_tmp/image4" || { rm -rf "$keep_tmp"; return 1; }
+      fi
+      if [[ -d "$BUILD_DIR/d111_ios18" ]]; then
+        mv "$BUILD_DIR/d111_ios18" "$keep_tmp/d111_ios18" || { rm -rf "$keep_tmp"; return 1; }
+      fi
+    fi
+    rm -rf "$BUILD_DIR"
+    if [[ -n "$keep_tmp" ]]; then
+      mkdir -p "$BUILD_DIR"
+      if [[ -d "$keep_tmp/block" || -d "$keep_tmp/image4" ]]; then
+        mkdir -p "$ENGINE_DIR"
+        [[ -d "$keep_tmp/block" ]] && mv "$keep_tmp/block" "$ENGINE_DIR/block"
+        [[ -d "$keep_tmp/image4" ]] && mv "$keep_tmp/image4" "$ENGINE_DIR/image4"
+      fi
+      [[ -d "$keep_tmp/d111_ios18" ]] && mv "$keep_tmp/d111_ios18" "$BUILD_DIR/d111_ios18"
+      rm -rf "$keep_tmp"
+    fi
+    echo "[+] Clean complete (iPhone 6s)."
+    return 0
+  fi
+
+  echo "[*] Removing $BUILD_DIR (keeping ipsw/, .cache/, saved A9 boot blocks, and saved A10 boot bundles)..."
+  if [[ -d "$ENGINE_DIR/block" || -d "$ENGINE_DIR/image4" || -d "$BUILD_DIR/d111_ios18/boot" ]]; then
+    keep_tmp="$(mktemp -d "$safe_tmp/yigitzra1n_keep_blocks.XXXXXX")"
+    if [[ -d "$ENGINE_DIR/block" ]]; then
+      cp -a "$ENGINE_DIR/block" "$keep_tmp/block" || { rm -rf "$keep_tmp"; return 1; }
+    fi
+    if [[ -d "$ENGINE_DIR/image4" ]]; then
+      cp -a "$ENGINE_DIR/image4" "$keep_tmp/image4" || { rm -rf "$keep_tmp"; return 1; }
+    fi
+    if [[ -d "$BUILD_DIR/d111_ios18/boot" ]]; then
+      cp -a "$BUILD_DIR/d111_ios18/boot" "$keep_tmp/a10_boot" || { rm -rf "$keep_tmp"; return 1; }
+    fi
   fi
   rm -rf "$BUILD_DIR"
   if [[ -n "$keep_tmp" ]]; then
-    mkdir -p "$ENGINE_DIR"
-    [[ -d "$keep_tmp/block" ]] && mv "$keep_tmp/block" "$ENGINE_DIR/block"
-    [[ -d "$keep_tmp/image4" ]] && mv "$keep_tmp/image4" "$ENGINE_DIR/image4"
+    if [[ -d "$keep_tmp/block" || -d "$keep_tmp/image4" ]]; then
+      mkdir -p "$ENGINE_DIR"
+      [[ -d "$keep_tmp/block" ]] && mv "$keep_tmp/block" "$ENGINE_DIR/block"
+      [[ -d "$keep_tmp/image4" ]] && mv "$keep_tmp/image4" "$ENGINE_DIR/image4"
+    fi
+    if [[ -d "$keep_tmp/a10_boot" ]]; then
+      mkdir -p "$BUILD_DIR/d111_ios18"
+      mv "$keep_tmp/a10_boot" "$BUILD_DIR/d111_ios18/boot"
+    fi
     rm -rf "$keep_tmp"
   fi
   echo "[+] Clean complete."
@@ -2671,6 +2811,196 @@ cmd_install_app() {
     --host "$DEVICE_HOST" \
     --port "$p_port"
 }
+
+detect_v5_target() {
+  if [[ "$TARGET_ID" != "auto" ]]; then
+    echo "$TARGET_ID"
+    return 0
+  fi
+  local irec="$ROOT_DIR/tools/host_bin/macos-universal/irecovery"
+  [[ -x "$irec" ]] || irec="$(command -v irecovery 2>/dev/null || true)"
+  if [[ -n "$irec" ]]; then
+    local q=""
+    q="$("$irec" -q 2>/dev/null || true)"
+    if echo "$q" | grep -qi "CPID: 0x8010"; then
+      if echo "$q" | grep -qiE "BDID: 0x0[ce]"; then
+        echo "d111_ios18"
+        return 0
+      fi
+      if echo "$q" | grep -qi "BDID: 0x0a"; then
+        echo "d101_ios18"
+        return 0
+      fi
+      echo "unsupported_a10"
+      return 0
+    fi
+    if echo "$q" | grep -qiE "CPID: 0x800[03]"; then
+      echo "n71_ios16"
+      return 0
+    fi
+  fi
+  local idev_info=""
+  for _cand in /opt/homebrew/bin/ideviceinfo /usr/local/bin/ideviceinfo "$(command -v ideviceinfo 2>/dev/null || true)" "$ROOT_DIR/tools/host_bin/macos-universal/ideviceinfo"; do
+    if [[ -n "$_cand" && -x "$_cand" ]]; then
+      idev_info="$_cand"
+      break
+    fi
+  done
+  if [[ -n "$idev_info" ]]; then
+    local prod=""
+    prod="$(python3 -c '
+import subprocess, sys
+for extra in (["-s"], []):
+    try:
+        r = subprocess.run([sys.argv[1], *extra, "-k", "ProductType"], capture_output=True, text=True, timeout=2.5)
+        if r.returncode == 0 and r.stdout.strip():
+            print(r.stdout.strip())
+            break
+    except Exception:
+        pass
+' "$idev_info" 2>/dev/null || true)"
+    if [[ "$prod" == "iPhone9,4" || "$prod" == "iPhone9,2" ]]; then
+      echo "d111_ios18"
+      return 0
+    elif [[ "$prod" == "iPhone9,3" ]]; then
+      echo "d101_ios18"
+      return 0
+    elif [[ "$prod" == "iPhone8,1" ]]; then
+      echo "n71_ios16"
+      return 0
+    elif [[ -n "$prod" ]]; then
+      echo "unsupported:$prod"
+      return 0
+    fi
+  fi
+  if [[ -f "$ROOT_DIR/build/d111_ios18/ygr_overlay_d111.tar" && ! -f "$ROOT_DIR/build/hybrid_ipsw/098-68805-067.dmg" ]]; then
+    echo "d111_ios18"
+    return 0
+  fi
+  if [[ -f "$ROOT_DIR/build/d111_ios18/ygr_overlay_d101.tar" && ! -f "$ROOT_DIR/build/hybrid_ipsw/098-68805-067.dmg" ]]; then
+    echo "d101_ios18"
+    return 0
+  fi
+  echo "n71_ios16"
+}
+
+RESOLVED_TARGET="$(detect_v5_target)"
+if [[ "$RESOLVED_TARGET" == unsupported* ]]; then
+  echo "[!] Connected device ($RESOLVED_TARGET) is not supported by yigitzra1n v5 (supported: iPhone 6s N71/N71m, iPhone 7 Plus D111, iPhone 7 D101 experimental)." >&2
+  exit 1
+fi
+if [[ "$RESOLVED_TARGET" == "d111_ios18" || "$RESOLVED_TARGET" == "d101_ios18" ]]; then
+  A10_BOARD="d111ap"
+  A10_LABEL="iPhone 7 Plus"
+  if [[ "$RESOLVED_TARGET" == "d101_ios18" ]]; then
+    A10_BOARD="d101ap"
+    A10_LABEL="iPhone 7 (Experimental)"
+    echo "[!] Experimental target: iPhone 7 Intel (D101AP · iPhone9,3). Build-verified; not yet tested on physical iPhone 7 hardware."
+  fi
+  export YIGITZRA1N_DEVICE_SOC="t8010"
+  export TELEMETRY_META="target=${RESOLVED_TARGET}"
+  case "$CMD" in
+    doctor|prepare|install|boot)
+      if [[ "$CMD" == "prepare" || "$CMD" == "install" || "$CMD" == "boot" ]]; then
+        ensure_python_venv
+      fi
+      local_py="$VENV_PY"
+      [[ -x "$local_py" ]] || local_py="python3"
+      if [[ "$(uname -s)" == "Linux" && ( "$CMD" == "install" || "$CMD" == "boot" ) ]]; then
+        if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
+          if ! grep -qs "4141" /etc/udev/rules.d/*.rules /lib/udev/rules.d/*.rules /usr/lib/udev/rules.d/*.rules 2>/dev/null; then
+            echo "[!] Linux udev rule for Apple DFU/PongoOS USB (05ac:4141) is missing." >&2
+            if [[ -t 0 ]]; then
+              printf "    Install udev rule now with sudo? [Y/n]: "
+              read -r _udev_ans
+              if [[ -z "$_udev_ans" || "$_udev_ans" =~ ^[Yy] ]]; then
+                printf 'ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="4141", TAG+="uaccess", MODE="0666"\nACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="122[27]|128[0-3]|1338", TAG+="uaccess", MODE="0666"\n' | sudo tee /etc/udev/rules.d/99-yigitzra1n-pongo.rules >/dev/null && sudo udevadm control --reload-rules && sudo udevadm trigger || true
+              fi
+            else
+              echo "    Install it once: sudo tee /etc/udev/rules.d/99-yigitzra1n-pongo.rules ... && sudo udevadm control --reload-rules && sudo udevadm trigger" >&2
+            fi
+          fi
+        fi
+        if [[ "$CMD" == "install" && ! -S /var/run/usbmuxd ]] && ! pgrep -x usbmuxd >/dev/null 2>&1; then
+          if command -v systemctl >/dev/null 2>&1; then
+            systemctl start usbmuxd >/dev/null 2>&1 || true
+          fi
+          if [[ ! -S /var/run/usbmuxd ]] && ! pgrep -x usbmuxd >/dev/null 2>&1 && [[ -t 0 ]]; then
+            echo "[!] Linux usbmuxd is not running (/var/run/usbmuxd missing)."
+            printf "    Start usbmuxd now with sudo? [Y/n]: "
+            read -r _mux_ans
+            if [[ -z "$_mux_ans" || "$_mux_ans" =~ ^[Yy] ]]; then
+              sudo systemctl start usbmuxd || true
+              sleep 1
+            fi
+          fi
+          if [[ ! -S /var/run/usbmuxd ]] && ! pgrep -x usbmuxd >/dev/null 2>&1; then
+            echo "[ERROR] Linux usbmuxd is not running (/var/run/usbmuxd missing)." >&2
+            echo "        $A10_LABEL install requires usbmuxd for USB transfer (iproxy)." >&2
+            echo "        Start it first: sudo systemctl start usbmuxd   (or: sudo usbmuxd -f)" >&2
+            exit 1
+          fi
+        fi
+      fi
+      _a10_t0="$(date +%s)"
+      if [[ "$CMD" == "install" ]]; then
+        _a10_stage1_done=0
+        if [[ "${FORCE:-0}" -ne 1 ]]; then
+          for _s1m in "$ROOT_DIR"/build/d111_ios18/boot/*/.stage1_done; do
+            _s1d="$(dirname "$_s1m")"
+            _s1b="$(cat "$_s1d/.board" 2>/dev/null || echo d111ap)"
+            if [[ -f "$_s1m" && "$_s1b" == "$A10_BOARD" && -f "$_s1d/llb.img4" && -f "$_s1d/preboot.tar" ]]; then
+              _a10_stage1_done=1
+              break
+            fi
+          done
+        fi
+        if [[ "$_a10_stage1_done" -eq 1 ]]; then
+          echo "[*] STEP 1/2 (Preboot Bootstrap) already completed — resuming directly at STEP 2/2 (pass --force to re-run STEP 1/2)."
+        else
+          TELEMETRY_STEP="A10_INSTALL_STAGE1"
+          prompt_dfu "STEP 1/2: Preboot Bootstrap — $A10_LABEL (DFU Mode)"
+          telemetry_run_py "$ROOT_DIR/targets/d111_ios18/tools/a10_pipeline.py" install --board "$A10_BOARD" --stage 1
+          echo ""
+          echo "[+] STEP 1/2 complete! Wait a few seconds for device reboot, then enter DFU for STEP 2/2."
+          sleep 4
+        fi
+        TELEMETRY_STEP="A10_INSTALL_STAGE2"
+        prompt_dfu "STEP 2/2: Install iOS 18.7.12 & APFS Split — $A10_LABEL (DFU Mode)"
+        telemetry_run_py "$ROOT_DIR/targets/d111_ios18/tools/a10_pipeline.py" install --board "$A10_BOARD" --stage 2
+        _a10_dur=$(( $(date +%s) - _a10_t0 ))
+        TELEMETRY_DURATION_S="$_a10_dur" telemetry_send "install_success" "install" "INSTALL_DONE" "yigitzra1n.sh" "$LINENO" 0 "installed_ios18" ""
+        telemetry_mark_reported
+        exit 0
+      elif [[ "$CMD" == "boot" ]]; then
+        TELEMETRY_STEP="A10_BOOT"
+        prompt_dfu "Tethered Boot — $A10_LABEL · iOS 18.7.12 (DFU Mode)"
+      elif [[ "$CMD" == "prepare" ]]; then
+        TELEMETRY_STEP="A10_PREPARE"
+      else
+        TELEMETRY_STEP="DOCTOR"
+      fi
+      A10_ARGS=("$CMD" --board "$A10_BOARD")
+      if [[ "$CMD" == "prepare" && "${FORCE:-0}" -eq 1 ]]; then
+        A10_ARGS+=(--force)
+      fi
+      if [[ -n "${BOOT_ARGS:-}" ]]; then
+        A10_ARGS+=(--boot-args "$BOOT_ARGS")
+      elif [[ "$CMD" == "boot" && "${QUIET:-1}" -eq 0 ]]; then
+        A10_ARGS+=(--boot-args "-v wdt=-1 wlan.factory=1")
+      fi
+      telemetry_run_py "$ROOT_DIR/targets/d111_ios18/tools/a10_pipeline.py" "${A10_ARGS[@]}"
+      _a10_dur=$(( $(date +%s) - _a10_t0 ))
+      if [[ "$CMD" == "prepare" ]]; then
+        TELEMETRY_DURATION_S="$_a10_dur" telemetry_send "install_success" "prepare" "PREPARE_DONE" "yigitzra1n.sh" "$LINENO" 0 "prepared_ios18" ""
+      elif [[ "$CMD" == "boot" ]]; then
+        TELEMETRY_DURATION_S="$_a10_dur" telemetry_send "install_success" "boot" "BOOT_DONE" "yigitzra1n.sh" "$LINENO" 0 "booted_ios18" ""
+      fi
+      telemetry_mark_reported
+      exit 0
+      ;;
+  esac
+fi
 
 case "$CMD" in
   doctor)       cmd_doctor ;;

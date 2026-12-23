@@ -93,7 +93,7 @@ EOF
 PAYLOAD_DIR="$STAGE_APP/Contents/Resources/payload"
 rm -rf "$PAYLOAD_DIR"
 mkdir -p "$PAYLOAD_DIR/tools/host_bin" "$PAYLOAD_DIR/gui"
-for it in yigitzra1n.sh VERSION LICENSE README.md config entitlements scripts src; do
+for it in yigitzra1n.sh VERSION LICENSE README.md config entitlements scripts src targets; do
   [[ -e "$ROOT_DIR/$it" ]] && ditto --norsrc "$ROOT_DIR/$it" "$PAYLOAD_DIR/$it"
 done
 ditto --norsrc "$ROOT_DIR/gui/ui" "$PAYLOAD_DIR/gui/ui"
@@ -132,8 +132,10 @@ codesign --force --deep --sign - "$STAGE_APP"
 codesign --verify --deep --strict "$STAGE_APP"
 
 rm -rf "$OUT_APP"
-ditto --norsrc "$STAGE_APP" "$OUT_APP"
+ditto --norsrc --noextattr --noqtn --noacl "$STAGE_APP" "$OUT_APP"
 xattr -cr "$OUT_APP" 2>/dev/null || true
+codesign --force --deep --sign - "$OUT_APP"
+codesign --verify --deep --strict "$OUT_APP"
 
 echo "[+] Built universal macOS yigitzra1n.app -> $OUT_APP"
 du -sh "$OUT_APP"

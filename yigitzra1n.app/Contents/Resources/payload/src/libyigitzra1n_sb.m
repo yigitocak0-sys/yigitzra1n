@@ -8,6 +8,8 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/sysctl.h>
+#include <unistd.h>
 
 typedef struct { double width; double height; } YGSize;
 typedef struct { double x; double y; } YGPoint;
@@ -17,9 +19,95 @@ typedef struct { double top; double left; double bottom; double right; } YGEdgeI
 static inline YGSize YGSizeMake(double w, double h) { YGSize s = {w, h}; return s; }
 static inline YGRect YGRectMake(double x, double y, double w, double h) { YGRect r = {{x, y}, {w, h}}; return r; }
 
-#define YG_SB_PREFS_PATH "/var/mobile/Library/Preferences/com.yigitzra1n.sb.plist"
-#define YG_SB_LOG_PATH   "/tmp/yigitzra1n_sb_tweak.log"
-#define MG_PLIST_PATH    "/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist"
+#define YG_SB_PREFS_PATH        "/var/mobile/Library/Preferences/com.yigitzra1n.sb.plist"
+#define YG_SB_LOG_PATH          "/tmp/yigitzra1n_sb_tweak.log"
+#define MG_PLIST_PATH           "/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist"
+#define SB_OVERRIDES_DISABLED   "/usr/local/share/yigitzra1n/.statusbar_disabled"
+
+static double g_screen_w = 375.0;
+static NSString *(*g_orig_serviceDesc)(id, SEL) = NULL;
+static NSString *(*g_orig_secServiceDesc)(id, SEL) = NULL;
+
+static void detect_hw_geometry(char *hw_out, size_t hw_cap) {
+    hw_out[0] = '\0';
+    size_t sz = hw_cap;
+    if (sysctlbyname("hw.model", hw_out, &sz, NULL, 0) == 0) {
+        if (strncmp(hw_out, "D11", 3) == 0 || strncmp(hw_out, "N66", 3) == 0) {
+            g_screen_w = 414.0;
+        }
+    }
+    char mach[64] = {0};
+    size_t msz = sizeof(mach);
+    if (sysctlbyname("hw.machine", mach, &msz, NULL, 0) == 0) {
+        if (strcmp(mach, "iPhone9,2") == 0 || strcmp(mach, "iPhone9,4") == 0 || strcmp(mach, "iPhone8,2") == 0) {
+            g_screen_w = 414.0;
+        }
+    }
+}
+
+static NSString *yg_serviceDescription(id self, SEL _cmd) {
+    NSString *orig = g_orig_serviceDesc ? g_orig_serviceDesc(self, _cmd) : nil;
+    if (access(SB_OVERRIDES_DISABLED, F_OK) == 0) return orig;
+    if (orig && orig.length > 0) return @"yigitzra1n";
+    return orig;
+}
+
+static NSString *yg_secServiceDescription(id self, SEL _cmd) {
+    NSString *orig = g_orig_secServiceDesc ? g_orig_secServiceDesc(self, _cmd) : nil;
+    if (access(SB_OVERRIDES_DISABLED, F_OK) == 0) return orig;
+    if (orig && orig.length > 0) return @"yigitzra1n";
+    return orig;
+}
+
+static int yg_decode_adrp_ldr(const uint32_t *pc, uint64_t *out_addr, int *out_reg, int is_fp) {
+    uint32_t i0 = pc[0], i1 = pc[1];
+    if ((i0 & 0x9F000000u) != 0x90000000u) return 0;
+    int rd0 = i0 & 0x1f;
+    int64_t imm = (((int64_t)((i0 >> 5) & 0x7ffff)) << 2) | ((i0 >> 29) & 3);
+    if (imm & (1LL << 20)) imm -= (1LL << 21);
+    uint64_t page = ((uint64_t)(uintptr_t)pc & ~0xfffULL) + (uint64_t)(imm << 12);
+    uint32_t expect = is_fp ? 0xFD400000u : 0xF9400000u;
+    if ((i1 & 0xFFC00000u) != expect) return 0;
+    if (((i1 >> 5) & 0x1f) != rd0) return 0;
+    *out_addr = page + (((uint64_t)((i1 >> 10) & 0xfff)) << 3);
+    if (out_reg) *out_reg = i1 & 0x1f;
+    return 1;
+}
+
+static BOOL yg_prime_cc_doubles(const char *sym_name, const double *vals, int count) {
+    void *fn = dlsym(RTLD_DEFAULT, sym_name);
+    if (!fn) return NO;
+    const uint32_t *insns = (const uint32_t *)fn;
+    uint64_t tok_addr = 0;
+    int after_branch = -1;
+    for (int i = 0; i < 16; i++) {
+        uint64_t a = 0;
+        if (yg_decode_adrp_ldr(insns + i, &a, NULL, 0)) {
+            uint32_t i2 = insns[i + 2], i3 = insns[i + 3];
+            if ((i2 & 0xFFFFFC1Fu) == 0xB100041Fu && (i3 & 0xFF00001Fu) == 0x54000001u) {
+                tok_addr = a;
+                after_branch = i + 4;
+                break;
+            }
+        }
+    }
+    if (!tok_addr || after_branch < 0) return NO;
+    uint64_t slots[4] = {0, 0, 0, 0};
+    int found = 0;
+    for (int i = after_branch; i < after_branch + 24 && found < count; i++) {
+        uint64_t a = 0;
+        int reg = -1;
+        if (yg_decode_adrp_ldr(insns + i, &a, &reg, 1)) {
+            if (reg >= 0 && reg < count) { slots[reg] = a; found++; }
+            i++;
+        }
+    }
+    if (found != count) return NO;
+    for (int k = 0; k < count; k++) if (!slots[k]) return NO;
+    for (int k = 0; k < count; k++) *(double *)(uintptr_t)slots[k] = vals[k];
+    __atomic_store_n((long *)(uintptr_t)tok_addr, ~0L, __ATOMIC_RELEASE);
+    return YES;
+}
 
 static double (*g_orig_maxCornerRadius)(id, SEL) = NULL;
 static double (*g_orig_minCornerRadius)(id, SEL) = NULL;
@@ -32,19 +120,71 @@ static YGRect (*g_orig_sensorAreaRect)(id, SEL) = NULL;
 static double (*g_orig_trailingScale)(id, SEL, double, BOOL) = NULL;
 static YGEdgeInsets (*g_orig_portraitInsets)(id, SEL) = NULL;
 static void (*g_orig_viewSetContCR)(id, SEL, double) = NULL;
+static void (*g_orig_sacvSetContCR)(id, SEL, double) = NULL;
+static void (*g_orig_sacvSetIDCR)(id, SEL, double) = NULL;
+static Class (*g_orig_stuiVisualProviderClass)(id, SEL) = NULL;
+static Class (*g_orig_stuiVpSubclass)(id, SEL, id, id) = NULL;
+static Class (*g_orig_uiVpSubclass)(id, SEL, id, id) = NULL;
+static id (*g_orig_stuiSetupInContainer)(id, SEL, id) = NULL;
+static void (*g_orig_stuiAvoidanceUpdated)(id, SEL, YGRect, id, unsigned long long) = NULL;
+static void (*g_orig_savcViewWillLayout)(id, SEL) = NULL;
+static void (*g_orig_primaryFrameChanged)(id, SEL, id, YGRect) = NULL;
 static void (*g_orig_setCAFlipbook)(id, SEL, BOOL) = NULL;
 static void (*g_orig_setFlipbookDisabled)(id, SEL, BOOL) = NULL;
 
 static Class g_forced_vp_class = Nil;
+static Class g_stui_legacy_phone = Nil;
+static Class g_stui_phone = Nil;
+static Class g_stui_dynamic_split = Nil;
+static Class g_ui_legacy_phone = Nil;
+static Class g_ui_phone = Nil;
+static Class g_ui_dynamic_split = Nil;
 static BOOL g_home_safe_area = NO;
 static BOOL g_compact_di = NO;
+static BOOL g_ios18 = NO;
+static BOOL g_d11_ios18 = NO;
+static NSInteger g_di_subtype = 0;
+static BOOL g_force_stui_split = NO;
 static BOOL g_logged_sensor_rect = NO;
+static BOOL g_logged_portrait_insets = NO;
+static BOOL g_logged_stui_vp = NO;
+static BOOL g_logged_ui_vp = NO;
+static BOOL g_logged_stui_setup = NO;
+static BOOL g_logged_idle_pill = NO;
+
+static BOOL install_local_method(Class c, const char *selName, const char *expectRetPrefix,
+                                 unsigned int expectArgs, IMP repl, IMP *origOut) {
+    if (!c || !repl || !origOut || *origOut) return NO;
+    SEL s = sel_registerName(selName);
+    Method m = class_getInstanceMethod(c, s);
+    if (!m) return NO;
+    if (expectArgs > 0 && method_getNumberOfArguments(m) != expectArgs) return NO;
+    if (expectRetPrefix && expectRetPrefix[0]) {
+        char rtype[64] = {0};
+        method_getReturnType(m, rtype, sizeof(rtype));
+        if (strncmp(rtype, expectRetPrefix, strlen(expectRetPrefix)) != 0) return NO;
+    }
+    *origOut = method_getImplementation(m);
+    class_replaceMethod(c, s, repl, method_getTypeEncoding(m));
+    return YES;
+}
 
 static void write_log(const char *msg) {
-    FILE *fp = fopen(YG_SB_LOG_PATH, "a");
+    FILE *fp = fopen("/var/mobile/Library/Logs/yigitzra1n_sb.log", "a");
+    if (!fp) fp = fopen(YG_SB_LOG_PATH, "a");
     if (!fp) return;
     fprintf(fp, "%s\n", msg);
     fclose(fp);
+}
+
+static BOOL is_ios18_or_newer(void) {
+    char rel[32] = {0};
+    size_t sz = sizeof(rel);
+    if (sysctlbyname("kern.osrelease", rel, &sz, NULL, 0) == 0) {
+        int maj = atoi(rel);
+        if (maj >= 24) return YES;
+    }
+    return NO;
 }
 
 static BOOL read_mg_has_dynamic_island(void) {
@@ -55,7 +195,8 @@ static BOOL read_mg_has_dynamic_island(void) {
     NSDictionary *art = ce[@"oPeik/9e8lQWMszEjbPzng"];
     if (![art isKindOfClass:[NSDictionary class]]) return NO;
     NSInteger sub = [art[@"ArtworkDeviceSubType"] integerValue];
-    return (sub == 2556 || sub == 2796);
+    g_di_subtype = sub;
+    return (sub == 2556 || sub == 2796 || sub == 2622 || sub == 2868);
 }
 
 static double yg_maxCornerRadius(id self, SEL _cmd) {
@@ -83,11 +224,308 @@ static BOOL is_aperture_view(id obj) {
     return (strstr(cn, "SystemAperture") != NULL || strstr(cn, "SBSA") != NULL);
 }
 
+static double yg_clamp_aperture_radius(double r) {
+    if (r < 0.0 || (r > 45.0 && r < 260.0)) {
+        return 43.67;
+    }
+    return r;
+}
+
 static void yg_viewSetContCR(id self, SEL _cmd, double r) {
-    if (r > 45.0 && r < 260.0 && pthread_main_np() != 0 && is_aperture_view(self)) {
-        r = 43.67;
+    if (pthread_main_np() != 0 && is_aperture_view(self)) {
+        r = yg_clamp_aperture_radius(r);
     }
     if (g_orig_viewSetContCR) g_orig_viewSetContCR(self, _cmd, r);
+}
+
+static void yg_sacvSetContCR(id self, SEL _cmd, double r) {
+    r = yg_clamp_aperture_radius(r);
+    if (g_orig_sacvSetContCR) g_orig_sacvSetContCR(self, _cmd, r);
+}
+
+static void yg_sacvSetIDCR(id self, SEL _cmd, double r) {
+    r = yg_clamp_aperture_radius(r);
+    if (g_orig_sacvSetIDCR) g_orig_sacvSetIDCR(self, _cmd, r);
+}
+
+static Class yg_stuiVisualProviderClass(id self, SEL _cmd) {
+    Class orig = g_orig_stuiVisualProviderClass ? g_orig_stuiVisualProviderClass(self, _cmd) : Nil;
+    if (g_force_stui_split && g_stui_dynamic_split && orig &&
+        (orig == g_stui_legacy_phone || orig == g_stui_phone)) {
+        if (!g_logged_stui_vp) {
+            g_logged_stui_vp = YES;
+            char buf[160];
+            snprintf(buf, sizeof(buf), "STUIStatusBar provider %s -> %s",
+                     class_getName(orig), class_getName(g_stui_dynamic_split));
+            write_log(buf);
+        }
+        return g_stui_dynamic_split;
+    }
+    if (!g_logged_stui_vp && orig) {
+        g_logged_stui_vp = YES;
+        char buf[160];
+        snprintf(buf, sizeof(buf), "STUIStatusBar provider kept: %s", class_getName(orig));
+        write_log(buf);
+    }
+    return orig;
+}
+
+static Class yg_stuiVpSubclass(id self, SEL _cmd, id screen, id info) {
+    Class orig = g_orig_stuiVpSubclass ? g_orig_stuiVpSubclass(self, _cmd, screen, info) : Nil;
+    if (g_force_stui_split && g_stui_dynamic_split && orig &&
+        (orig == g_stui_legacy_phone || orig == g_stui_phone)) {
+        if (!g_logged_stui_vp) {
+            g_logged_stui_vp = YES;
+            char buf[192];
+            snprintf(buf, sizeof(buf), "STUI +vpSubclass %s -> %s",
+                     class_getName(orig), class_getName(g_stui_dynamic_split));
+            write_log(buf);
+        }
+        return g_stui_dynamic_split;
+    }
+    if (!g_logged_stui_vp && orig) {
+        g_logged_stui_vp = YES;
+        char buf[192];
+        snprintf(buf, sizeof(buf), "STUI +vpSubclass kept: %s", class_getName(orig));
+        write_log(buf);
+    }
+    return orig;
+}
+
+static Class yg_uiVpSubclass(id self, SEL _cmd, id screen, id info) {
+    Class orig = g_orig_uiVpSubclass ? g_orig_uiVpSubclass(self, _cmd, screen, info) : Nil;
+    if (g_force_stui_split && g_ui_dynamic_split && orig &&
+        (orig == g_ui_legacy_phone || orig == g_ui_phone)) {
+        if (!g_logged_ui_vp) {
+            g_logged_ui_vp = YES;
+            char buf[192];
+            snprintf(buf, sizeof(buf), "UI +vpSubclass %s -> %s",
+                     class_getName(orig), class_getName(g_ui_dynamic_split));
+            write_log(buf);
+        }
+        return g_ui_dynamic_split;
+    }
+    if (!g_logged_ui_vp && orig) {
+        g_logged_ui_vp = YES;
+        char buf[192];
+        snprintf(buf, sizeof(buf), "UI +vpSubclass kept: %s", class_getName(orig));
+        write_log(buf);
+    }
+    return orig;
+}
+
+typedef struct { double top; double leading; double bottom; double trailing; } YGDirEdgeInsets;
+
+static YGRect g_real_di_rect = {{0, 0}, {0, 0}};
+
+static double yg_di_top_y(void) {
+    if (g_di_subtype == 2556 || g_di_subtype == 2796) return 11.333333333333336;
+    return 14.0;
+}
+
+static YGRect yg_target_sensor_rect(double screenW) {
+    double w = g_compact_di ? 96.0 : 125.0;
+    double h = g_compact_di ? 32.0 : 36.67;
+    double sw = (screenW > 200.0) ? screenW : g_screen_w;
+    return YGRectMake((sw - w) / 2.0, yg_di_top_y(), w, h);
+}
+
+static YGRect yg_stui_sensor_rect(double statusBarW) {
+    // status bar uses 360pt width on d111 ios 18
+    double sw = (statusBarW >= 300.0 && statusBarW <= 500.0) ? statusBarW : g_screen_w;
+    double scale = (!g_d11_ios18 && is_ios18_or_newer() && sw >= 410.0) ? (414.0 / 360.0) : 1.0;
+    double w = (g_compact_di ? 96.0 : 125.0) * scale;
+    double h = (g_compact_di ? 32.0 : 36.67) * scale;
+    double y = yg_di_top_y() * scale;
+    return YGRectMake((sw - w) / 2.0, y, w, h);
+}
+
+static void yg_prime_stui_dynamic_split_ivars(id vp, double widthHint) {
+    if (!vp) return;
+    double sw = (widthHint >= 300.0 && widthHint <= 500.0) ? widthHint : g_screen_w;
+    Class cls = object_getClass(vp);
+    Ivar ivRect = class_getInstanceVariable(cls, "_sensorAreaRect");
+    Ivar ivWidth = class_getInstanceVariable(cls, "_effectiveTargetDisplayWidth");
+    Ivar ivInsets = class_getInstanceVariable(cls, "_edgeInsets");
+    Ivar ivFlags = class_getInstanceVariable(cls, "_dynamicSplitVisualProviderFlags");
+    YGRect target = yg_stui_sensor_rect(sw);
+    if (ivRect) {
+        *(YGRect *)((uint8_t *)(__bridge void *)vp + ivar_getOffset(ivRect)) = target;
+    }
+    if (ivWidth) {
+        *(double *)((uint8_t *)(__bridge void *)vp + ivar_getOffset(ivWidth)) = sw;
+    }
+    if (ivInsets) {
+        YGDirEdgeInsets ins = g_d11_ios18 ? (YGDirEdgeInsets){ 0.0, 8.0, 0.0, 8.0 }
+                                          : (g_ios18 ? (YGDirEdgeInsets){ 0.0, 12.0, 0.0, 12.0 }
+                                                     : (YGDirEdgeInsets){ 0.0, 24.0, 0.0, 18.0 });
+        *(YGDirEdgeInsets *)((uint8_t *)(__bridge void *)vp + ivar_getOffset(ivInsets)) = ins;
+    }
+    if (ivFlags) {
+        uint8_t *fp = (uint8_t *)(__bridge void *)vp + ivar_getOffset(ivFlags);
+        *fp |= 0x07u;
+    }
+}
+
+static id yg_stuiSetupInContainer(id self, SEL _cmd, id containerView) {
+    double sw = g_screen_w;
+    if (containerView) {
+        YGRect cb = ((YGRect (*)(id, SEL))objc_msgSend)(containerView, sel_registerName("bounds"));
+        if (cb.size.width >= 300.0 && cb.size.width <= 500.0) sw = cb.size.width;
+    }
+    if (g_d11_ios18) sw = 360.0;
+    yg_prime_stui_dynamic_split_ivars(self, sw);
+    id res = g_orig_stuiSetupInContainer ? g_orig_stuiSetupInContainer(self, _cmd, containerView) : nil;
+    if (!g_logged_stui_setup) {
+        g_logged_stui_setup = YES;
+        Class cls = object_getClass(self);
+        Ivar ivIns = class_getInstanceVariable(cls, "_edgeInsets");
+        Ivar ivRect = class_getInstanceVariable(cls, "_sensorAreaRect");
+        YGDirEdgeInsets postIns = ivIns ? *(YGDirEdgeInsets *)((uint8_t *)(__bridge void *)self + ivar_getOffset(ivIns)) : (YGDirEdgeInsets){0,0,0,0};
+        YGRect postR = ivRect ? *(YGRect *)((uint8_t *)(__bridge void *)self + ivar_getOffset(ivRect)) : (YGRect){{0,0},{0,0}};
+        char buf[256];
+        snprintf(buf, sizeof(buf), "STUI(%s) post-setup sensor=(%.1f,%.2f,%.1f,%.2f) w=%.0f postInsets=(t=%.1f,l=%.1f,b=%.1f,r=%.1f)",
+                 class_getName(cls), postR.origin.x, postR.origin.y, postR.size.width, postR.size.height,
+                 sw, postIns.top, postIns.leading, postIns.bottom, postIns.trailing);
+        write_log(buf);
+    }
+    return res;
+}
+
+static void yg_stuiAvoidanceUpdated(id self, SEL _cmd, YGRect frame, id animSettings, unsigned long long opts) {
+    yg_prime_stui_dynamic_split_ivars(self, g_screen_w);
+    if (frame.size.width < 20.0 || frame.size.height < 20.0) {
+        frame = yg_stui_sensor_rect(g_screen_w);
+    }
+    if (g_orig_stuiAvoidanceUpdated) {
+        g_orig_stuiAvoidanceUpdated(self, _cmd, frame, animSettings, opts);
+    }
+}
+
+#define YG_IDLE_PILL_TAG 0x79674449L
+
+static id yg_find_subview_of_class(id view, Class targetCls, id skipView, int depth) {
+    if (!view || !targetCls || depth > 6) return nil;
+    NSArray *subs = ((NSArray *(*)(id, SEL))objc_msgSend)(view, sel_registerName("subviews"));
+    for (id sv in subs) {
+        if (sv == skipView) continue;
+        if ([sv isKindOfClass:targetCls]) return sv;
+        id found = yg_find_subview_of_class(sv, targetCls, skipView, depth + 1);
+        if (found) return found;
+    }
+    return nil;
+}
+
+static YGRect yg_query_real_aperture_rect(id vc, YGRect bounds) {
+    YGRect r = {{0, 0}, {0, 0}};
+    SEL fSel = sel_registerName("_frameForSensorRegionInBounds:");
+    if ([vc respondsToSelector:fSel]) {
+        r = ((YGRect (*)(id, SEL, YGRect))objc_msgSend)(vc, fSel, bounds);
+    }
+    if (r.size.width < 50.0 || r.size.height < 20.0) {
+        SEL mSel = sel_registerName("minimumSensorRegionFrame");
+        if ([vc respondsToSelector:mSel]) {
+            r = ((YGRect (*)(id, SEL))objc_msgSend)(vc, mSel);
+        }
+    }
+    if (r.size.width >= 50.0 && r.size.height >= 20.0) {
+        g_real_di_rect = r;
+        return r;
+    }
+    return yg_target_sensor_rect(bounds.size.width);
+}
+
+static void yg_syncIdlePill(id self) {
+    if (!self) return;
+    id rootView = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("view"));
+    if (!rootView) return;
+    YGRect b = ((YGRect (*)(id, SEL))objc_msgSend)(rootView, sel_registerName("bounds"));
+    id pill = ((id (*)(id, SEL, long))objc_msgSend)(rootView, sel_registerName("viewWithTag:"), YG_IDLE_PILL_TAG);
+    if (!pill) {
+        Class uiViewCls = objc_getClass("UIView");
+        Class uiColorCls = objc_getClass("UIColor");
+        if (!uiViewCls || !uiColorCls) return;
+        YGRect r = yg_target_sensor_rect(b.size.width);
+        pill = ((id (*)(id, SEL, YGRect))objc_msgSend)(((id (*)(id, SEL))objc_msgSend)(uiViewCls, sel_registerName("alloc")),
+                                                       sel_registerName("initWithFrame:"), r);
+        if (!pill) return;
+        ((void (*)(id, SEL, long))objc_msgSend)(pill, sel_registerName("setTag:"), YG_IDLE_PILL_TAG);
+        id black = ((id (*)(id, SEL))objc_msgSend)(uiColorCls, sel_registerName("blackColor"));
+        ((void (*)(id, SEL, id))objc_msgSend)(pill, sel_registerName("setBackgroundColor:"), black);
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(pill, sel_registerName("setUserInteractionEnabled:"), NO);
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(pill, sel_registerName("setClipsToBounds:"), YES);
+        ((void (*)(id, SEL, id, long))objc_msgSend)(rootView, sel_registerName("insertSubview:atIndex:"), pill, 0);
+    }
+    BOOL isLandscape = (b.size.width > b.size.height) || (b.size.width < 200.0);
+    if (isLandscape) {
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(pill, sel_registerName("setHidden:"), YES);
+        return;
+    }
+    YGRect r = yg_query_real_aperture_rect(self, b);
+    BOOL activeExpanded = NO;
+    Class sacvCls = objc_getClass("SBSystemApertureContainerView");
+    if (sacvCls) {
+        SEL primary = sel_registerName("_primaryContainerView");
+        id sv = (g_ios18 && [self respondsToSelector:primary])
+            ? ((id (*)(id, SEL))objc_msgSend)(self, primary)
+            : yg_find_subview_of_class(rootView, sacvCls, pill, 0);
+        if (sv) {
+            BOOL svHidden = ((BOOL (*)(id, SEL))objc_msgSend)(sv, sel_registerName("isHidden"));
+            double svAlpha = ((double (*)(id, SEL))objc_msgSend)(sv, sel_registerName("alpha"));
+            YGRect sb = ((YGRect (*)(id, SEL))objc_msgSend)(sv, sel_registerName("bounds"));
+            YGRect cf = ((YGRect (*)(id, SEL, YGRect, id))objc_msgSend)(sv, sel_registerName("convertRect:toView:"), sb, rootView);
+            if (!svHidden && svAlpha >= 0.05 &&
+                cf.size.width >= 50.0 && cf.size.height >= 24.0 && cf.origin.y >= 4.0 && cf.origin.y <= 36.0) {
+                static BOOL logged_cf = NO;
+                if (!logged_cf) {
+                    logged_cf = YES;
+                    char cb[192];
+                    snprintf(cb, sizeof(cb), "live SBSystemApertureContainerView rect=(%.2f,%.2f,%.2f,%.2f) vs sensor=(%.2f,%.2f,%.2f,%.2f)",
+                             cf.origin.x, cf.origin.y, cf.size.width, cf.size.height,
+                             r.origin.x, r.origin.y, r.size.width, r.size.height);
+                    write_log(cb);
+                }
+                if (!g_ios18 && cf.size.height <= 48.0) {
+                    r.origin.y = cf.origin.y + (cf.size.height - r.size.height) / 2.0;
+                }
+                if (cf.size.width > r.size.width + 8.0 || cf.size.height > r.size.height + 6.0) {
+                    activeExpanded = YES;
+                }
+            }
+        }
+    }
+    if (!g_logged_idle_pill) {
+        g_logged_idle_pill = YES;
+        char buf[192];
+        snprintf(buf, sizeof(buf), "aligned persistent idle DI capsule to live sensorRect=(%.2f,%.2f,%.2f,%.2f) in bounds %.0fx%.0f",
+                 r.origin.x, r.origin.y, r.size.width, r.size.height, b.size.width, b.size.height);
+        write_log(buf);
+    }
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(pill, sel_registerName("setHidden:"), activeExpanded);
+    ((void (*)(id, SEL, YGRect))objc_msgSend)(pill, sel_registerName("setFrame:"), r);
+    id layer = ((id (*)(id, SEL))objc_msgSend)(pill, sel_registerName("layer"));
+    if (layer) {
+        ((void (*)(id, SEL, double))objc_msgSend)(layer, sel_registerName("setCornerRadius:"), r.size.height / 2.0);
+        ((void (*)(id, SEL, id))objc_msgSend)(layer, sel_registerName("setCornerCurve:"), @"continuous");
+    }
+    if (!g_ios18) {
+        ((void (*)(id, SEL, id))objc_msgSend)(rootView, sel_registerName("sendSubviewToBack:"), pill);
+    }
+}
+
+static void yg_savcLayout(id self, SEL _cmd) {
+    if (g_orig_savcViewWillLayout) g_orig_savcViewWillLayout(self, _cmd);
+    yg_syncIdlePill(self);
+}
+
+static void yg_primaryFrameChanged(id self, SEL _cmd, id container, YGRect frame) {
+    if (g_orig_primaryFrameChanged) g_orig_primaryFrameChanged(self, _cmd, container, frame);
+    if (!((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("viewIfLoaded"))) return;
+    SEL primary = sel_registerName("_primaryContainerView");
+    if ([self respondsToSelector:primary] &&
+        ((id (*)(id, SEL))objc_msgSend)(self, primary) == container) {
+        yg_syncIdlePill(self);
+    }
 }
 
 static YGSize yg_dsSensorAreaSize(id self, SEL _cmd) {
@@ -100,7 +538,7 @@ static YGRect yg_dsSensorAreaRect(id self, SEL _cmd) {
     YGRect orig = g_orig_sensorAreaRect ? g_orig_sensorAreaRect(self, _cmd) : YGRectMake(0, 0, 0, 0);
     double w = g_compact_di ? 96.0 : 125.0;
     double h = g_compact_di ? 32.0 : 36.67;
-    double x = (375.0 - w) / 2.0;
+    double x = (g_screen_w - w) / 2.0;
     double y = 11.33;
     if (!g_logged_sensor_rect) {
         g_logged_sensor_rect = YES;
@@ -115,7 +553,7 @@ static YGRect yg_dsSensorAreaRect(id self, SEL _cmd) {
 static double yg_dsTargetWidth(id self, SEL _cmd) {
     (void)self;
     (void)_cmd;
-    return 375.0;
+    return g_screen_w;
 }
 
 static double yg_dsTrailingScale(id self, SEL _cmd, double width, BOOL privacy) {
@@ -150,9 +588,20 @@ static YGEdgeInsets yg_portraitInsets(id self, SEL _cmd) {
     if (g_home_safe_area && self) {
         NSUInteger cols = ((NSUInteger (*)(id, SEL))objc_msgSend)(self, sel_registerName("numberOfPortraitColumns"));
         NSUInteger rows = ((NSUInteger (*)(id, SEL))objc_msgSend)(self, sel_registerName("numberOfPortraitRows"));
-        if (cols == 4 && rows == 6 && ins.top > 0.0 && ins.top < 50.0) {
-            ins.top = g_compact_di ? 50.0 : 56.0;
+        double origTop = ins.top;
+        double targetTop = g_d11_ios18 ? (g_compact_di ? 60.0 : 64.0)
+                                       : (g_ios18 ? (g_compact_di ? 52.0 : 56.0)
+                                                  : (g_compact_di ? 50.0 : 56.0));
+        if (cols == 4 && (rows == 6 || rows == 5) && ins.top > 0.0 && ins.top < targetTop) {
+            ins.top = targetTop;
             if (ins.bottom > 125.0) ins.bottom = 122.0;
+            if (!g_logged_portrait_insets) {
+                g_logged_portrait_insets = YES;
+                char buf[160];
+                snprintf(buf, sizeof(buf), "applied portraitLayoutInsets (%lux%lu): top %.1f -> %.1f, bottom %.1f",
+                         (unsigned long)cols, (unsigned long)rows, origTop, ins.top, ins.bottom);
+                write_log(buf);
+            }
         }
     }
     return ins;
@@ -183,11 +632,45 @@ static void yg_setFlipbookDisabled(id self, SEL _cmd, BOOL disabled) {
 __attribute__((constructor))
 static void yigitzra1n_sb_init(void) {
     @autoreleasepool {
+        char hw[32];
+        detect_hw_geometry(hw, sizeof(hw));
+
+        if (strncmp(hw, "D11", 3) == 0) {
+            if (dlopen("/System/Library/PrivateFrameworks/ControlCenterUIKit.framework/ControlCenterUIKit", RTLD_NOW | RTLD_GLOBAL)) {
+                const double grid[2]   = { 70.0, 46.0 / 3.0 };
+                const double bounds[4] = { 0.0, 0.0, 389.0, 736.0 };
+                BOOL ok1 = yg_prime_cc_doubles("CCUIPortraitMainListGridGeometryInfo", grid, 2);
+                BOOL ok2 = yg_prime_cc_doubles("CCUIReferenceScreenBounds", bounds, 4);
+                write_log((ok1 && ok2)
+                    ? "primed 414pt 4-col ControlCenterUIKit geometry"
+                    : "skipped 4-col ControlCenterUIKit geometry (symbol/pattern mismatch)");
+            }
+        }
+
+        if (access(SB_OVERRIDES_DISABLED, F_OK) != 0) {
+            dlopen("/System/Library/PrivateFrameworks/SystemStatus.framework/SystemStatus", RTLD_LAZY);
+            Class simCls = objc_getClass("STTelephonyStatusDomainSIMInfo");
+            if (simCls) {
+                Method m1 = class_getInstanceMethod(simCls, sel_registerName("serviceDescription"));
+                if (m1) {
+                    g_orig_serviceDesc = (NSString *(*)(id, SEL))method_getImplementation(m1);
+                    method_setImplementation(m1, (IMP)yg_serviceDescription);
+                }
+                Method m2 = class_getInstanceMethod(simCls, sel_registerName("secondaryServiceDescription"));
+                if (m2) {
+                    g_orig_secServiceDesc = (NSString *(*)(id, SEL))method_getImplementation(m2);
+                    method_setImplementation(m2, (IMP)yg_secServiceDescription);
+                }
+                write_log("hooked STTelephonyStatusDomainSIMInfo -> yigitzra1n");
+            }
+        }
+
         NSDictionary *prefs = [NSDictionary dictionaryWithContentsOfFile:@YG_SB_PREFS_PATH];
         if (![prefs isKindOfClass:[NSDictionary class]]) {
             return;
         }
 
+        BOOL ios18 = is_ios18_or_newer();
         BOOL mgDi = read_mg_has_dynamic_island();
         BOOL diPref = (prefs[@"dynamic_island_enabled"] != nil) ? [prefs[@"dynamic_island_enabled"] boolValue] : mgDi;
         BOOL diActive = mgDi && diPref;
@@ -198,8 +681,10 @@ static void yigitzra1n_sb_init(void) {
         NSString *sbStyle = (diActive && [prefs[@"status_bar_style"] isKindOfClass:[NSString class]]) ? prefs[@"status_bar_style"] : @"";
         BOOL aodLcdFix = [prefs[@"aod_lcd_fix"] boolValue];
         g_compact_di = compactDi;
+        g_ios18 = ios18;
+        g_d11_ios18 = ios18 && (strncmp(hw, "D11", 3) == 0);
 
-        if (!fixCorners && !compactDi && !homeSafeArea && sbStyle.length == 0 && !aodLcdFix) {
+        if (!fixCorners && !compactDi && !homeSafeArea && sbStyle.length == 0 && !aodLcdFix && !(ios18 && diActive)) {
             return;
         }
 
@@ -208,19 +693,30 @@ static void yigitzra1n_sb_init(void) {
             Class lm = objc_getClass("SBUISystemApertureLayoutMetrics");
             if (lm) {
                 if (fixCorners) {
-                    Method m = class_getInstanceMethod(lm, sel_registerName("maximumContinuousCornerRadius"));
-                    if (m) {
-                        g_orig_maxCornerRadius = (double (*)(id, SEL))method_getImplementation(m);
-                        method_setImplementation(m, (IMP)yg_maxCornerRadius);
+                    if (install_local_method(lm, "maximumContinuousCornerRadius", "d", 2,
+                                             (IMP)yg_maxCornerRadius, (IMP *)&g_orig_maxCornerRadius)) {
                         write_log("hooked maximumContinuousCornerRadius -> 43.67");
                     }
-                    dlopen("/System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore", RTLD_LAZY);
-                    Class uiv = objc_getClass("UIView");
-                    if (uiv) {
-                        Method vcr = class_getInstanceMethod(uiv, sel_registerName("_setContinuousCornerRadius:"));
-                        if (vcr) {
-                            g_orig_viewSetContCR = (void (*)(id, SEL, double))method_getImplementation(vcr);
-                            method_setImplementation(vcr, (IMP)yg_viewSetContCR);
+                    dlopen("/System/Library/PrivateFrameworks/SpringBoard.framework/SpringBoard", RTLD_LAZY);
+                    Class sacv = objc_getClass("SBSystemApertureContainerView");
+                    BOOL hookedContainer = NO;
+                    if (ios18 && sacv) {
+                        if (install_local_method(sacv, "_setContinuousCornerRadius:", "v", 3,
+                                                 (IMP)yg_sacvSetContCR, (IMP *)&g_orig_sacvSetContCR)) {
+                            hookedContainer = YES;
+                        }
+                        if (install_local_method(sacv, "setIDCornerRadius:", "v", 3,
+                                                 (IMP)yg_sacvSetIDCR, (IMP *)&g_orig_sacvSetIDCR)) {
+                            hookedContainer = YES;
+                        }
+                        if (hookedContainer) write_log("hooked SBSystemApertureContainerView corner radius (local)");
+                    }
+                    if (!ios18 && !hookedContainer) {
+                        dlopen("/System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore", RTLD_LAZY);
+                        Class uiv = objc_getClass("UIView");
+                        if (uiv) {
+                            install_local_method(uiv, "_setContinuousCornerRadius:", "v", 3,
+                                                 (IMP)yg_viewSetContCR, (IMP *)&g_orig_viewSetContCR);
                         }
                     }
                 }
@@ -259,12 +755,77 @@ static void yigitzra1n_sb_init(void) {
                     g_home_safe_area = YES;
                     g_orig_portraitInsets = (YGEdgeInsets (*)(id, SEL))method_getImplementation(m);
                     method_setImplementation(m, (IMP)yg_portraitInsets);
-                    write_log(compactDi ? "hooked portraitLayoutInsets -> top=50" : "hooked portraitLayoutInsets -> top=56");
+                    write_log("hooked portraitLayoutInsets");
                 }
             }
         }
 
-        if ([sbStyle isEqualToString:@"dynamic_split"]) {
+        // keep a black pill behind the aperture when idle on lcd
+        if (ios18 && diActive) {
+            dlopen("/System/Library/PrivateFrameworks/SpringBoard.framework/SpringBoard", RTLD_LAZY);
+            Class savc = objc_getClass("SBSystemApertureViewController");
+            if (savc) {
+                const char *layoutSel = g_ios18 ? "viewDidLayoutSubviews" : "viewWillLayoutSubviews";
+                if (install_local_method(savc, layoutSel, "v", 2,
+                                         (IMP)yg_savcLayout, (IMP *)&g_orig_savcViewWillLayout)) {
+                    if (g_ios18) {
+                        install_local_method(savc, "systemApertureContainerView:didChangeFrame:", "v", 4,
+                                             (IMP)yg_primaryFrameChanged, (IMP *)&g_orig_primaryFrameChanged);
+                    }
+                    write_log("hooked SBSystemApertureViewController persistent idle capsule");
+                }
+            }
+        }
+
+        if (ios18 && [sbStyle isEqualToString:@"dynamic_split"]) {
+            dlopen("/System/Library/PrivateFrameworks/SystemStatusUI.framework/SystemStatusUI", RTLD_LAZY);
+            g_stui_legacy_phone = objc_getClass("STUIStatusBarVisualProvider_LegacyPhone");
+            g_stui_phone = objc_getClass("STUIStatusBarVisualProvider_Phone");
+            Class dsBase = objc_getClass("STUIStatusBarVisualProvider_DynamicSplit");
+            Class dsMed = objc_getClass("STUIStatusBarVisualProvider_DynamicSplitMedium");
+            g_stui_dynamic_split = dsMed ? dsMed : dsBase;
+            Class stBar = objc_getClass("STUIStatusBar");
+            if (g_stui_dynamic_split && g_stui_phone) {
+                g_force_stui_split = YES;
+                if (stBar) {
+                    install_local_method(stBar, "_visualProviderClass", "#", 2,
+                                         (IMP)yg_stuiVisualProviderClass, (IMP *)&g_orig_stuiVisualProviderClass);
+                }
+                SEL vpSel = sel_registerName("visualProviderSubclassForScreen:visualProviderInfo:");
+                Method cm = class_getClassMethod(g_stui_phone, vpSel);
+                if (cm && method_getImplementation(cm) != (IMP)yg_stuiVpSubclass) {
+                    g_orig_stuiVpSubclass = (Class (*)(id, SEL, id, id))method_getImplementation(cm);
+                    class_replaceMethod(object_getClass(g_stui_phone), vpSel, (IMP)yg_stuiVpSubclass, method_getTypeEncoding(cm));
+                }
+                if (dsBase) {
+                    install_local_method(dsBase, "setupInContainerView:", "@", 3,
+                                         (IMP)yg_stuiSetupInContainer, (IMP *)&g_orig_stuiSetupInContainer);
+                    if (!g_ios18) {
+                        install_local_method(dsBase, "avoidanceFrameUpdatedFromFrame:withAnimationSettings:options:", "v", 5,
+                                             (IMP)yg_stuiAvoidanceUpdated, (IMP *)&g_orig_stuiAvoidanceUpdated);
+                    }
+                    Method ism = class_getInstanceMethod(dsBase, sel_registerName("itemSpacing"));
+                    if (ism) {
+                        class_replaceMethod(dsBase, sel_registerName("itemSpacing"),
+                                            (IMP)yg_dsItemSpacing, method_getTypeEncoding(ism));
+                    }
+                }
+                dlopen("/System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore", RTLD_LAZY);
+                g_ui_legacy_phone = objc_getClass("_UIStatusBarVisualProvider_LegacyPhone");
+                g_ui_phone = objc_getClass("_UIStatusBarVisualProvider_Phone");
+                g_ui_dynamic_split = objc_getClass("_UIStatusBarVisualProvider_DynamicSplit");
+                if (g_ui_dynamic_split && g_ui_phone) {
+                    Method ucm = class_getClassMethod(g_ui_phone, vpSel);
+                    if (ucm && method_getImplementation(ucm) != (IMP)yg_uiVpSubclass) {
+                        g_orig_uiVpSubclass = (Class (*)(id, SEL, id, id))method_getImplementation(ucm);
+                        class_replaceMethod(object_getClass(g_ui_phone), vpSel, (IMP)yg_uiVpSubclass, method_getTypeEncoding(ucm));
+                    }
+                }
+                write_log("hooked STUIStatusBar -> DynamicSplit (iOS 18)");
+            }
+        }
+
+        if ([sbStyle isEqualToString:@"dynamic_split"] && !ios18) {
             dlopen("/System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore", RTLD_LAZY);
             Class targetCls = objc_getClass("_UIStatusBarVisualProvider_DynamicSplit");
             if (targetCls) {

@@ -1,0 +1,479 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+import argparse
+import ctypes
+import ctypes.util
+import os
+import struct
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import a10_host
+
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+V5_ROOT = os.path.dirname(os.path.dirname(BASE))
+V5_BUILD = os.path.join(V5_ROOT, "build", "d111_ios18")
+DEPS_ROOT = os.environ.get("YIGITZRA1N_A10_DEPS") or os.path.join(V5_BUILD, "deps")
+TOOLS = os.path.join(DEPS_ROOT, "boot_tools")
+BIN = os.path.join(TOOLS, "bin")
+
+IRECOVERY = a10_host.find_host_bin("irecovery") or os.path.join(BIN, "irecovery")
+OPENRA1N = a10_host.find_host_bin("openra1n") or os.path.join(BIN, "openra1n")
+GASTER = os.path.join(BIN, "gaster")
+PALERA1N = os.path.join(TOOLS, "palera1n")
+PONGO_BIN = os.path.join(TOOLS, "Pongo.bin")
+SEP_RACER = os.path.join(TOOLS, "sep_racer")
+KPF_PONGO = os.path.join(TOOLS, "checkra1n-kpf-pongo")
+PALERA1N_RD = os.path.join(TOOLS, "ramdisk.dmg")
+BINPACK_DMG = os.environ.get("YGR_BINPACK_DMG") or os.path.join(V5_BUILD, "ygr_binpack.dmg")
+A10_BOOTLOGO_MOD = os.path.join(V5_BUILD, "compiled", "ygr_a10_bootlogo.bin")
+MAC_BIN = os.path.join(V5_ROOT, "tools", "host_bin", "macos-universal")
+LIBUSB_PATH = os.path.join(MAC_BIN, "libusb-1.0.dylib") if a10_host.IS_MACOS else ""
+if a10_host.IS_MACOS and not os.path.isfile(LIBUSB_PATH):
+    LIBUSB_PATH = os.path.join(BIN, "libusb-1.0.dylib")
+
+P1_FLAGS = "0x4000001"
+# keep fakefs bit off for ramdisk boot
+P1_RAMDISK_FLAGS = "0x4000000"
+DEFAULT_BOOT_ARGS = "wdt=-1 wlan.factory=1"
+VERBOSE_BOOT_ARGS = "-v wdt=-1 wlan.factory=1"
+SPLIT_BOOT_ARGS = "rd=md0 wdt=-1"
+
+BOOT_LOG_PATH = os.path.join(V5_ROOT, "build", ".tmp", "a10_boot.log")
+
+def _log_raw(text: str) -> None:
+    try:
+        os.makedirs(os.path.dirname(BOOT_LOG_PATH), exist_ok=True)
+        with open(BOOT_LOG_PATH, "a", encoding="utf-8", errors="replace") as lf:
+            lf.write(text)
+            if not text.endswith("\n"):
+                lf.write("\n")
+    except Exception:
+        pass
+
+def _run_quiet(cmd: list[str], timeout: float | None = None, check: bool = False) -> subprocess.CompletedProcess:
+    _log_raw(f"$ {' '.join(cmd)}")
+    r = subprocess.run(cmd, env=_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=timeout)
+    if r.stdout:
+        _log_raw(r.stdout)
+    if check and r.returncode != 0:
+        tail = "\n".join(r.stdout.splitlines()[-12:]) if r.stdout else ""
+        raise RuntimeError(f"Step failed (rc={r.returncode}). Log: {BOOT_LOG_PATH}\n{tail}")
+    return r
+
+def _env():
+    e = a10_host.tool_env()
+    if a10_host.IS_MACOS:
+        e["DYLD_LIBRARY_PATH"] = BIN
+    return e
+
+def query_irecovery() -> dict[str, str]:
+    r = subprocess.run([IRECOVERY, "-q"], capture_output=True, text=True, env=_env())
+    info = {}
+    for line in (r.stdout + "\n" + r.stderr).splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            info[k.strip().upper()] = v.strip()
+    return info
+
+def fix_recovery_autoboot() -> None:
+    print("[*] Device in Recovery mode — setting auto-boot=true and rebooting...", flush=True)
+    for cmd in ("setenv auto-boot true", "saveenv", "reboot"):
+        subprocess.run([IRECOVERY, "-c", cmd], env=_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+BOARD_BDIDS = {
+    "d111ap": ({"0x0c", "0x0e"}, "iPhone 7 Plus (D11/D111)"),
+    "d101ap": ({"0x0a"}, "iPhone 7 (D101 · Experimental)"),
+}
+
+def wait_for_dfu(expected_ecid: str | None = None, board: str = "d111ap") -> dict[str, str]:
+    allowed_bdids, dev_label = BOARD_BDIDS.get(board, BOARD_BDIDS["d111ap"])
+    print(f"[*] Waiting for {dev_label} in DFU mode...", flush=True)
+    want_ecid = expected_ecid.lower().removeprefix("0x").lstrip("0") if expected_ecid else ""
+    while True:
+        info = query_irecovery()
+        mode = info.get("MODE", "")
+        if mode == "DFU":
+            cpid = info.get("CPID", "").lower()
+            bdid = info.get("BDID", "").lower()
+            ecid = info.get("ECID", "").lower()
+            if cpid != "0x8010":
+                raise RuntimeError(f"Unsupported CPID {cpid} (expected 0x8010 A10)")
+            if bdid not in allowed_bdids:
+                raise RuntimeError(f"Unsupported A10 BDID {bdid} (expected {dev_label}: {sorted(allowed_bdids)})")
+            got_ecid = ecid.removeprefix("0x").lstrip("0")
+            if want_ecid and got_ecid != want_ecid:
+                raise RuntimeError(f"Connected ECID {ecid} does not match expected boot bundle ECID {expected_ecid}")
+            print(f"[+] DFU detected: CPID={cpid} BDID={bdid} ECID={ecid}", flush=True)
+            return info
+        time.sleep(1.0)
+
+def load_libusb():
+    if a10_host.IS_MACOS:
+        cands = (LIBUSB_PATH, "/opt/homebrew/lib/libusb-1.0.dylib", "/usr/local/lib/libusb-1.0.dylib")
+    else:
+        found = ctypes.util.find_library("usb-1.0") or ""
+        cands = (
+            found,
+            "libusb-1.0.so.0",
+            "/usr/lib/x86_64-linux-gnu/libusb-1.0.so.0",
+            "/usr/lib/aarch64-linux-gnu/libusb-1.0.so.0",
+            "/usr/lib64/libusb-1.0.so.0",
+        )
+    for cand in cands:
+        if not cand:
+            continue
+        try:
+            lib = ctypes.CDLL(cand)
+            break
+        except OSError:
+            continue
+    else:
+        raise RuntimeError("libusb-1.0 shared library not found (install libusb-1.0)")
+    lib.libusb_init.argtypes = [ctypes.POINTER(ctypes.c_void_p)]
+    lib.libusb_init.restype = ctypes.c_int
+    lib.libusb_exit.argtypes = [ctypes.c_void_p]
+    lib.libusb_open_device_with_vid_pid.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16]
+    lib.libusb_open_device_with_vid_pid.restype = ctypes.c_void_p
+    lib.libusb_get_device_list.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))]
+    lib.libusb_get_device_list.restype = ctypes.c_ssize_t
+    lib.libusb_free_device_list.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_int]
+    lib.libusb_get_device_descriptor.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+    lib.libusb_get_device_descriptor.restype = ctypes.c_int
+    lib.libusb_open.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    lib.libusb_open.restype = ctypes.c_int
+    try:
+        lib.libusb_set_auto_detach_kernel_driver.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        lib.libusb_set_auto_detach_kernel_driver.restype = ctypes.c_int
+    except AttributeError:
+        pass
+    lib.libusb_claim_interface.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.libusb_claim_interface.restype = ctypes.c_int
+    lib.libusb_release_interface.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.libusb_close.argtypes = [ctypes.c_void_p]
+    lib.libusb_control_transfer.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_uint16,
+        ctypes.c_uint16, ctypes.c_char_p, ctypes.c_uint16, ctypes.c_uint,
+    ]
+    lib.libusb_control_transfer.restype = ctypes.c_int
+    lib.libusb_bulk_transfer.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint8, ctypes.c_char_p, ctypes.c_int,
+        ctypes.POINTER(ctypes.c_int), ctypes.c_uint,
+    ]
+    lib.libusb_bulk_transfer.restype = ctypes.c_int
+    return lib
+
+def _open_usb_vid_pid(lib, ctx, vid: int, pid: int) -> tuple[ctypes.c_void_p | None, int]:
+    devs = ctypes.POINTER(ctypes.c_void_p)()
+    cnt = lib.libusb_get_device_list(ctx, ctypes.byref(devs))
+    if cnt < 0:
+        return None, int(cnt)
+    last_err = 0
+    handle = ctypes.c_void_p()
+    desc = ctypes.create_string_buffer(18)
+    try:
+        for i in range(cnt):
+            dev = devs[i]
+            if not dev:
+                continue
+            if lib.libusb_get_device_descriptor(dev, desc) != 0:
+                continue
+            d_vid, d_pid = struct.unpack_from("<HH", desc.raw, 8)
+            if d_vid == vid and d_pid == pid:
+                rc = lib.libusb_open(dev, ctypes.byref(handle))
+                if rc == 0 and handle.value:
+                    return handle, 0
+                last_err = rc
+    finally:
+        lib.libusb_free_device_list(devs, 1)
+    return None, last_err
+
+class PongoSession:
+    def __init__(self, timeout_sec: float = 25.0):
+        self.lib = load_libusb()
+        self.ctx = ctypes.c_void_p()
+        if self.lib.libusb_init(ctypes.byref(self.ctx)) != 0:
+            raise RuntimeError("libusb_init failed")
+        self.dev = None
+        deadline = time.time() + timeout_sec
+        while time.time() < deadline:
+            d, err = _open_usb_vid_pid(self.lib, self.ctx, 0x05AC, 0x4141)
+            if err == -3:
+                self.lib.libusb_exit(self.ctx)
+                raise RuntimeError("Permission denied opening PongoOS USB (0x05ac:0x4141). Install udev rule 99-yigitzra1n-pongo.rules or run with sudo.")
+            if d:
+                try:
+                    self.lib.libusb_set_auto_detach_kernel_driver(d, 1)
+                except Exception:
+                    pass
+                if self.lib.libusb_claim_interface(d, 0) == 0:
+                    self.dev = d
+                    return
+                self.lib.libusb_close(d)
+            time.sleep(0.25)
+        self.lib.libusb_exit(self.ctx)
+        raise RuntimeError("Timed out waiting for PongoOS USB (0x05ac:0x4141)")
+
+    def close(self):
+        if self.dev:
+            try:
+                self.lib.libusb_release_interface(self.dev, 0)
+            except Exception:
+                pass
+            self.lib.libusb_close(self.dev)
+            self.dev = None
+        if self.ctx:
+            self.lib.libusb_exit(self.ctx)
+            self.ctx = None
+
+    def drain(self, verbose: bool = False):
+        in_prog = ctypes.create_string_buffer(1)
+        out_buf = ctypes.create_string_buffer(4096)
+        while True:
+            rc = self.lib.libusb_control_transfer(self.dev, 0xA1, 2, 0, 0, in_prog, 1, 5000)
+            if rc < 0:
+                raise RuntimeError(f"Pongo status read failed: {rc}")
+            r2 = self.lib.libusb_control_transfer(self.dev, 0xA1, 1, 0, 0, out_buf, 4096, 5000)
+            if r2 > 0:
+                txt = out_buf.raw[:r2].decode("utf-8", errors="replace")
+                _log_raw(txt)
+                if verbose:
+                    for ln in txt.splitlines():
+                        if ln.strip():
+                            print(f"  [boot] {ln.strip()}", flush=True)
+            if in_prog.raw[0] == 0:
+                break
+            time.sleep(0.05)
+        self.lib.libusb_control_transfer(self.dev, 0x21, 4, 0xFFFF, 0, None, 0, 5000)
+
+    def upload_file(self, path: str, label: str = ""):
+        data = open(path, "rb").read()
+        self.drain()
+        _log_raw(f"[upload] {label or os.path.basename(path)} ({len(data)} B)")
+        sz_buf = ctypes.create_string_buffer(struct.pack("<I", len(data)), 4)
+        rc = self.lib.libusb_control_transfer(self.dev, 0x21, 1, 0, 0, sz_buf, 4, 5000)
+        if rc < 0:
+            raise RuntimeError(f"Boot stage upload setup failed: {rc}")
+        xfer = ctypes.c_int(0)
+        pos = 0
+        chunk_sz = 1024 * 1024
+        while pos < len(data):
+            n = min(chunk_sz, len(data) - pos)
+            sub = ctypes.create_string_buffer(data[pos : pos + n], n)
+            rc = self.lib.libusb_bulk_transfer(self.dev, 0x02, sub, n, ctypes.byref(xfer), 30000)
+            if rc != 0 or xfer.value != n:
+                raise RuntimeError(f"USB transfer failed @ {pos}: rc={rc} xfer={xfer.value}")
+            pos += n
+
+    def cmd(self, line: str, wait: bool = True):
+        self.drain()
+        _log_raw(f"[cmd] {line}")
+        raw = (line + "\n").encode("ascii")
+        buf = ctypes.create_string_buffer(raw, len(raw))
+        rc = self.lib.libusb_control_transfer(self.dev, 0x21, 3, 0, 0, buf, len(raw), 5000)
+        if rc < 0 and not line.startswith("boot"):
+            raise RuntimeError(f"Boot stage command failed ({line}): {rc}")
+        if wait:
+            time.sleep(0.15)
+            self.drain()
+
+def is_pongo_connected() -> bool:
+    try:
+        lib = load_libusb()
+        ctx = ctypes.c_void_p()
+        if lib.libusb_init(ctypes.byref(ctx)) != 0:
+            return False
+        d = lib.libusb_open_device_with_vid_pid(ctx, 0x05AC, 0x4141)
+        if d:
+            lib.libusb_close(d)
+            lib.libusb_exit(ctx)
+            return True
+        lib.libusb_exit(ctx)
+    except Exception:
+        pass
+    return False
+
+def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = None, boot_args: str | None = None, with_overlay: bool = True, expected_ecid: str | None = None, direct_pongo: bool = False, board: str = "d111ap"):
+    if not direct_pongo:
+        if not llb_img4 or not os.path.isfile(llb_img4):
+            raise FileNotFoundError(f"Missing LLB img4: {llb_img4}")
+        if not sep_im4p or not os.path.isfile(sep_im4p):
+            raise FileNotFoundError(f"Missing SEP im4p: {sep_im4p}")
+
+    try:
+        os.makedirs(os.path.dirname(BOOT_LOG_PATH), exist_ok=True)
+        open(BOOT_LOG_PATH, "w").close()
+    except Exception:
+        pass
+
+    if is_pongo_connected():
+        print("  [1/5] Boot stage USB already active — continuing...", flush=True)
+    elif direct_pongo:
+        wait_for_dfu(expected_ecid=expected_ecid, board=board)
+        use_rd = rd_dmg or PALERA1N_RD
+        print("  [1/3] Starting stock-15.8.8 PongoOS + native KPF directly from DFU...", flush=True)
+        print("        (If stuck >5s on Apple logo, briefly unplug & replug Lightning cable)", flush=True)
+        _run_quiet([PALERA1N, "-l", "-P", "-r", use_rd], timeout=120, check=True)
+        time.sleep(1.0)
+    else:
+        pre_info = query_irecovery()
+        if pre_info.get("MODE") == "DFU" and pre_info.get("SRTG", "N/A") == "N/A":
+            print("  [1/5] Stage-2 DFU detected — skipping LLB upload.", flush=True)
+        else:
+            for attempt in range(1, 4):
+                dfu_info = wait_for_dfu(expected_ecid=expected_ecid, board=board)
+                if dfu_info.get("SRTG", "N/A") == "N/A":
+                    print("  [1/5] Stage-2 DFU ready.", flush=True)
+                    break
+                print(f"  [1/5] Preparing A10 DFU boot chain (attempt {attempt}/3)...", flush=True)
+                _run_quiet([OPENRA1N, PONGO_BIN], timeout=45)
+                info = {}
+                s1_deadline = time.time() + 4.5
+                while time.time() < s1_deadline:
+                    if is_pongo_connected():
+                        break
+                    info = query_irecovery()
+                    if info.get("MODE") == "DFU":
+                        break
+                    time.sleep(0.35)
+                if is_pongo_connected():
+                    print("  [2/5] Boot stage USB active.", flush=True)
+                    break
+                _log_raw(f"post-stage1: {info}")
+                if info.get("MODE") != "DFU":
+                    print(f"  [!] Device exited DFU ({info.get('MODE', '?')}) — retrying...", flush=True)
+                    continue
+                print("  [2/5] Uploading patched LLB & waiting for stage-2 DFU...", flush=True)
+                try:
+                    _run_quiet([IRECOVERY, "-f", llb_img4], timeout=25)
+                except subprocess.TimeoutExpired:
+                    _log_raw("irecovery -f timed out after 25s")
+                print("        (If Apple logo appears, unplug & replug Lightning cable for 1s)", flush=True)
+                time.sleep(0.6)
+                info = {}
+                got_ready = False
+                id_bin = a10_host.find_host_bin("idevice_id")
+                deadline = time.time() + 22.0
+                while time.time() < deadline:
+                    if is_pongo_connected():
+                        got_ready = True
+                        break
+                    info = query_irecovery()
+                    if info.get("MODE") == "DFU":
+                        got_ready = True
+                        break
+                    if info.get("MODE") == "Recovery":
+                        print("  [!] Device entered Recovery after LLB — resetting...", flush=True)
+                        break
+                    if id_bin:
+                        try:
+                            r_id = subprocess.run([id_bin, "-l"], capture_output=True, text=True, timeout=1.0)
+                            if r_id.returncode == 0 and r_id.stdout.strip():
+                                print("  [!] Device booted to normal iOS after LLB — re-enter DFU to retry.", flush=True)
+                                break
+                        except Exception:
+                            pass
+                    time.sleep(0.3)
+                if got_ready:
+                    break
+                _log_raw(f"post-llb: {info}")
+                _run_quiet([IRECOVERY, "-c", "reset"], timeout=10)
+                time.sleep(1.0)
+            else:
+                raise RuntimeError(f"Failed to upload patched LLB after 3 attempts (log: {BOOT_LOG_PATH})")
+
+        if not is_pongo_connected():
+            time.sleep(1.0)
+            for p_try in range(1, 3):
+                print(f"  [3/5] Starting yigitzra1n A10 boot stage{'' if p_try == 1 else f' (retry {p_try}/2)'}...", flush=True)
+                print("        (If stuck >5s on Apple logo, briefly unplug & replug Lightning cable)", flush=True)
+                res = _run_quiet([PALERA1N, "-f", "-p", "-k", PONGO_BIN], timeout=90, check=False)
+                p_deadline = time.time() + 6.0
+                while time.time() < p_deadline:
+                    if is_pongo_connected():
+                        break
+                    time.sleep(0.25)
+                if is_pongo_connected():
+                    break
+                if p_try < 2:
+                    print("  [!] Boot stage USB did not enumerate (softboot glitch) — retrying...", flush=True)
+                    time.sleep(1.5)
+                else:
+                    tail = "\n".join((res.stdout or "").splitlines()[-8:])
+                    raise RuntimeError(f"Boot stage failed to enter PongoOS USB (log: {BOOT_LOG_PATH})\n{tail}")
+
+    pongo = PongoSession(timeout_sec=30.0)
+    try:
+        has_bootlogo = False
+        if os.path.isfile(A10_BOOTLOGO_MOD):
+            pongo.upload_file(A10_BOOTLOGO_MOD, "ygr_a10_bootlogo.bin")
+            pongo.cmd("modload")
+            has_bootlogo = True
+
+        if direct_pongo:
+            print("  [2/3] Booting native 15.8.8 Preboot bootstrap ramdisk...", flush=True)
+            args = boot_args or SPLIT_BOOT_ARGS
+            print(f"  [3/3] Handing off to 15.8.8 kernel ({args})...", flush=True)
+            pongo.cmd(f"xargs {args}")
+            if "-v" in args.split():
+                pongo.cmd("xfb")
+            elif has_bootlogo:
+                pongo.cmd("bootlogo")
+            pongo.cmd("bootx", wait=False)
+            print("[+] Stage 1 bootstrap ramdisk booted! Waiting for USB stream...", flush=True)
+            return
+
+        print("  [4/5] Loading yigitzra1n boot logo, SEP firmware, kernel patches & overlay...", flush=True)
+
+        if not direct_pongo and sep_im4p:
+            pongo.upload_file(SEP_RACER, "sep_racer")
+            pongo.cmd("modload")
+            pongo.upload_file(sep_im4p, os.path.basename(sep_im4p))
+            pongo.cmd("sep payload")
+            pongo.cmd("sep sep_flag 0x12")
+            pongo.cmd("sep pwn")
+
+        pongo.upload_file(KPF_PONGO, "checkra1n-kpf-pongo")
+        pongo.cmd("modload")
+        pongo.cmd(f"palera1n_flags {P1_FLAGS if with_overlay else P1_RAMDISK_FLAGS}")
+
+        use_rd = rd_dmg or PALERA1N_RD
+        pongo.upload_file(use_rd, os.path.basename(use_rd))
+        pongo.cmd("ramdisk")
+
+        if with_overlay:
+            if not os.path.isfile(BINPACK_DMG):
+                raise FileNotFoundError(f"Missing ygr_binpack.dmg ({BINPACK_DMG}); run 'yigitzra1n prepare --target d111_ios18' first.")
+            pongo.upload_file(BINPACK_DMG, "ygr_binpack.dmg")
+            pongo.cmd("overlay")
+
+        args = boot_args or (DEFAULT_BOOT_ARGS if with_overlay else SPLIT_BOOT_ARGS)
+        print(f"  [5/5] Handing off to kernel ({args})...", flush=True)
+        pongo.cmd(f"xargs {args}")
+        if "-v" in args.split():
+            pongo.cmd("xfb")
+        elif has_bootlogo:
+            pongo.cmd("bootlogo")
+        pongo.cmd("bootx", wait=False)
+        if with_overlay:
+            dev_short = "iPhone 7" if board == "d101ap" else "iPhone 7 Plus"
+            print(f"[+] Boot handoff complete! {dev_short} is starting iOS 18.7.12.", flush=True)
+        else:
+            print("[+] Installer ramdisk booted. Waiting for USB...", flush=True)
+    finally:
+        pongo.close()
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--llb", default=None)
+    ap.add_argument("--sep", default=None)
+    ap.add_argument("--ramdisk", default=None)
+    ap.add_argument("--boot-args", default=None)
+    ap.add_argument("--ecid", default=None)
+    ap.add_argument("--no-overlay", action="store_true")
+    ap.add_argument("--direct-pongo", action="store_true")
+    ap.add_argument("--board", default="d111ap", choices=["d111ap", "d101ap"])
+    args = ap.parse_args()
+    boot_a10(args.llb, args.sep, args.ramdisk, args.boot_args, with_overlay=not args.no_overlay, expected_ecid=args.ecid, direct_pongo=args.direct_pongo, board=args.board)

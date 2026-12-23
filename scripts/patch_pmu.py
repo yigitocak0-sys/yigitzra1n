@@ -54,7 +54,7 @@ VIRTUALAUDIO_BID = "com.apple.audio.CoreAudio.VirtualAudio"
 PATCH_VERSIONS: dict[str, str] = {
     "pmu_kernel_dt": "2.4.0",
     "thermal_relief": "2.0",
-    "sshd_launcher": "7.3",
+    "sshd_launcher": "7.4",
     "sileo_dpkg_krw0": "1.0",
     "photos_poster_fix": "1.0",
     "notes_fix": "1.0",

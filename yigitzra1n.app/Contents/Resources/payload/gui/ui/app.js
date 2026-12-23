@@ -6,6 +6,7 @@
   let devStatus = null;
   let logLines = [];
   let liveLine = null;
+  let showErrors = false;
   let activeRunId = 0;
   let consoleFollow = true;
   let consoleScrollRaf = 0;
@@ -23,6 +24,42 @@
   let manualDfuTimer = null;
   let scriptWaitingDfu = false;
   let scriptInDfuCountdown = false;
+  let selectedTarget = "auto";
+  let lastDetectedTarget = "";
+  try { selectedTarget = localStorage.getItem("yigitz_gui_target") || "auto"; } catch {}
+
+  const KNOWN_TARGETS = new Set(["n71_ios16", "d111_ios18", "d101_ios18"]);
+
+  const effectiveTarget = () => {
+    if (KNOWN_TARGETS.has(selectedTarget)) return selectedTarget;
+    if (devStatus && devStatus.connected && KNOWN_TARGETS.has(devStatus.target_id)) {
+      lastDetectedTarget = devStatus.target_id;
+      return devStatus.target_id;
+    }
+    if (KNOWN_TARGETS.has(lastDetectedTarget)) {
+      return lastDetectedTarget;
+    }
+    if (wsStatus && wsStatus.prepare_ready_a10 && !wsStatus.prepare_ready_a9) {
+      return "d111_ios18";
+    }
+    if (wsStatus && wsStatus.prepare_ready_a10_d101 && !wsStatus.prepare_ready_a9) {
+      return "d101_ios18";
+    }
+    return "n71_ios16";
+  };
+
+  const isA10Target = () => {
+    const t = effectiveTarget();
+    return t === "d111_ios18" || t === "d101_ios18";
+  };
+  const isD101Target = () => effectiveTarget() === "d101_ios18";
+  const secBtnLabel = () => (isA10Target() ? "VOLUME DOWN" : "HOME");
+  const targetDeviceName = () => {
+    const t = effectiveTarget();
+    if (t === "d101_ios18") return "iPhone 7 (Experimental)";
+    if (t === "d111_ios18") return "iPhone 7 Plus";
+    return "iPhone 6s";
+  };
 
   const api = async (path, opts = {}) => {
     const headers = new Headers(opts.headers || {});
@@ -228,13 +265,138 @@
     dfuResetBtn.disabled = true;
   };
 
+  const targetSelect = document.getElementById("target-select");
+  if (targetSelect) {
+    targetSelect.value = selectedTarget;
+    targetSelect.addEventListener("change", () => {
+      selectedTarget = targetSelect.value || "auto";
+      try { localStorage.setItem("yigitz_gui_target", selectedTarget); } catch {}
+      syncTargetUI();
+      refreshStatus();
+    });
+  }
+
+  const syncTargetUI = () => {
+    const a10 = isA10Target();
+    const sec = secBtnLabel();
+    const devNm = targetDeviceName();
+    const fTgt = document.getElementById("fact-target");
+    if (fTgt) {
+      const baseLbl = isD101Target()
+        ? "iPhone 7 · iOS 18.7.12 (Experimental)"
+        : (a10 ? "iPhone 7 Plus · iOS 18.7.12" : "iPhone 6s · iOS 16.7.16");
+      fTgt.textContent = selectedTarget === "auto" ? `${baseLbl} (auto)` : baseLbl;
+    }
+    const dPrep = document.getElementById("desc-prepare");
+    const dInst = document.getElementById("desc-install");
+    const dBoot = document.getElementById("desc-boot");
+    if (dPrep) {
+      dPrep.textContent = a10
+        ? `Download files and build iOS 18.7.12 images for ${devNm}.`
+        : "Download IPSWs and build iOS 16.7.16 images for iPhone 6s.";
+    }
+    if (dInst) {
+      dInst.textContent = a10
+        ? (isD101Target()
+            ? "Experimental Intel iPhone 7 (D101AP) install via DFU. Requires stock iOS 15.8.8."
+            : "Install iOS 18.7.12 via DFU. Requires stock iOS 15.8.8.")
+        : "Install iOS 16.7.16 via DFU and save boot block. Requires stock iOS 15.8.8.";
+    }
+    if (dBoot) {
+      dBoot.textContent = a10
+        ? `Tethered boot ${devNm} into iOS 18.7.12.`
+        : "Tethered boot iPhone 6s into iOS 16.7.16.";
+    }
+    const rowPatch = document.getElementById("row-patch");
+    if (rowPatch) rowPatch.hidden = a10;
+    const ssvWrap = document.getElementById("opt-ssv-wrap");
+    if (ssvWrap) ssvWrap.hidden = a10;
+    const sshRd = document.getElementById("btn-ssh-rd");
+    if (sshRd) sshRd.hidden = a10;
+    const lblBlock = document.getElementById("lbl-block");
+    if (lblBlock) lblBlock.textContent = a10 ? "Overlay" : "Boot Block";
+    const mainPhoneImg = document.getElementById("main-phone-img");
+    const dfuPhoneImg = document.getElementById("dfu-phone-img");
+    const dfuFrame = document.getElementById("dfu-frame");
+    const imgSrc = a10 ? "/assets/iphone7plus.png" : "/assets/iphone6s.png";
+    if (mainPhoneImg && !mainPhoneImg.src.endsWith(imgSrc)) {
+      mainPhoneImg.src = imgSrc;
+      mainPhoneImg.alt = devNm;
+    }
+    if (dfuPhoneImg && !dfuPhoneImg.src.endsWith(imgSrc)) {
+      dfuPhoneImg.src = imgSrc;
+      dfuPhoneImg.alt = `${devNm} DFU`;
+    }
+    if (dfuFrame) dfuFrame.classList.toggle("a10", a10);
+    if (pinHome) pinHome.textContent = a10 ? "VOL DOWN" : "HOME";
+    if (!scriptWaitingDfu && !scriptInDfuCountdown && !manualDfuTimer) {
+      dfuDesc.textContent = `Use a USB-A to Lightning cable. Hold POWER + ${sec} for 4 seconds on ${devNm}, then release POWER and keep holding ${sec} for 10 seconds.`;
+    }
+    syncWorkflowGuide();
+  };
+
+  const syncWorkflowGuide = () => {
+    const a10 = isA10Target();
+    const d101 = isD101Target();
+    const devNm = targetDeviceName();
+    const prepReady = wsStatus
+      ? (a10 ? Boolean(d101 ? wsStatus.prepare_ready_a10_d101 : wsStatus.prepare_ready_a10) : Boolean(wsStatus.prepare_ready_a9))
+      : false;
+    const step1DoneA10 = Boolean(a10 && wsStatus && wsStatus.install_state_a10);
+    const hasInstalledBundle = wsStatus
+      ? (a10 ? Boolean(d101 ? wsStatus.has_a10_bundle_d101 : wsStatus.has_a10_bundle_d111) : Boolean(wsStatus.has_boot_block))
+      : false;
+    const iosVer = (devStatus && devStatus.connected && devStatus.ios_version) ? String(devStatus.ios_version) : "";
+    const alreadyTargetIos = a10 ? iosVer.startsWith("18.") : iosVer.startsWith("16.");
+    const installedReady = prepReady && !step1DoneA10 && (hasInstalledBundle || alreadyTargetIos);
+
+    let s1 = "next", s2 = "idle", s3 = "idle";
+    let hint = `Step 1: Click Prepare to download files and build the ${a10 ? "iOS 18.7.12" : "iOS 16.7.16"} image for ${devNm}.`;
+    if (prepReady && step1DoneA10) {
+      s1 = "done"; s2 = "next"; s3 = "idle";
+      hint = `Step 1/2 of Install is done. Click Install to finish Step 2/2 on ${devNm}.`;
+    } else if (installedReady) {
+      s1 = "done"; s2 = "done"; s3 = "next";
+      hint = `Prepare is ready and ${devNm} is set up. Click Boot whenever the phone powers off.`;
+    } else if (prepReady) {
+      s1 = "done"; s2 = "next"; s3 = "idle";
+      hint = `Prepare is ready. Connect ${devNm} on stock iOS 15.8.8 and click Install.`;
+    }
+
+    const setStep = (stepNum, st, badgeTxt) => {
+      const gs = document.getElementById(`gstep-${stepNum}`);
+      if (gs) gs.dataset.state = st;
+      const key = stepNum === 1 ? "prepare" : (stepNum === 2 ? "install" : "boot");
+      const row = document.getElementById(`row-${key}`);
+      const badge = document.getElementById(`badge-${key}`);
+      const btn = document.getElementById(`btn-${key}`);
+      if (row) row.dataset.state = st;
+      if (badge) {
+        badge.dataset.state = st;
+        badge.textContent = badgeTxt;
+      }
+      if (btn) {
+        btn.classList.toggle("btn-accent", st === "next");
+      }
+    };
+
+    setStep(1, s1, s1 === "done" ? "Ready" : "Step 1 · Next");
+    setStep(2, s2, s2 === "done" ? "Done" : (s2 === "next" ? (step1DoneA10 ? "Step 2/2 · Next" : "Step 2 · Next") : "Step 2"));
+    setStep(3, s3, s3 === "next" ? "Step 3 · Next" : "Step 3");
+
+    const hintEl = document.getElementById("guide-hint");
+    if (hintEl) hintEl.textContent = hint;
+  };
+
   const resetDfuUI = () => {
     stopManualDfu();
     scriptWaitingDfu = false;
     scriptInDfuCountdown = false;
+    const sec = secBtnLabel();
+    const devNm = targetDeviceName();
     dfuSyncState.textContent = runningCmd ? `Attached: yigitzra1n ${runningCmd}` : "Manual mode";
-    dfuTitle.textContent = "Enter DFU Mode";
-    dfuDesc.textContent = "Use a USB-A to Lightning cable. Hold POWER + HOME for 4 seconds, then release POWER and keep holding HOME for 10 seconds.";
+    dfuTitle.textContent = `Enter DFU Mode (${devNm})`;
+    dfuDesc.textContent = `Use a USB-A to Lightning cable. Hold POWER + ${sec} for 4 seconds, then release POWER and keep holding ${sec} for 10 seconds.`;
     dfuCount.textContent = "--";
     dfuBar.style.width = "0%";
     dfuStartBtn.textContent = "Start";
@@ -244,13 +406,32 @@
     const s = String(line || "").trim();
     if (!s) return;
 
+    if (s.includes("iPhone 7 (Experimental)") || s.includes("D101AP")) {
+      if (lastDetectedTarget !== "d101_ios18") {
+        lastDetectedTarget = "d101_ios18";
+        syncTargetUI();
+      }
+    } else if (s.includes("iPhone 7 Plus") || (s.includes("VOLUME DOWN") && lastDetectedTarget !== "d101_ios18")) {
+      if (lastDetectedTarget !== "d111_ios18") {
+        lastDetectedTarget = "d111_ios18";
+        syncTargetUI();
+      }
+    } else if (s.includes("iPhone 6s") && s.includes("HOME")) {
+      if (lastDetectedTarget !== "n71_ios16") {
+        lastDetectedTarget = "n71_ios16";
+        syncTargetUI();
+      }
+    }
+
     if (s.includes("Waiting for DFU") || s.includes("press [Enter] for Guided DFU")) {
       stopManualDfu();
       scriptWaitingDfu = true;
       scriptInDfuCountdown = false;
+      const sec = secBtnLabel();
+      const devNm = targetDeviceName();
       dfuSyncState.textContent = `Script waiting (${runningCmd || "dfu"})`;
-      dfuTitle.textContent = "Ready for Guided DFU";
-      dfuDesc.textContent = "Put iPhone 6s into DFU manually, or click Start to begin the script's 4s + 10s countdown.";
+      dfuTitle.textContent = `Ready for Guided DFU (${devNm})`;
+      dfuDesc.textContent = `Put ${devNm} into DFU manually, or click Start to begin the script's 4s POWER+${sec} + 10s ${sec} countdown.`;
       dfuCount.textContent = "GO";
       dfuBar.style.width = "0%";
       dfuStartBtn.textContent = "Start Guided DFU";
@@ -264,9 +445,10 @@
     if (s.includes("Get ready! Countdown starts in")) {
       scriptWaitingDfu = false;
       scriptInDfuCountdown = true;
+      const sec = secBtnLabel();
       dfuSyncState.textContent = `Synced with yigitzra1n ${runningCmd}`;
       dfuTitle.textContent = "Get Ready";
-      dfuDesc.textContent = "Place fingers on POWER (right side) and HOME (bottom center).";
+      dfuDesc.textContent = `Place fingers on POWER (right side) and ${sec}.`;
       dfuStartBtn.disabled = true;
       setDfuPins(false, false);
       return;
@@ -279,10 +461,11 @@
       return;
     }
 
-    if (s.includes("STEP 1: Hold POWER + HOME")) {
+    if (s.includes("STEP 1: Hold POWER +")) {
       scriptInDfuCountdown = true;
-      dfuTitle.textContent = "Hold POWER + HOME (4s)";
-      dfuDesc.textContent = "Keep holding both POWER and HOME together.";
+      const sec = s.includes("VOLUME DOWN") ? "VOLUME DOWN" : secBtnLabel();
+      dfuTitle.textContent = `Hold POWER + ${sec} (4s)`;
+      dfuDesc.textContent = `Keep holding both POWER and ${sec} together.`;
       dfuCount.textContent = "4s";
       setDfuPins(true, true);
       return;
@@ -292,20 +475,22 @@
     if (s1) {
       const done = Number(s1[1]);
       const left = Number(s1[2]);
+      const sec = secBtnLabel();
       dfuCount.textContent = `${left}s`;
       dfuBar.style.width = `${Math.round(((3 + done) / 17) * 100)}%`;
       setDfuPins(left > 0, true);
       if (left === 0) {
         dfuTitle.textContent = "Release POWER Now";
-        dfuDesc.textContent = "Release POWER and keep holding HOME.";
+        dfuDesc.textContent = `Release POWER and keep holding ${sec}.`;
       }
       return;
     }
 
     if (s.includes("STEP 2: Release POWER")) {
       scriptInDfuCountdown = true;
-      dfuTitle.textContent = "Keep Holding HOME (10s)";
-      dfuDesc.textContent = "Release POWER immediately. Keep holding only HOME.";
+      const sec = s.includes("VOLUME DOWN") ? "VOLUME DOWN" : secBtnLabel();
+      dfuTitle.textContent = `Keep Holding ${sec} (10s)`;
+      dfuDesc.textContent = `Release POWER immediately. Keep holding only ${sec}.`;
       dfuCount.textContent = "10s";
       setDfuPins(false, true);
       return;
@@ -350,25 +535,26 @@
     const t0 = performance.now();
     const tick = () => {
       const sec = (performance.now() - t0) / 1000;
+      const btn2 = secBtnLabel();
       dfuBar.style.width = `${Math.min(100, (sec / 17) * 100)}%`;
       if (sec < 3) {
         setDfuPins(false, false);
         dfuTitle.textContent = "Get Ready";
-        dfuDesc.textContent = "Place fingers on POWER (right side) and HOME (bottom center).";
+        dfuDesc.textContent = `Place fingers on POWER (right side) and ${btn2}.`;
         dfuCount.textContent = `${Math.ceil(3 - sec)}s`;
       } else if (sec < 7) {
         setDfuPins(true, true);
-        dfuTitle.textContent = "Hold POWER + HOME (4s)";
+        dfuTitle.textContent = `Hold POWER + ${btn2} (4s)`;
         dfuDesc.textContent = "Keep holding both buttons together.";
         dfuCount.textContent = `${Math.ceil(7 - sec)}s`;
       } else if (sec < 17) {
         setDfuPins(false, true);
-        dfuTitle.textContent = "Keep Holding HOME (10s)";
-        dfuDesc.textContent = "Release POWER immediately and keep holding HOME.";
+        dfuTitle.textContent = `Keep Holding ${btn2} (10s)`;
+        dfuDesc.textContent = `Release POWER immediately and keep holding ${btn2}.`;
         dfuCount.textContent = `${Math.ceil(17 - sec)}s`;
       } else {
         stopManualDfu();
-        dfuTitle.textContent = "Release HOME";
+        dfuTitle.textContent = `Release ${btn2}`;
         dfuDesc.textContent = "If the screen stayed black, DFU mode should appear shortly.";
         dfuCount.textContent = "0s";
         refreshDevice();
@@ -402,10 +588,31 @@
     }).observe(consoleOut);
   }
 
+  const normalizeEntry = (item) => (
+    typeof item === "string" ? { text: item, isErr: false } : { text: String(item.text || item.line || ""), isErr: Boolean(item.isErr || item.is_err) }
+  );
+
   const getAllConsoleText = () => {
-    if (liveLine === null) return logLines.join("\n");
-    return logLines.length ? `${logLines.join("\n")}\n${liveLine}` : liveLine;
+    const visible = [];
+    for (const raw of logLines) {
+      const it = normalizeEntry(raw);
+      if (it.isErr && !showErrors) continue;
+      visible.push(it.text);
+    }
+    if (liveLine === null) return visible.join("\n");
+    return visible.length ? `${visible.join("\n")}\n${liveLine}` : liveLine;
   };
+
+  const showErrChk = document.getElementById("opt-show-errors");
+  if (showErrChk) {
+    try { showErrors = localStorage.getItem("yigitz_show_errors") === "1"; } catch {}
+    showErrChk.checked = showErrors;
+    showErrChk.addEventListener("change", () => {
+      showErrors = Boolean(showErrChk.checked);
+      try { localStorage.setItem("yigitz_show_errors", showErrors ? "1" : "0"); } catch {}
+      renderConsole();
+    });
+  }
 
   const renderConsole = () => {
     consoleOut.textContent = getAllConsoleText();
@@ -431,7 +638,7 @@
     if (runningCmd) return;
     const prevLines = logLines;
     const prevLive = liveLine;
-    logLines = [`$ yigitzra1n ${command} ${args.join(" ")}`.trim()];
+    logLines = [{ text: `$ yigitzra1n ${command} ${args.join(" ")}`.trim(), isErr: false }];
     liveLine = null;
     consoleFollow = true;
     renderConsole();
@@ -455,9 +662,27 @@
     btn.addEventListener("click", () => {
       const cmd = btn.dataset.run;
       const args = [];
+      const tgt = effectiveTarget();
+      if (["doctor", "prepare", "install", "boot", "clean"].includes(cmd)) {
+        if (selectedTarget !== "auto") {
+          args.push("--target", selectedTarget);
+        } else if (devStatus && devStatus.connected && KNOWN_TARGETS.has(devStatus.target_id)) {
+          args.push("--target", devStatus.target_id);
+        } else if (cmd === "clean") {
+          args.push("--target", tgt);
+        }
+      }
+      if (cmd === "install") {
+        const label = tgt === "d101_ios18"
+          ? "iPhone 7 (iOS 18.7.12 · Experimental, Intel D101AP only)"
+          : (tgt === "d111_ios18" ? "iPhone 7 Plus (iOS 18.7.12)" : "iPhone 6s (iOS 16.7.16)");
+        if (!confirm(`Install ${label}? This will erase user data on the connected device.`)) {
+          return;
+        }
+      }
       if (cmd === "boot") {
         if (document.getElementById("opt-verbose").checked) args.push("--verbose");
-        if (document.getElementById("opt-ssv").checked) args.push("--sealed-ssv");
+        if (!isA10Target() && document.getElementById("opt-ssv").checked) args.push("--sealed-ssv");
       } else if (cmd === "patch") {
         if (document.getElementById("opt-rebuild").checked) args.push("--rebuild");
         if (document.getElementById("opt-restore").checked) args.push("--restore");
@@ -525,19 +750,27 @@
     document.getElementById("app-ver").textContent = `v${wsStatus.version || "3.0"}`;
     document.getElementById("app-plat").textContent = `${wsStatus.platform} ${wsStatus.arch}`;
 
+    const a10 = isA10Target();
+    const a10Ready = isD101Target() ? Boolean(wsStatus.prepare_ready_a10_d101) : Boolean(wsStatus.prepare_ready_a10);
+    const prepReady = a10 ? a10Ready : Boolean(wsStatus.prepare_ready_a9);
     const fIpsw = document.getElementById("fact-ipsw");
-    fIpsw.textContent = wsStatus.ipsw_ready ? `Ready (${wsStatus.ipsw_count}/3)` : `${wsStatus.ipsw_count}/3`;
-    fIpsw.className = wsStatus.ipsw_ready ? "ok" : "warn";
+    fIpsw.textContent = a10
+      ? (a10Ready ? "Ready" : "Run Prepare")
+      : (wsStatus.ipsw_ready ? `Ready (${wsStatus.ipsw_count}/3)` : `${wsStatus.ipsw_count}/3`);
+    fIpsw.className = (a10 ? a10Ready : wsStatus.ipsw_ready) ? "ok" : "warn";
 
     const fPrep = document.getElementById("fact-prep");
-    fPrep.textContent = wsStatus.prepare_ready ? "Built" : "Not built";
-    fPrep.className = wsStatus.prepare_ready ? "ok" : "warn";
+    fPrep.textContent = prepReady ? "Built" : "Not built";
+    fPrep.className = prepReady ? "ok" : "warn";
 
     const fBlk = document.getElementById("fact-block");
-    fBlk.textContent = wsStatus.has_boot_block ? `Saved (${wsStatus.boot_blocks.length})` : "None";
-    fBlk.className = wsStatus.has_boot_block ? "ok" : "";
+    fBlk.textContent = a10
+      ? (a10Ready ? "Ready" : "Not built")
+      : (wsStatus.has_boot_block ? `Saved (${wsStatus.boot_blocks.length})` : "None");
+    fBlk.className = (a10 ? a10Ready : wsStatus.has_boot_block) ? "ok" : "";
+    syncTargetUI();
 
-    document.getElementById("fact-stage").textContent = wsStatus.install_state || "Idle";
+    document.getElementById("fact-stage").textContent = (a10 ? wsStatus.install_state_a10 : wsStatus.install_state) || "Idle";
     const cidEl = document.getElementById("fact-client-id");
     if (cidEl) cidEl.textContent = wsStatus.client_id || "-";
 
@@ -577,6 +810,7 @@
       dfuCount.textContent = "OK";
       dfuBar.style.width = "100%";
     }
+    syncTargetUI();
     syncCrashDrawer(false);
   };
 
@@ -871,28 +1105,34 @@
       let msg;
       try { msg = JSON.parse(ev.data); } catch { return; }
       if (msg.type === "sync") {
-        if (Array.isArray(msg.lines)) {
+        if (Array.isArray(msg.entries)) {
           activeRunId = msg.run_id || activeRunId;
-          logLines = msg.lines.slice(-1500);
+          logLines = msg.entries.slice(-1500).map(normalizeEntry);
+          liveLine = typeof msg.live === "string" ? msg.live : null;
+          renderConsole();
+        } else if (Array.isArray(msg.lines)) {
+          activeRunId = msg.run_id || activeRunId;
+          logLines = msg.lines.slice(-1500).map(normalizeEntry);
           liveLine = typeof msg.live === "string" ? msg.live : null;
           renderConsole();
         }
       } else if (msg.type === "log") {
+        const isErr = Boolean(msg.is_err);
         if (msg.partial) {
           liveLine = msg.line;
         } else if (msg.replace && logLines.length > 0) {
-          logLines[logLines.length - 1] = msg.line;
+          logLines[logLines.length - 1] = { text: msg.line, isErr };
         } else {
           liveLine = null;
-          logLines.push(msg.line);
+          logLines.push({ text: msg.line, isErr });
           if (logLines.length > 1500) logLines = logLines.slice(-1000);
         }
         renderConsole();
-        parseScriptLineForDfu(msg.line);
+        if (!isErr) parseScriptLineForDfu(msg.line);
       } else if (msg.type === "started") {
         if (msg.run_id && msg.run_id !== activeRunId) {
           activeRunId = msg.run_id;
-          logLines = msg.banner ? [msg.banner] : [];
+          logLines = msg.banner ? [{ text: msg.banner, isErr: false }] : [];
           liveLine = null;
           consoleFollow = true;
           renderConsole();
@@ -903,14 +1143,17 @@
         syncRunUI();
       } else if (msg.type === "finished") {
         if (liveLine !== null && liveLine !== "") {
-          logLines.push(liveLine);
+          logLines.push({ text: liveLine, isErr: false });
         }
         liveLine = null;
         renderConsole();
         runningCmd = "";
         scriptWaitingDfu = false;
         scriptInDfuCountdown = false;
-        document.getElementById("con-status").textContent = `Finished: ${msg.command} (exit ${msg.exit_code})`;
+        const wasStopped = Boolean(msg.stopped || Number(msg.exit_code) === 130 || Number(msg.exit_code) === -2);
+        document.getElementById("con-status").textContent = wasStopped
+          ? `Stopped: ${msg.command}`
+          : (Number(msg.exit_code) === 0 ? `Finished: ${msg.command}` : `Failed: ${msg.command} (error reported)`);
         if (msg.command === "patch" && Number(msg.exit_code) === 0) {
           const allText = getAllConsoleText();
           const noChanges = /Updated 0 patch\(es\)/i.test(allText) || /already up to date/i.test(allText);

@@ -12,7 +12,7 @@
     <header class="titlebar">
       <div class="tb-brand">
         <img class="tb-logo" src="/assets/logo.png" alt="yigitzra1n">
-        <span class="mono muted" id="app-ver">v4.0.1</span>
+        <span class="mono muted" id="app-ver">v5.0.0</span>
         <span class="mono muted" id="app-plat"></span>
       </div>
 
@@ -26,6 +26,12 @@
       </nav>
 
       <div class="tb-right">
+        <select id="target-select" class="select-target mono" aria-label="Target device">
+          <option value="auto">Auto (USB)</option>
+          <option value="n71_ios16">iPhone 6s · iOS 16.7.16</option>
+          <option value="d111_ios18">iPhone 7 Plus · iOS 18.7.12</option>
+          <option value="d101_ios18">iPhone 7 · iOS 18.7.12 (Experimental)</option>
+        </select>
         <span class="dev-pill mono" id="dev-status" data-state="disconnected">No device</span>
         <button type="button" class="btn btn-quiet" id="btn-folder" title="Open workspace folder">Folder</button>
         <button type="button" class="btn btn-quiet" id="theme-toggle" title="Toggle theme">Dark</button>
@@ -36,12 +42,13 @@
       <section id="tab-main" class="pane">
         <div class="main-split">
           <div class="phone-col">
-            <img class="phone-img" src="/assets/iphone6s.png" alt="iPhone 6s">
+            <img class="phone-img" id="main-phone-img" src="/assets/iphone6s.png" alt="iPhone 6s">
             <dl class="facts mono">
               <div><dt>Device</dt><dd id="fact-device">Not connected</dd></div>
+              <div><dt>Target</dt><dd id="fact-target">Auto</dd></div>
               <div><dt>IPSWs</dt><dd id="fact-ipsw">-</dd></div>
               <div><dt>Images</dt><dd id="fact-prep">-</dd></div>
-              <div><dt>Boot Block</dt><dd id="fact-block">-</dd></div>
+              <div><dt id="lbl-block">Boot Block</dt><dd id="fact-block">-</dd></div>
               <div><dt>Stage</dt><dd id="fact-stage">-</dd></div>
               <div class="fact-id-row">
                 <dt>Your ID</dt>
@@ -57,44 +64,64 @@
           </div>
 
           <div class="cmd-col">
-            <div class="cmd-row">
+            <div class="guide-bar" id="workflow-guide" aria-live="polite">
+              <div class="guide-steps mono">
+                <span class="guide-step" id="gstep-1" data-state="next">1. Prepare</span>
+                <span class="guide-sep">/</span>
+                <span class="guide-step" id="gstep-2" data-state="idle">2. Install</span>
+                <span class="guide-sep">/</span>
+                <span class="guide-step" id="gstep-3" data-state="idle">3. Boot</span>
+              </div>
+              <div class="guide-hint" id="guide-hint">Step 1: Run Prepare first to download files and build the iOS image.</div>
+            </div>
+
+            <div class="cmd-row" id="row-prepare">
               <div class="cmd-info">
-                <strong>Prepare</strong>
-                <span>Download stock IPSWs and build iOS 16.7.16 kernel, DeviceTree, RamDisk and v4.0 RootFS (Cellular, Siri, ElleKit &amp; yigitzra1n.app).</span>
+                <div class="cmd-title-line">
+                  <strong>Prepare</strong>
+                  <span class="step-tag mono" id="badge-prepare" data-state="next">Step 1 · Next</span>
+                </div>
+                <span id="desc-prepare">Download files and build iOS images for the selected device.</span>
               </div>
               <div class="cmd-act">
-                <button type="button" class="btn btn-accent" data-run="prepare">Prepare</button>
+                <button type="button" class="btn btn-accent" id="btn-prepare" data-run="prepare">Prepare</button>
               </div>
             </div>
 
-            <div class="cmd-row">
+            <div class="cmd-row" id="row-install">
               <div class="cmd-info">
-                <strong>Install</strong>
-                <span>Guided 3-step DFU restore and A9 boot block capture. Requires stock iOS 15.8.8.</span>
+                <div class="cmd-title-line">
+                  <strong>Install</strong>
+                  <span class="step-tag mono" id="badge-install" data-state="idle">Step 2</span>
+                </div>
+                <span id="desc-install">Install iOS via DFU. Requires stock iOS 15.8.8.</span>
               </div>
               <div class="cmd-act">
-                <button type="button" class="btn btn-accent" data-run="install">Install</button>
+                <button type="button" class="btn" id="btn-install" data-run="install">Install</button>
               </div>
             </div>
 
-            <div class="cmd-row">
+            <div class="cmd-row" id="row-boot">
               <div class="cmd-info">
-                <strong>Boot</strong>
-                <span>Tethered PongoOS boot into iOS 16.7.16.</span>
+                <div class="cmd-title-line">
+                  <strong>Boot</strong>
+                  <span class="step-tag mono" id="badge-boot" data-state="idle">Step 3</span>
+                </div>
+                <span id="desc-boot">Tethered boot the selected device via DFU.</span>
                 <div class="inline-opts">
                   <label class="chk"><input type="checkbox" id="opt-verbose"> Verbose (-v)</label>
-                  <label class="chk"><input type="checkbox" id="opt-ssv"> Sealed SSV</label>
+                  <label class="chk" id="opt-ssv-wrap"><input type="checkbox" id="opt-ssv"> Sealed SSV</label>
                 </div>
               </div>
               <div class="cmd-act">
-                <button type="button" class="btn btn-accent" data-run="boot">Boot</button>
+                <button type="button" class="btn" id="btn-boot" data-run="boot">Boot</button>
               </div>
             </div>
 
-            <div class="cmd-row">
+            <div class="cmd-row" id="row-patch">
               <div class="cmd-info">
                 <strong>Patch</strong>
-                <span>Apply versioned USB SSH patches (Cellular Voice/SMS/LTE, 4-mic VPV4, Siri mic, Jetsam, ElleKit/Filza auto-sign, 3.5mm audio &amp; PMU). Requires DFU + Boot afterward.</span>
+                <span>Apply system patches to iPhone 6s over USB. Requires DFU boot afterward.</span>
                 <div class="inline-opts">
                   <label class="chk"><input type="checkbox" id="opt-rebuild"> Force rebuild</label>
                   <label class="chk"><input type="checkbox" id="opt-restore"> Restore backups</label>
@@ -108,7 +135,7 @@
             <div class="cmd-row cmd-row-aux">
               <button type="button" class="btn" data-run="doctor">Doctor</button>
               <button type="button" class="btn" data-run="install-app">Install App</button>
-              <button type="button" class="btn" data-run="ssh-ramdisk">SSH RamDisk</button>
+              <button type="button" class="btn" id="btn-ssh-rd" data-run="ssh-ramdisk">SSH RamDisk</button>
               <button type="button" class="btn" data-run="update">Update</button>
               <button type="button" class="btn btn-danger" id="btn-uninstall">Uninstall</button>
             </div>
@@ -119,8 +146,8 @@
       <section id="tab-dfu" class="pane" hidden>
         <div class="dfu-split">
           <div class="dfu-visual">
-            <div class="dfu-frame">
-              <img class="phone-img phone-img-lg" src="/assets/iphone6s.png" alt="iPhone 6s DFU">
+            <div class="dfu-frame" id="dfu-frame">
+              <img class="phone-img phone-img-lg" id="dfu-phone-img" src="/assets/iphone6s.png" alt="iPhone 6s DFU">
               <span class="pin pin-power" id="pin-power" aria-hidden="true">POWER</span>
               <span class="pin pin-home" id="pin-home" aria-hidden="true">HOME</span>
             </div>
@@ -256,6 +283,7 @@
           <span class="muted" id="con-status">Idle</span>
         </div>
         <div class="log-head-right">
+          <label class="chk chk-log" title="Show full Python/shell error tracebacks in Debug Log"><input type="checkbox" id="opt-show-errors"> Show errors</label>
           <button type="button" class="btn btn-quiet" id="con-copy-btn">Copy</button>
           <button type="button" class="btn btn-quiet" id="con-clear-btn">Clear</button>
           <button type="button" class="btn btn-danger btn-quiet" id="con-stop-btn" disabled>Stop</button>

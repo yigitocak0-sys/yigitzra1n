@@ -588,10 +588,10 @@ ensure_python_venv() {
       python3 -m venv --copies "$VENV_DIR"
     fi
   fi
-  if ! "$VENV_DIR/bin/python3" -c "import pyimg4, capstone, remotezip" >/dev/null 2>&1; then
-    echo "[*] Installing required Python packages (pyimg4, capstone, remotezip)..."
+  if ! "$VENV_DIR/bin/python3" -c "import pyimg4, capstone, remotezip, requests" >/dev/null 2>&1; then
+    echo "[*] Installing required Python packages (pyimg4, capstone, remotezip, requests)..."
     "$VENV_DIR/bin/python3" -m pip install --quiet --upgrade pip || true
-    "$VENV_DIR/bin/python3" -m pip install --quiet pyimg4 capstone remotezip
+    "$VENV_DIR/bin/python3" -m pip install --quiet pyimg4 capstone remotezip requests
   fi
 }
 

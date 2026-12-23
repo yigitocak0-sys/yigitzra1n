@@ -46,14 +46,25 @@ final class AppState: ObservableObject {
 
     private var lastAutoCheckDate: Date = .distantPast
 
+    var isA10Ios18: Bool {
+        status?.isA10Ios18 ?? DevicePlatform.isA10Ios18
+    }
+
+    var deviceDisplayName: String {
+        status?.deviceDisplayName ?? DevicePlatform.defaultDisplayName
+    }
+
     var hasUnsavedChanges: Bool {
         tweaks != savedTweaks
     }
 
     var needsBackboardRestart: Bool {
+        tweaks.dynamicIslandSubtype != savedTweaks.dynamicIslandSubtype ||
         tweaks.visualizeTouches != savedTweaks.visualizeTouches ||
         tweaks.hideRespringLogo != savedTweaks.hideRespringLogo ||
-        tweaks.alwaysOnDisplay != savedTweaks.alwaysOnDisplay
+        tweaks.alwaysOnDisplay != savedTweaks.alwaysOnDisplay ||
+        tweaks.chargeLimit != savedTweaks.chargeLimit ||
+        tweaks.actionButton != savedTweaks.actionButton
     }
 
     private func assetStamp(release: GitHubRelease, asset: GitHubAsset) -> String {
@@ -205,7 +216,9 @@ final class AppState: ObservableObject {
     func applyChanges(respringAfter: Bool) {
         guard !isApplying else { return }
         let cfg = tweaks
-        let needBB = needsBackboardRestart
+        let a10 = isA10Ios18
+        let needsFullBoot = a10 && needsBackboardRestart
+        let needBB = !a10 && needsBackboardRestart
         isApplying = true
         errorMessage = nil
         infoBanner = nil
@@ -216,12 +229,15 @@ final class AppState: ObservableObject {
                     self.isApplying = false
                     if res.ok {
                         self.savedTweaks = cfg
-                        self.infoBanner = respringAfter ? "Tweaks applied, restarting SpringBoard..." : "Tweaks saved."
                         if respringAfter {
+                            self.infoBanner = needsFullBoot
+                                ? "Tweaks saved & SpringBoard restarted. Full boot may be needed for some display changes."
+                                : "Tweaks applied, restarting SpringBoard..."
                             DispatchQueue.global(qos: .userInitiated).async {
                                 HelperBridge.shared.respring(withBackboard: needBB)
                             }
                         } else {
+                            self.infoBanner = "Tweaks saved."
                             self.refreshStatus()
                         }
                     } else {
@@ -504,16 +520,20 @@ final class AppState: ObservableObject {
     }
 
     var pendingOtaPatches: [OtaPatchItem] {
+        // Strictly isolate device OTA channels: never offer iPhone 6s (iOS 16) patches on A10/iOS 18,
+        // even when status/GMR has not loaded yet.
         guard let m = otaManifest else { return [] }
         return m.patches.filter { isPatchOutdated(id: $0.id, remoteVersion: $0.version) }
     }
 
     func loadOtaManifestFromReleases(_ list: [GitHubRelease]) {
+        let wantManifest = isA10Ios18 ? "yigitzra1n-ota-manifest-d111.json" : "yigitzra1n-ota-manifest.json"
+        let wantZip = isA10Ios18 ? "yigitzra1n-ota-patches-d111.zip" : "yigitzra1n-ota-patches.zip"
         var foundManifest: GitHubAsset?
         var foundZip: GitHubAsset?
         for rel in list {
-            if let ma = rel.assets.first(where: { $0.name == "yigitzra1n-ota-manifest.json" }),
-               let za = rel.assets.first(where: { $0.name == "yigitzra1n-ota-patches.zip" }) {
+            if let ma = rel.assets.first(where: { $0.name == wantManifest }),
+               let za = rel.assets.first(where: { $0.name == wantZip }) {
                 foundManifest = ma
                 foundZip = za
                 break
@@ -521,6 +541,7 @@ final class AppState: ObservableObject {
         }
         otaZipAsset = foundZip
         guard let ma = foundManifest else {
+            otaManifest = nil
             return
         }
         isLoadingOta = true

@@ -1,7 +1,41 @@
 import Foundation
+import Darwin
 
-let YIGITZRA1N_APP_VERSION: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "4.0.1"
+let YIGITZRA1N_APP_VERSION: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "5.0.0"
 let YIGITZRA1N_BUILD_EPOCH: Double = (Bundle.main.object(forInfoDictionaryKey: "Yigitzra1nBuildEpoch") as? NSNumber)?.doubleValue ?? 0
+
+enum DevicePlatform {
+    private static func sysctlString(_ name: String) -> String {
+        var sz: Int = 0
+        guard sysctlbyname(name, nil, &sz, nil, 0) == 0, sz > 0, sz <= 256 else { return "" }
+        var buf = [CChar](repeating: 0, count: sz)
+        guard sysctlbyname(name, &buf, &sz, nil, 0) == 0 else { return "" }
+        return String(cString: buf)
+    }
+
+    static let machine: String = sysctlString("hw.machine")
+    static let board: String = sysctlString("hw.model")
+    static let iosMajor: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+
+    static let isA10Ios18: Bool = {
+        let b = board.lowercased()
+        return iosMajor >= 18 || machine.hasPrefix("iPhone9,") || b.hasPrefix("d11") || b.hasPrefix("d10")
+    }()
+
+    static let isPlusA10: Bool = {
+        let b = board.lowercased()
+        return machine == "iPhone9,2" || machine == "iPhone9,4" || b.hasPrefix("d11")
+    }()
+
+    static let defaultDisplayName: String = {
+        let b = board.lowercased()
+        if machine == "iPhone9,2" || machine == "iPhone9,4" || b.hasPrefix("d11") { return "iPhone 7 Plus" }
+        if machine == "iPhone9,1" || machine == "iPhone9,3" || b.hasPrefix("d10") { return "iPhone 7" }
+        if machine == "iPhone8,4" || b.hasPrefix("n69") { return "iPhone SE" }
+        if machine == "iPhone8,2" || b.hasPrefix("n66") { return "iPhone 6s Plus" }
+        return iosMajor >= 18 ? "iPhone 7 Plus" : "iPhone 6s"
+    }()
+}
 
 struct TweaksConfig: Codable, Equatable {
     var dynamicIslandSubtype: Int = 0
@@ -12,11 +46,14 @@ struct TweaksConfig: Codable, Equatable {
     var statusBarStyle: String = ""
     var tapToWake: Bool = false
     var alwaysOnDisplay: Bool = false
+    var chargeLimit: Bool = false
+    var bootChime: Bool = false
+    var actionButton: Bool = false
     var stageManager: Bool = false
     var ipadApps: Bool = false
     var disableShutter: Bool = false
-    var modelName: String = "iPhone 6s"
-    var origModelName: String = "iPhone 6s"
+    var modelName: String = DevicePlatform.defaultDisplayName
+    var origModelName: String = DevicePlatform.defaultDisplayName
     var lockscreenFootnote: String = ""
     var dontLockAfterRespring: Bool = false
     var dontDimOnAc: Bool = false
@@ -39,6 +76,9 @@ struct TweaksConfig: Codable, Equatable {
         case statusBarStyle = "status_bar_style"
         case tapToWake = "tap_to_wake"
         case alwaysOnDisplay = "always_on_display"
+        case chargeLimit = "charge_limit"
+        case bootChime = "boot_chime"
+        case actionButton = "action_button"
         case stageManager = "stage_manager"
         case ipadApps = "ipad_apps"
         case disableShutter = "disable_shutter"
@@ -76,11 +116,14 @@ struct TweaksConfig: Codable, Equatable {
         statusBarStyle = (try? c.decode(String.self, forKey: .statusBarStyle)) ?? ""
         tapToWake = Self.flexBool(c, .tapToWake, false)
         alwaysOnDisplay = Self.flexBool(c, .alwaysOnDisplay, false)
+        chargeLimit = Self.flexBool(c, .chargeLimit, false)
+        bootChime = Self.flexBool(c, .bootChime, false)
+        actionButton = Self.flexBool(c, .actionButton, false)
         stageManager = Self.flexBool(c, .stageManager, false)
         ipadApps = Self.flexBool(c, .ipadApps, false)
         disableShutter = Self.flexBool(c, .disableShutter, false)
-        modelName = (try? c.decode(String.self, forKey: .modelName)) ?? "iPhone 6s"
-        origModelName = (try? c.decode(String.self, forKey: .origModelName)) ?? "iPhone 6s"
+        modelName = (try? c.decode(String.self, forKey: .modelName)) ?? DevicePlatform.defaultDisplayName
+        origModelName = (try? c.decode(String.self, forKey: .origModelName)) ?? DevicePlatform.defaultDisplayName
         lockscreenFootnote = (try? c.decode(String.self, forKey: .lockscreenFootnote)) ?? ""
         dontLockAfterRespring = Self.flexBool(c, .dontLockAfterRespring, false)
         dontDimOnAc = Self.flexBool(c, .dontDimOnAc, false)
@@ -192,10 +235,25 @@ struct DeviceStatus: Codable {
     var telemetry: HardwareTelemetry?
 
     var deviceDisplayName: String {
-        if productType == "iPhone8,2" || board.lowercased().hasPrefix("n66") {
+        let b = board.lowercased()
+        if productType == "iPhone9,2" || productType == "iPhone9,4" || b.hasPrefix("d11") {
+            return "iPhone 7 Plus"
+        }
+        if productType == "iPhone9,1" || productType == "iPhone9,3" || b.hasPrefix("d10") {
+            return "iPhone 7"
+        }
+        if productType == "iPhone8,4" || b.hasPrefix("n69") {
+            return "iPhone SE"
+        }
+        if productType == "iPhone8,2" || b.hasPrefix("n66") {
             return "iPhone 6s Plus"
         }
         return "iPhone 6s"
+    }
+
+    var isA10Ios18: Bool {
+        let b = board.lowercased()
+        return iosVersion.hasPrefix("18.") || b.hasPrefix("d11") || b.hasPrefix("d10")
     }
 
     enum CodingKeys: String, CodingKey {

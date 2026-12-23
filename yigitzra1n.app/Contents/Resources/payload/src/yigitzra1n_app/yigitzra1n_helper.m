@@ -17,6 +17,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -52,9 +53,17 @@ extern char **environ;
 #define YG_CLIENT_ID_CACHE "/var/mobile/Library/Preferences/.yigitzra1n_client_id"
 #define YG_SAVED_TWEAKS_PATH "/var/mobile/Library/Preferences/com.yigitzra1n.saved_tweaks.json"
 #define TM_N71M_PATH "/System/Library/ThermalMonitor/N71mAP-Info.plist"
-#define TM_N71_PATH "/System/Library/ThermalMonitor/N71AP-Info.plist"
-#define TM_N71M_BAK "/usr/local/share/backups/N71mAP-Info.plist.orig"
-#define TM_N71_BAK "/usr/local/share/backups/N71AP-Info.plist.orig"
+#define TM_N71_PATH  "/System/Library/ThermalMonitor/N71AP-Info.plist"
+#define TM_D111_PATH "/System/Library/ThermalMonitor/D111AP-Info.plist"
+#define TM_D11_PATH  "/System/Library/ThermalMonitor/D11AP-Info.plist"
+#define TM_D101_PATH "/System/Library/ThermalMonitor/D101AP-Info.plist"
+#define TM_D10_PATH  "/System/Library/ThermalMonitor/D10AP-Info.plist"
+#define TM_N71M_BAK  "/usr/local/share/backups/N71mAP-Info.plist.orig"
+#define TM_N71_BAK   "/usr/local/share/backups/N71AP-Info.plist.orig"
+#define TM_D111_BAK  "/usr/local/share/backups/D111AP-Info.plist.orig"
+#define TM_D11_BAK   "/usr/local/share/backups/D11AP-Info.plist.orig"
+#define TM_D101_BAK  "/usr/local/share/backups/D101AP-Info.plist.orig"
+#define TM_D10_BAK   "/usr/local/share/backups/D10AP-Info.plist.orig"
 #define WP_COLLECTIONS_DIR "/Library/Wallpaper/Collections"
 #define WP_COLLECTIONS_PLIST "/Library/Wallpaper/Collections/Collections~iphone.plist"
 #define WP_COLLECTIONS_BACKUP "/usr/local/share/backups/Collections~iphone.plist.orig"
@@ -213,6 +222,25 @@ static void print_json(NSDictionary *obj) {
     }
 }
 
+static NSString *resolve_tool_path(NSString *name) {
+    NSArray<NSString *> *dirs = @[
+        @"/var/jb/usr/bin",
+        @"/cores/binpack/usr/bin",
+        @"/cores/binpack/bin",
+        @"/usr/bin",
+        @"/bin"
+    ];
+    for (NSString *d in dirs) {
+        NSString *p = [d stringByAppendingPathComponent:name];
+        if (access(p.UTF8String, X_OK) == 0) return p;
+    }
+    return nil;
+}
+
+static BOOL is_di_subtype(NSInteger sub) {
+    return (sub == 2556 || sub == 2796 || sub == 2622 || sub == 2868);
+}
+
 static int run_tool(NSString *path, NSArray<NSString *> *args) {
     if (access(path.UTF8String, X_OK) != 0) return -1;
     pid_t pid = fork();
@@ -368,12 +396,47 @@ static BOOL check_pmu_active(void) {
     return YES;
 }
 
+static BOOL is_a10_ios18_host(void);
+static NSString *read_sysctl_string(const char *name);
+
+static BOOL is_plus_a10_host(void) {
+    NSString *machine = read_sysctl_string("hw.machine") ?: @"";
+    if ([machine isEqualToString:@"iPhone9,2"] || [machine isEqualToString:@"iPhone9,4"]) return YES;
+    NSString *model = read_sysctl_string("hw.model") ?: @"";
+    if ([model hasPrefix:@"D11"] || [model hasPrefix:@"d11"]) return YES;
+    return NO;
+}
+
+static NSString *default_host_model_name(void) {
+    if (!is_a10_ios18_host()) return @"iPhone 6s";
+    return is_plus_a10_host() ? @"iPhone 7 Plus" : @"iPhone 7";
+}
+
 static BOOL read_thermal_throttling_disabled(void) {
-    NSDictionary *pl = read_plist_dict(@TM_N71M_PATH) ?: read_plist_dict(@TM_N71_PATH);
+    NSMutableArray<NSString *> *paths = [NSMutableArray array];
+    NSString *hwModel = read_sysctl_string("hw.model");
+    if (hwModel.length > 0) {
+        [paths addObject:[NSString stringWithFormat:@"/System/Library/ThermalMonitor/%@-Info.plist", hwModel]];
+    }
+    [paths addObjectsFromArray:(is_a10_ios18_host()
+        ? @[@TM_D111_PATH, @TM_D11_PATH, @TM_D101_PATH, @TM_D10_PATH]
+        : @[@TM_N71M_PATH, @TM_N71_PATH, @TM_D111_PATH, @TM_D11_PATH])];
+    NSDictionary *pl = nil;
+    for (NSString *p in paths) {
+        pl = read_plist_dict(p);
+        if (pl) break;
+    }
     if (!pl) return NO;
     NSDictionary *cpu = pl[@"cpuComponentControl"];
     if ([cpu isKindOfClass:[NSDictionary class]] && [cpu[@"minReachableLoadIndex"] integerValue] >= 100) {
         return YES;
+    }
+    NSDictionary *tml = pl[@"thermalMitigationLimits"];
+    NSDictionary *heavy = [tml isKindOfClass:[NSDictionary class]] ? tml[@"heavy"] : nil;
+    if ([heavy isKindOfClass:[NSDictionary class]]) {
+        if ([heavy[@"dtPackage"] integerValue] >= 100 || [heavy[@"dtCPU"] integerValue] >= 100) {
+            return YES;
+        }
     }
     return NO;
 }
@@ -427,7 +490,7 @@ static void patch_thermal_plist_dict(NSMutableDictionary *pl) {
     }
     if ([pl[@"DecisionTreeTable"] isKindOfClass:[NSMutableDictionary class]]) {
         NSMutableDictionary *dtt = pl[@"DecisionTreeTable"];
-        NSArray<NSString *> *keys = @[@"dtCPU", @"dtGPU", @"dtBacklight", @"dtCharger", @"dtRadio"];
+        NSArray<NSString *> *keys = @[@"dtCPU", @"dtGPU", @"dtPackage", @"dtBacklight", @"dtCharger", @"dtRadio", @"dtWiFi", @"dtSpeaker", @"dtArc"];
         for (NSString *tname in [dtt allKeys]) {
             if (![dtt[tname] isKindOfClass:[NSMutableDictionary class]]) continue;
             NSMutableDictionary *tbl = dtt[tname];
@@ -463,7 +526,11 @@ static void apply_thermal_throttling(BOOL disable) {
 
     NSArray<NSArray<NSString *> *> *pairs = @[
         @[@TM_N71M_PATH, @TM_N71M_BAK],
-        @[@TM_N71_PATH, @TM_N71_BAK]
+        @[@TM_N71_PATH,  @TM_N71_BAK],
+        @[@TM_D111_PATH, @TM_D111_BAK],
+        @[@TM_D11_PATH,  @TM_D11_BAK],
+        @[@TM_D101_PATH, @TM_D101_BAK],
+        @[@TM_D10_PATH,  @TM_D10_BAK]
     ];
     BOOL changed = NO;
     for (NSArray<NSString *> *pair in pairs) {
@@ -472,8 +539,8 @@ static void apply_thermal_throttling(BOOL disable) {
         if (![fm fileExistsAtPath:live]) continue;
         if (![fm fileExistsAtPath:bak]) {
             NSData *orig = [NSData dataWithContentsOfFile:live];
-            if (orig && orig.length > 100) {
-                write_data_atomic_fsync(orig, bak, 0, 0, 0644);
+            if (!orig || orig.length <= 100 || !write_data_atomic_fsync(orig, bak, 0, 0, 0644)) {
+                continue;
             }
         }
         if (disable) {
@@ -490,7 +557,8 @@ static void apply_thermal_throttling(BOOL disable) {
         }
     }
     if (changed) {
-        run_tool(@"/var/jb/usr/bin/killall", @[@"-9", @"thermalmonitord"]);
+        NSString *ka = resolve_tool_path(@"killall");
+        if (ka) run_tool(ka, @[@"-9", @"thermalmonitord"]);
     }
 }
 
@@ -650,14 +718,41 @@ static BOOL check_jetsam_stability_applied(void) {
     return foundAny;
 }
 
+static NSString *read_sysctl_string(const char *name) {
+    size_t sz = 0;
+    if (sysctlbyname(name, NULL, &sz, NULL, 0) != 0 || sz == 0 || sz > 256) return nil;
+    char buf[257] = {0};
+    if (sysctlbyname(name, buf, &sz, NULL, 0) != 0) return nil;
+    buf[256] = '\0';
+    return [NSString stringWithUTF8String:buf];
+}
+
+static NSDictionary *read_system_version_plist(void) {
+    return [NSDictionary dictionaryWithContentsOfFile:@"/System/Library/CoreServices/SystemVersion.plist"];
+}
+
+static BOOL is_a10_ios18_host(void) {
+    NSString *machine = read_sysctl_string("hw.machine") ?: @"";
+    if ([machine hasPrefix:@"iPhone9,"]) return YES;
+    NSDictionary *sv = read_system_version_plist();
+    NSString *ver = [sv[@"ProductVersion"] isKindOfClass:[NSString class]] ? sv[@"ProductVersion"] : @"";
+    if (ver.integerValue >= 18) return YES;
+    return NO;
+}
+
 static NSDictionary *read_hardware_telemetry(void) {
     NSMutableDictionary *tel = [NSMutableDictionary dictionary];
-    BOOL bbOk = (access("/usr/lib/libn71m_bbvoice.dylib", F_OK) == 0) &&
-                file_contains_ascii(@"/System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter", "libn71m_bbvoice.dylib");
-    BOOL vpOk = (access("/usr/lib/libn71m_vpfix.dylib", F_OK) == 0) &&
-                file_contains_ascii(@"/usr/sbin/mediaserverd", "libn71m_vpfix.dylib");
-    BOOL siriOk = check_virtualaudio_vspd_patched();
-    BOOL jetsamOk = check_jetsam_stability_applied();
+    BOOL isA10 = is_a10_ios18_host();
+    BOOL bbOk = isA10
+        ? (access("/usr/lib/libygr_cellular.dylib", F_OK) == 0)
+        : ((access("/usr/lib/libn71m_bbvoice.dylib", F_OK) == 0) &&
+           file_contains_ascii(@"/System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter", "libn71m_bbvoice.dylib"));
+    BOOL vpOk = isA10
+        ? (access("/usr/lib/libygr_camera.dylib", F_OK) == 0 && access("/usr/lib/libygr_sensors.dylib", F_OK) == 0)
+        : ((access("/usr/lib/libn71m_vpfix.dylib", F_OK) == 0) &&
+           file_contains_ascii(@"/usr/sbin/mediaserverd", "libn71m_vpfix.dylib"));
+    BOOL siriOk = isA10 ? YES : check_virtualaudio_vspd_patched();
+    BOOL jetsamOk = isA10 ? YES : check_jetsam_stability_applied();
     BOOL ellekitOk = (access("/var/run/yigitzra1n_ellekit.loaded", F_OK) == 0);
 
     tel[@"bbvoice_active"] = @(bbOk);
@@ -716,6 +811,19 @@ static NSDictionary *read_hardware_telemetry(void) {
 static NSInteger compare_dot_versions(NSString *a, NSString *b);
 
 static NSDictionary *read_installed_patches(void) {
+    if (is_a10_ios18_host()) {
+        NSMutableDictionary *a10Out = [NSMutableDictionary dictionary];
+        NSArray<NSString *> *legacyN71Ids = @[
+            @"sn2400_charger", @"sshd_launcher", @"sb_tweak", @"photos_poster_fix",
+            @"notes_fix", @"thermal_relief", @"sileo_dpkg_krw0", @"bbvoice_fix",
+            @"vp_audio_fix", @"siri_mic_fix", @"jetsam_stability", @"pmu_kernel_dt",
+            @"health_support"
+        ];
+        for (NSString *pid in legacyN71Ids) {
+            a10Out[pid] = @"99.0.0";
+        }
+        return a10Out;
+    }
     NSData *d = [NSData dataWithContentsOfFile:@"/usr/local/share/yigitzra1n/patches.json"];
     if (!d) return @{};
     id obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
@@ -768,7 +876,7 @@ static int cmd_status(void) {
     NSDictionary *origArt = origCe[@"oPeik/9e8lQWMszEjbPzng"] ?: @{};
 
     NSInteger subType = [art[@"ArtworkDeviceSubType"] integerValue];
-    NSInteger diSubtype = (subType == 2556 || subType == 2796) ? subType : 0;
+    NSInteger diSubtype = is_di_subtype(subType) ? subType : 0;
 
     NSDictionary *sbP = read_plist_dict(@SB_PLIST_PATH) ?: @{};
     NSDictionary *gpP = read_plist_dict(@GP_PLIST_PATH) ?: @{};
@@ -785,7 +893,7 @@ static int cmd_status(void) {
                            ![origCe[@"h63QSdBCiT/z0WU6rdQv6Q"] isEqual:@"US"]);
 
     BOOL disableOta = (otaP && [otaP[@"MobileAssetSUAllowOSVersionChange"] isEqual:@NO]);
-    BOOL diActive = (diSubtype == 2556 || diSubtype == 2796);
+    BOOL diActive = is_di_subtype(diSubtype);
     NSString *sbStyle = (diActive && [ygSbP[@"status_bar_style"] isKindOfClass:[NSString class]]) ? ygSbP[@"status_bar_style"] : @"";
     if (![sbStyle isEqualToString:@"dynamic_split"]) sbStyle = @"";
 
@@ -798,11 +906,14 @@ static int cmd_status(void) {
         @"status_bar_style": sbStyle,
         @"tap_to_wake": @([ce[@"yZf3GTRMGTuwSV/lD7Cagw"] boolValue]),
         @"always_on_display": @([ce[@"j8/Omm6s1lsmTDFsXjsBfA"] boolValue]),
+        @"charge_limit": @([ce[@"37NVydb//GP/GrhuTN+exg"] boolValue]),
+        @"boot_chime": @([ce[@"QHxt+hGLaBPbQJbXiUJX3w"] boolValue]),
+        @"action_button": @([ce[@"cT44WE1EohiwRzhsZ8xEsw"] boolValue]),
         @"stage_manager": @([ce[@"qeaj75wk3HF4DwQ8qbIi7g"] boolValue]),
         @"ipad_apps": @(ipadApps),
         @"disable_shutter": @(disableShutter),
-        @"model_name": art[@"ArtworkDeviceProductDescription"] ?: @"iPhone 6s",
-        @"orig_model_name": origArt[@"ArtworkDeviceProductDescription"] ?: @"iPhone 6s",
+        @"model_name": art[@"ArtworkDeviceProductDescription"] ?: default_host_model_name(),
+        @"orig_model_name": origArt[@"ArtworkDeviceProductDescription"] ?: default_host_model_name(),
         @"lockscreen_footnote": fnP[@"LockScreenFootnote"] ?: @"",
         @"dont_lock_after_respring": @([sbP[@"SBDontLockAfterCrash"] boolValue]),
         @"dont_dim_on_ac": @([sbP[@"SBDontDimOrLockOnAC"] boolValue]),
@@ -817,13 +928,21 @@ static int cmd_status(void) {
         @"disable_thermal_throttling": @(read_thermal_throttling_disabled())
     };
 
+    NSDictionary *sysVer = read_system_version_plist() ?: @{};
+    NSString *sysMachine = read_sysctl_string("hw.machine");
+    NSString *sysModel = read_sysctl_string("hw.model");
+    NSString *defaultBoard = sysModel.length ? sysModel : @"N71mAP";
+    NSString *defaultProduct = sysMachine.length ? sysMachine : @"iPhone8,1";
+    NSString *defaultIos = [sysVer[@"ProductVersion"] isKindOfClass:[NSString class]] ? sysVer[@"ProductVersion"] : @"16.7.16";
+    NSString *defaultBuild = [sysVer[@"ProductBuildVersion"] isKindOfClass:[NSString class]] ? sysVer[@"ProductBuildVersion"] : @"20H392";
+
     NSDictionary *res = @{
         @"ok": @YES,
         @"root_ok": (geteuid() == 0) ? @YES : @NO,
-        @"board": ce[@"oYicEKzVTz4/CxxE05pEgQ"] ?: @"N71mAP",
-        @"product_type": ce[@"0+nc/Udy4WNG8S+Q7a/s1A"] ?: @"iPhone8,1",
-        @"ios_version": ce[@"qNNddlUK+B/YlooNoymwgA"] ?: @"16.7.16",
-        @"build_version": ce[@"mZfUC7qo4pURNhyMHZ62RQ"] ?: @"20H392",
+        @"board": ce[@"oYicEKzVTz4/CxxE05pEgQ"] ?: defaultBoard,
+        @"product_type": ce[@"0+nc/Udy4WNG8S+Q7a/s1A"] ?: defaultProduct,
+        @"ios_version": ce[@"qNNddlUK+B/YlooNoymwgA"] ?: defaultIos,
+        @"build_version": ce[@"mZfUC7qo4pURNhyMHZ62RQ"] ?: defaultBuild,
         @"pmu_active": @(check_pmu_active()),
         @"has_gestalt_backup": @([[NSFileManager defaultManager] fileExistsAtPath:@MG_BACKUP_PATH]),
         @"device_client_id": derive_device_client_id(origMg),
@@ -859,15 +978,22 @@ static BOOL apply_tweaks_dict(NSDictionary *cfg, BOOL saveState, NSString **errO
     NSMutableDictionary *art = [ce[@"oPeik/9e8lQWMszEjbPzng"] mutableCopy] ?: [NSMutableDictionary dictionary];
     NSDictionary *origArt = origCe[@"oPeik/9e8lQWMszEjbPzng"] ?: @{};
 
+    BOOL isA10 = is_a10_ios18_host();
     NSInteger diSubtype = [cfg[@"dynamic_island_subtype"] integerValue];
-    BOOL diActive = (diSubtype == 2556 || diSubtype == 2796);
+    BOOL diActive = is_di_subtype(diSubtype);
     if (diActive) {
         art[@"ArtworkDeviceSubType"] = @(diSubtype);
+        if (isA10) {
+            ce[@"YlEtTtHlNesRBMal1CqRaA"] = @1;
+        } else {
+            [ce removeObjectForKey:@"YlEtTtHlNesRBMal1CqRaA"];
+        }
     } else {
         if (origArt[@"ArtworkDeviceSubType"]) art[@"ArtworkDeviceSubType"] = origArt[@"ArtworkDeviceSubType"];
-        else art[@"ArtworkDeviceSubType"] = @569;
+        else art[@"ArtworkDeviceSubType"] = is_plus_a10_host() ? @570 : @569;
+        if (origCe[@"YlEtTtHlNesRBMal1CqRaA"]) ce[@"YlEtTtHlNesRBMal1CqRaA"] = origCe[@"YlEtTtHlNesRBMal1CqRaA"];
+        else [ce removeObjectForKey:@"YlEtTtHlNesRBMal1CqRaA"];
     }
-    [ce removeObjectForKey:@"YlEtTtHlNesRBMal1CqRaA"];
 
     NSString *modelName = [cfg[@"model_name"] isKindOfClass:[NSString class]] ? [cfg[@"model_name"] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
     if (modelName.length > 0) {
@@ -887,12 +1013,39 @@ static BOOL apply_tweaks_dict(NSDictionary *cfg, BOOL saveState, NSString **errO
     BOOL aodOn = [cfg[@"always_on_display"] boolValue];
     if (aodOn) {
         ce[@"j8/Omm6s1lsmTDFsXjsBfA"] = @1;
+        if (isA10) {
+            ce[@"2OOJf1VhaM7NxfRok3HbWQ"] = @1;
+        } else {
+            [ce removeObjectForKey:@"2OOJf1VhaM7NxfRok3HbWQ"];
+        }
     } else {
         if (origCe[@"j8/Omm6s1lsmTDFsXjsBfA"]) ce[@"j8/Omm6s1lsmTDFsXjsBfA"] = origCe[@"j8/Omm6s1lsmTDFsXjsBfA"];
         else [ce removeObjectForKey:@"j8/Omm6s1lsmTDFsXjsBfA"];
+        if (origCe[@"2OOJf1VhaM7NxfRok3HbWQ"]) ce[@"2OOJf1VhaM7NxfRok3HbWQ"] = origCe[@"2OOJf1VhaM7NxfRok3HbWQ"];
+        else [ce removeObjectForKey:@"2OOJf1VhaM7NxfRok3HbWQ"];
     }
-    [ce removeObjectForKey:@"2OOJf1VhaM7NxfRok3HbWQ"];
     [ce removeObjectForKey:@"ykpu7qyhqFweVMKtxNylWA"];
+
+    if ([cfg[@"charge_limit"] boolValue]) {
+        ce[@"37NVydb//GP/GrhuTN+exg"] = @1;
+    } else {
+        if (origCe[@"37NVydb//GP/GrhuTN+exg"]) ce[@"37NVydb//GP/GrhuTN+exg"] = origCe[@"37NVydb//GP/GrhuTN+exg"];
+        else [ce removeObjectForKey:@"37NVydb//GP/GrhuTN+exg"];
+    }
+
+    if ([cfg[@"boot_chime"] boolValue]) {
+        ce[@"QHxt+hGLaBPbQJbXiUJX3w"] = @1;
+    } else {
+        if (origCe[@"QHxt+hGLaBPbQJbXiUJX3w"]) ce[@"QHxt+hGLaBPbQJbXiUJX3w"] = origCe[@"QHxt+hGLaBPbQJbXiUJX3w"];
+        else [ce removeObjectForKey:@"QHxt+hGLaBPbQJbXiUJX3w"];
+    }
+
+    if ([cfg[@"action_button"] boolValue]) {
+        ce[@"cT44WE1EohiwRzhsZ8xEsw"] = @1;
+    } else {
+        if (origCe[@"cT44WE1EohiwRzhsZ8xEsw"]) ce[@"cT44WE1EohiwRzhsZ8xEsw"] = origCe[@"cT44WE1EohiwRzhsZ8xEsw"];
+        else [ce removeObjectForKey:@"cT44WE1EohiwRzhsZ8xEsw"];
+    }
 
     if ([cfg[@"stage_manager"] boolValue]) {
         ce[@"qeaj75wk3HF4DwQ8qbIi7g"] = @1;
@@ -1052,9 +1205,9 @@ static int cmd_boot_reapply(void) {
     NSDictionary *art = ce[@"oPeik/9e8lQWMszEjbPzng"] ?: @{};
 
     NSInteger wantDi = [cfg[@"dynamic_island_subtype"] integerValue];
-    if (wantDi != 2556 && wantDi != 2796) wantDi = 0;
+    if (!is_di_subtype(wantDi)) wantDi = 0;
     NSInteger curSub = [art[@"ArtworkDeviceSubType"] integerValue];
-    NSInteger curDi = (curSub == 2556 || curSub == 2796) ? curSub : 0;
+    NSInteger curDi = is_di_subtype(curSub) ? curSub : 0;
 
     BOOL wantAod = [cfg[@"always_on_display"] boolValue];
     BOOL curAod = [ce[@"j8/Omm6s1lsmTDFsXjsBfA"] boolValue];
@@ -1065,9 +1218,16 @@ static int cmd_boot_reapply(void) {
     BOOL wantIpad = [cfg[@"ipad_apps"] boolValue];
     NSArray *fam = [ce[@"9MZ5AdH43csAUajl/dU+IQ"] isKindOfClass:[NSArray class]] ? ce[@"9MZ5AdH43csAUajl/dU+IQ"] : @[];
     BOOL curIpad = [fam containsObject:@2];
+    BOOL wantCharge = [cfg[@"charge_limit"] boolValue];
+    BOOL curCharge = [ce[@"37NVydb//GP/GrhuTN+exg"] boolValue];
+    BOOL wantChime = [cfg[@"boot_chime"] boolValue];
+    BOOL curChime = [ce[@"QHxt+hGLaBPbQJbXiUJX3w"] boolValue];
+    BOOL wantAction = [cfg[@"action_button"] boolValue];
+    BOOL curAction = [ce[@"cT44WE1EohiwRzhsZ8xEsw"] boolValue];
 
     BOOL blsOk = !wantAod || [[NSFileManager defaultManager] fileExistsAtPath:@BLS_MANAGED_PATH];
-    if (wantDi == curDi && wantAod == curAod && wantTtw == curTtw && wantSm == curSm && wantIpad == curIpad && blsOk) {
+    if (wantDi == curDi && wantAod == curAod && wantTtw == curTtw && wantSm == curSm && wantIpad == curIpad &&
+        wantCharge == curCharge && wantChime == curChime && wantAction == curAction && blsOk) {
         print_json(@{@"ok": @YES, @"reapplied": @NO});
         return 0;
     }
@@ -1077,9 +1237,24 @@ static int cmd_boot_reapply(void) {
         print_json(@{@"ok": @NO, @"error": err ?: @"Boot reapply failed"});
         return 1;
     }
-    run_tool(@"/var/jb/usr/bin/killall", @[@"-9", @"cfprefsd"]);
-    if (access("/var/jb/usr/bin/sbreload", X_OK) == 0) {
-        run_tool(@"/var/jb/usr/bin/sbreload", @[]);
+    if (is_a10_ios18_host()) {
+        NSString *lctl = resolve_tool_path(@"launchctl");
+        if (!lctl && access("/bin/launchctl", X_OK) == 0) lctl = @"/bin/launchctl";
+        int rc = -1;
+        if (lctl) rc = run_tool(lctl, @[@"kickstart", @"-k", @"user/501/com.apple.SpringBoard"]);
+        if (rc != 0) {
+            NSString *ka = resolve_tool_path(@"killall");
+            if (ka) run_tool(ka, @[@"-TERM", @"SpringBoard"]);
+        }
+    } else {
+        NSString *ka = resolve_tool_path(@"killall");
+        if (ka) run_tool(ka, @[@"-9", @"cfprefsd"]);
+        NSString *sbr = resolve_tool_path(@"sbreload");
+        if (sbr) {
+            run_tool(sbr, @[]);
+        } else if (ka) {
+            run_tool(ka, @[@"-9", @"SpringBoard"]);
+        }
     }
     print_json(@{@"ok": @YES, @"reapplied": @YES});
     return 0;
@@ -1720,7 +1895,7 @@ static int cmd_install_tendies(NSString *zipPath, BOOL allowUnsafe) {
     [[NSFileManager defaultManager] removeItemAtPath:tmpDir error:nil];
 
     if (sawUnsafe && !allowUnsafe) {
-        print_json(@{@"ok": @NO, @"unsafe_container": @YES, @"error": @"This .tendies contains a full PosterBoard SQLite database container, which may conflict with iOS 16.7.16."});
+        print_json(@{@"ok": @NO, @"unsafe_container": @YES, @"error": @"This .tendies contains a full PosterBoard SQLite database container, which may conflict with this iOS version."});
         return 2;
     }
     if (installed.count == 0 && !didContainer) {
@@ -1794,16 +1969,53 @@ static int cmd_reset_posterboard(NSString *mode) {
 }
 
 static int cmd_respring(BOOL withBackboard) {
-    print_json(@{@"ok": @YES});
-    fflush(stdout);
-    usleep(80000);
-    if (withBackboard) {
-        run_tool(@"/var/jb/usr/bin/killall", @[@"-9", @"cfprefsd", @"backboardd", @"SpringBoard"]);
-    } else if (access("/var/jb/usr/bin/sbreload", X_OK) == 0) {
-        run_tool(@"/var/jb/usr/bin/sbreload", @[]);
-    } else {
-        run_tool(@"/var/jb/usr/bin/killall", @[@"-9", @"SpringBoard"]);
+    if (is_a10_ios18_host()) {
+        // never kill backboardd on ios 18 or screen stays black
+        NSString *lctl = resolve_tool_path(@"launchctl");
+        if (!lctl && access("/bin/launchctl", X_OK) == 0) lctl = @"/bin/launchctl";
+        NSString *ka = resolve_tool_path(@"killall");
+        int rc = -1;
+        if (lctl) {
+            rc = run_tool(lctl, @[@"kickstart", @"-k", @"user/501/com.apple.SpringBoard"]);
+        }
+        if (rc != 0 && ka) {
+            rc = run_tool(ka, @[@"-TERM", @"SpringBoard"]);
+        }
+        if (rc != 0) {
+            print_json(@{@"ok": @NO, @"error": @"SpringBoard restart failed"});
+            return 1;
+        }
+        print_json(@{
+            @"ok": @YES,
+            @"springboard_only": @YES,
+            @"full_boot_may_be_required": @(withBackboard)
+        });
+        return 0;
     }
+    NSString *ka = resolve_tool_path(@"killall");
+    NSString *sbr = resolve_tool_path(@"sbreload");
+    if (withBackboard && !ka) {
+        print_json(@{@"ok": @NO, @"error": @"killall binary not found for backboard restart"});
+        return 1;
+    }
+    if (!withBackboard && !sbr && !ka) {
+        print_json(@{@"ok": @NO, @"error": @"Neither sbreload nor killall found for respring"});
+        return 1;
+    }
+    int rc = -1;
+    if (withBackboard) {
+        rc = run_tool(ka, @[@"-9", @"cfprefsd", @"backboardd", @"SpringBoard"]);
+    } else if (sbr) {
+        rc = run_tool(sbr, @[]);
+        if (rc != 0 && ka) rc = run_tool(ka, @[@"-9", @"cfprefsd", @"SpringBoard"]);
+    } else {
+        rc = run_tool(ka, @[@"-9", @"cfprefsd", @"SpringBoard"]);
+    }
+    if (rc != 0) {
+        print_json(@{@"ok": @NO, @"error": [NSString stringWithFormat:@"Respring command exited with code %d", rc]});
+        return 1;
+    }
+    print_json(@{@"ok": @YES});
     return 0;
 }
 
@@ -2908,15 +3120,27 @@ static BOOL resign_jb_macho_file(NSString *binPath, BOOL isMainAppBin, NSString 
         if (raw.length < sizeof(struct fat_header)) return NO;
         uint32_t nfat = yg_read_be32(rBytes + 4);
         if (nfat == 0 || nfat > 16 || raw.length < 8U + nfat * 20U) return NO;
+        uint32_t bestFoff = 0, bestFsize = 0;
         for (uint32_t i = 0; i < nfat; i++) {
             uint32_t cputype = yg_read_be32(rBytes + 8U + i * 20U + 0);
+            uint32_t cpusub = yg_read_be32(rBytes + 8U + i * 20U + 4) & 0xFFU;
             uint32_t foff = yg_read_be32(rBytes + 8U + i * 20U + 8);
             uint32_t fsize = yg_read_be32(rBytes + 8U + i * 20U + 12);
             if (cputype == 0x0100000CU && (uint64_t)foff + fsize <= raw.length && fsize >= sizeof(struct mach_header_64)) {
-                data = [NSMutableData dataWithBytes:(rBytes + foff) length:fsize];
-                wasFat = YES;
-                break;
+                if (cpusub == 0) {
+                    bestFoff = foff;
+                    bestFsize = fsize;
+                    break;
+                }
+                if (bestFsize == 0) {
+                    bestFoff = foff;
+                    bestFsize = fsize;
+                }
             }
+        }
+        if (bestFsize > 0) {
+            data = [NSMutableData dataWithBytes:(rBytes + bestFoff) length:bestFsize];
+            wasFat = YES;
         }
         if (!data) return NO;
     } else {
@@ -3264,10 +3488,17 @@ static int fix_jb_apps_and_tweaks(BOOL printJson) {
         }
     }
 
-    // 2. Scan tweak dylibs & daemon helpers under /var/jb/usr/lib/TweakInject and /var/jb/usr/libexec
     NSArray<NSString *> *scanRoots = @[
-        @"/var/jb/usr/lib/TweakInject",
-        @"/var/jb/usr/libexec"
+        @"/var/jb/Library/MobileSubstrate/DynamicLibraries",
+        @"/var/jb/Library/Frameworks",
+        @"/var/jb/Library/PreferenceBundles",
+        @"/var/jb/Library/PreferenceLoader",
+        @"/var/jb/Library/ControlCenter",
+        @"/var/jb/Library/Application Support",
+        @"/var/jb/usr/lib",
+        @"/var/jb/usr/libexec",
+        @"/var/jb/usr/bin",
+        @"/var/jb/usr/sbin"
     ];
     for (NSString *root in scanRoots) {
         struct stat rst;
@@ -3282,14 +3513,17 @@ static int fix_jb_apps_and_tweaks(BOOL printJson) {
         }
     }
 
-    // 3. Activate ElleKit & load /var/jb/Library/LaunchDaemons if installed and not yet active
     if (access("/private/var/jb/.yigitzra1n_safe_mode", F_OK) != 0 &&
         access("/var/run/yigitzra1n_ellekit.loaded", F_OK) != 0 &&
         access("/var/jb/usr/libexec/ellekit/loader", X_OK) == 0) {
-        if (run_tool(@"/var/jb/usr/libexec/ellekit/loader", @[]) == 0) {
-            int fd = open("/var/run/yigitzra1n_ellekit.loaded", O_CREAT | O_WRONLY | O_TRUNC, 0644);
-            if (fd >= 0) close(fd);
-            ellekitActivated = YES;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if (run_tool(@"/var/jb/usr/libexec/ellekit/loader", @[]) == 0) {
+                int fd = open("/var/run/yigitzra1n_ellekit.loaded", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+                if (fd >= 0) close(fd);
+                ellekitActivated = YES;
+                break;
+            }
+            sleep(1);
         }
     }
     NSString *ldDir = @"/var/jb/Library/LaunchDaemons";
@@ -3359,6 +3593,16 @@ static void save_installed_patches_updates(NSDictionary<NSString *, NSString *> 
 }
 
 static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSString *filterId) {
+    if (is_a10_ios18_host()) {
+        print_json(@{
+            @"ok": @YES,
+            @"applied": @[],
+            @"needs_respring": @NO,
+            @"needs_reboot": @NO,
+            @"installed_patches": read_installed_patches()
+        });
+        return 0;
+    }
     if (expectedSha.length == 64) {
         NSString *got = sha256_file_hex(zipPath);
         if (!got || ![got.lowercaseString isEqualToString:expectedSha.lowercaseString]) {

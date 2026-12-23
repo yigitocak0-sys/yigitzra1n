@@ -22,9 +22,15 @@ ipsw/*.part
 !tools/host_bin/macos-universal/*.dylib
 !yigitzra1n.app/Contents/Resources/payload/tools/host_bin/macos-universal/*.dylib
 *.o
+*.tar
 *.tar.gz
 *.tar.zst
+*.jp2
+!targets/d111_ios18/assets/ygr_boot.jp2
+!yigitzra1n.app/Contents/Resources/payload/targets/d111_ios18/assets/ygr_boot.jp2
 *.zip
+!targets/d111_ios18/assets/yigitzra1n-app.zip
+!yigitzra1n.app/Contents/Resources/payload/targets/d111_ios18/assets/yigitzra1n-app.zip
 *.log
 *.ips
 *.sisv

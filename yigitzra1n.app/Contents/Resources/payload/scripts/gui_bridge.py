@@ -189,13 +189,22 @@ def save_sender_name(name: str) -> None:
 def find_tool(root_dir: Path, name: str) -> str:
     extra_dirs: list[Path] = []
     if sys.platform == "darwin":
-        extra_dirs = [
-            root_dir / "tools/host_bin/macos-universal",
-            Path("/opt/homebrew/bin"),
-            Path("/usr/local/bin"),
-            Path("/opt/local/bin"),
-            Path("/usr/bin"),
-        ]
+        if name.startswith("idevice"):
+            extra_dirs = [
+                Path("/opt/homebrew/bin"),
+                Path("/usr/local/bin"),
+                Path("/opt/local/bin"),
+                root_dir / "tools/host_bin/macos-universal",
+                Path("/usr/bin"),
+            ]
+        else:
+            extra_dirs = [
+                root_dir / "tools/host_bin/macos-universal",
+                Path("/opt/homebrew/bin"),
+                Path("/usr/local/bin"),
+                Path("/opt/local/bin"),
+                Path("/usr/bin"),
+            ]
     else:
         arch = os.uname().machine
         extra_dirs = [
@@ -224,20 +233,42 @@ def probe_usb_device(root_dir: Path) -> dict:
                 mode = kv.get("MODE", "")
                 if mode:
                     cpid = kv.get("CPID", "")
+                    bdid = kv.get("BDID", "")
                     ecid = kv.get("ECID", "")
                     prod = kv.get("PRODUCT", "") or kv.get("NAME", "")
                     board = kv.get("MODEL", "")
                     pwnd = kv.get("PWND", "")
+                    cpid_l = cpid.lower()
+                    bdid_l = bdid.lower()
+                    if cpid_l == "0x8010" and bdid_l in ("0x0c", "0x0e"):
+                        target_id = "d111_ios18"
+                        target_label = "iPhone 7 Plus · iOS 18.7.12"
+                        supported = True
+                    elif cpid_l == "0x8010" and bdid_l == "0x0a":
+                        target_id = "d101_ios18"
+                        target_label = "iPhone 7 · iOS 18.7.12 (Experimental)"
+                        supported = True
+                    elif cpid_l in ("0x8003", "0x8000") and bdid_l in ("0x04", ""):
+                        target_id = "n71_ios16"
+                        target_label = "iPhone 6s · iOS 16.7.16"
+                        supported = True
+                    else:
+                        target_id = "unsupported"
+                        target_label = f"Unsupported ({cpid or '?'} / {bdid or '?'})"
+                        supported = False
                     return {
                         "connected": True,
                         "mode": mode,
                         "pwnd": pwnd,
                         "cpid": cpid,
+                        "bdid": bdid,
                         "ecid": ecid,
                         "product": prod,
                         "board": board,
                         "ios_version": "",
-                        "supported": cpid.lower() in ("0x8003", "0x8000", ""),
+                        "target_id": target_id,
+                        "target_label": target_label,
+                        "supported": supported,
                     }
         except Exception:
             pass
@@ -264,28 +295,49 @@ def probe_usb_device(root_dir: Path) -> dict:
                     }
                 info: dict[str, str] = {}
                 if idev_info:
-                    ri = subprocess.run([idev_info, "-u", udid], capture_output=True, text=True, timeout=1.8)
-                    if ri.returncode == 0:
-                        for ln in ri.stdout.splitlines():
-                            if ":" in ln:
-                                k, v = ln.split(":", 1)
-                                info[k.strip()] = v.strip()
+                    for extra in ([], ["-s"]):
+                        ri = subprocess.run([idev_info, *extra, "-u", udid], capture_output=True, text=True, timeout=1.8)
+                        if ri.returncode == 0 and ri.stdout.strip():
+                            for ln in ri.stdout.splitlines():
+                                if ":" in ln:
+                                    k, v = ln.split(":", 1)
+                                    info[k.strip()] = v.strip()
+                            if info.get("ProductType") or info.get("HardwareModel"):
+                                break
                 prod = info.get("ProductType", "")
                 ios_v = info.get("ProductVersion", "")
                 board = info.get("HardwareModel", "")
                 ecid = info.get("UniqueChipID", "")
                 name = info.get("DeviceName", "")
+                if prod in ("iPhone9,2", "iPhone9,4") or board.lower().startswith("d11"):
+                    target_id = "d111_ios18"
+                    target_label = "iPhone 7 Plus · iOS 18.7.12"
+                    supported = True
+                elif prod == "iPhone9,3" or board.lower() == "d101ap":
+                    target_id = "d101_ios18"
+                    target_label = "iPhone 7 · iOS 18.7.12 (Experimental)"
+                    supported = True
+                elif prod == "iPhone8,1" or board.lower().startswith("n71"):
+                    target_id = "n71_ios16"
+                    target_label = "iPhone 6s · iOS 16.7.16"
+                    supported = True
+                else:
+                    target_id = "unsupported"
+                    target_label = f"Unsupported ({prod or board or 'Unknown'})"
+                    supported = False
                 return {
                     "connected": True,
                     "mode": "Normal",
                     "pwnd": "",
-                    "cpid": "",
+                    "cpid": "0x8010" if target_id in ("d111_ios18", "d101_ios18") else "",
                     "ecid": ecid,
                     "product": prod or name or "iOS Device",
                     "board": board,
                     "ios_version": ios_v,
                     "device_name": name,
-                    "supported": (prod == "iPhone8,1") or (not prod),
+                    "target_id": target_id,
+                    "target_label": target_label,
+                    "supported": supported,
                 }
         except Exception:
             pass
@@ -472,16 +524,67 @@ def read_version(root_dir: Path) -> str:
         return vf.read_text(encoding="utf-8", errors="ignore").strip() or "3.0"
     return "3.0"
 
+def _file_min_size(p: Path, min_bytes: int) -> bool:
+    try:
+        return p.is_file() and p.stat().st_size >= min_bytes
+    except OSError:
+        return False
+
 def compute_workspace_status(root_dir: Path) -> dict:
     build_dir = root_dir / "build"
     ipsw_dir = root_dir / "ipsw"
-    ipsws = [p.name for p in ipsw_dir.glob("*.ipsw") if not p.name.endswith(".part")] if ipsw_dir.is_dir() else []
-    has_hybrid = (build_dir / "hybrid_ipsw/098-68805-067.dmg").is_file()
-    has_kc = (build_dir / "kernelcache.release.n71.im4p").is_file()
+    ipsws = [p.name for p in ipsw_dir.glob("*.ipsw") if not p.name.endswith(".part") and _file_min_size(p, 100 * 1024 * 1024)] if ipsw_dir.is_dir() else []
+    has_a9 = (
+        _file_min_size(build_dir / "hybrid_ipsw/098-68805-067.dmg", 100 * 1024 * 1024)
+        and _file_min_size(build_dir / "kernelcache.release.n71.im4p", 5 * 1024 * 1024)
+    )
+    a10_dir = build_dir / "d111_ios18"
+    has_a10_common = (
+        _file_min_size(a10_dir / "ygr_binpack.dmg", 1024 * 1024)
+        and _file_min_size(a10_dir / "ygr_a10_stage1_rd.dmg", 20 * 1024 * 1024)
+        and _file_min_size(a10_dir / "ygr_a10_installer_rd.dmg", 20 * 1024 * 1024)
+    )
+    has_a10_d111 = has_a10_common and _file_min_size(a10_dir / "ygr_overlay_d111.tar", 50 * 1024 * 1024)
+    has_a10_d101 = has_a10_common and _file_min_size(a10_dir / "ygr_overlay_d101.tar", 50 * 1024 * 1024)
+    has_a10 = has_a10_d111 or has_a10_d101
     block_dir = build_dir / "engine/block"
     blocks = sorted([p.name for p in block_dir.glob("*.bin")]) if block_dir.is_dir() else []
     state_file = build_dir / ".install_state"
     install_state = state_file.read_text(encoding="utf-8", errors="ignore").strip() if state_file.is_file() else ""
+    dev = probe_usb_device(root_dir)
+    a10_boot_dir = a10_dir / "boot"
+    install_state_a10 = ""
+    has_a10_bundle_d111 = False
+    has_a10_bundle_d101 = False
+    if a10_boot_dir.is_dir():
+        for bsub in a10_boot_dir.iterdir():
+            if not bsub.is_dir() or bsub.name.startswith((".", "_")):
+                continue
+            if _file_min_size(bsub / "llb.img4", 100 * 1024):
+                bf = bsub / ".board"
+                bval = bf.read_text(encoding="utf-8", errors="ignore").strip().lower() if bf.is_file() else "d111ap"
+                if bval == "d101ap":
+                    has_a10_bundle_d101 = True
+                else:
+                    has_a10_bundle_d111 = True
+        dev_ecid = str(dev.get("ecid") or "").upper().removeprefix("0X").lstrip("0")
+        marks = (
+            [a10_boot_dir / dev_ecid / ".stage1_done"]
+            if dev_ecid and (a10_boot_dir / dev_ecid).is_dir()
+            else list(a10_boot_dir.glob("*/.stage1_done"))
+        )
+        for mark in marks:
+            if mark.is_file():
+                install_state_a10 = "STEP 1/2 done (Next: STEP 2/2)"
+                break
+    if dev.get("target_id") == "d111_ios18":
+        prep_ready = has_a10_d111
+    elif dev.get("target_id") == "d101_ios18":
+        prep_ready = has_a10_d101
+    elif dev.get("target_id") == "n71_ios16":
+        prep_ready = has_a9
+    else:
+        prep_ready = has_a9 or has_a10
     return {
         "version": read_version(root_dir),
         "platform": "macOS" if sys.platform == "darwin" else "Linux",
@@ -492,10 +595,17 @@ def compute_workspace_status(root_dir: Path) -> dict:
         "sender_name": load_sender_name(),
         "ipsw_count": len(ipsws),
         "ipsw_ready": len(ipsws) >= 3,
-        "prepare_ready": has_hybrid and has_kc,
+        "prepare_ready": prep_ready,
+        "prepare_ready_a9": has_a9,
+        "prepare_ready_a10": has_a10_d111,
+        "prepare_ready_a10_d101": has_a10_d101,
+        "has_a10_bundle_d111": has_a10_bundle_d111,
+        "has_a10_bundle_d101": has_a10_bundle_d101,
+        "active_target": dev.get("target_id", ""),
         "boot_blocks": blocks,
         "has_boot_block": len(blocks) > 0,
         "install_state": install_state,
+        "install_state_a10": install_state_a10,
     }
 
 class BridgeState:
@@ -508,6 +618,7 @@ class BridgeState:
         self.master_fd: int | None = None
         self.running_cmd: str = ""
         self.run_id: int = 0
+        self.stopped_by_user: bool = False
         self.log_lines: list[dict] = []
         self.live_line: dict | None = None
         self.sse_clients: list[queue.Queue] = []
@@ -592,12 +703,14 @@ class BridgeState:
             self.run_id += 1
             cur_id = self.run_id
             self.running_cmd = cmd
+            self.stopped_by_user = False
             self.log_lines = [{
                 "type": "log",
                 "ts": int(time.time()),
                 "run_id": cur_id,
                 "line": cmd_banner,
                 "partial": False,
+                "is_err": False,
             }]
             self.live_line = None
 
@@ -644,27 +757,51 @@ class BridgeState:
         cur_line = ""
         pending_cr = False
         last_live: str | None = None
+        in_err_marker = False
+        in_raw_tb = False
+
+        def emit_committed_line(line_txt: str) -> None:
+            nonlocal in_err_marker, in_raw_tb
+            s = line_txt.strip()
+            if s == "__YGR_ERR_BEGIN__":
+                in_err_marker = True
+                return
+            if s == "__YGR_ERR_END__":
+                in_err_marker = False
+                return
+            is_err = in_err_marker
+            if not is_err:
+                if s.startswith("Traceback (most recent call last):") or s.startswith("During handling of the above exception"):
+                    in_raw_tb = True
+                    is_err = True
+                elif in_raw_tb:
+                    is_err = True
+                    if s and not line_txt.startswith((" ", "\t")) and not s.startswith(("File \"", "~", "^", "...")):
+                        in_raw_tb = False
+                elif s == "KeyboardInterrupt" or s.endswith(": KeyboardInterrupt"):
+                    is_err = True
+            if self.stopped_by_user and is_err:
+                return
+            self.broadcast("log", {"run_id": run_id, "line": line_txt, "partial": False, "is_err": is_err})
 
         def emit_live() -> None:
             nonlocal last_live
+            if in_err_marker or in_raw_tb or self.stopped_by_user:
+                return
             if cur_line.strip() and cur_line != last_live:
                 last_live = cur_line
-                self.broadcast("log", {"run_id": run_id, "line": cur_line, "partial": True})
+                self.broadcast("log", {"run_id": run_id, "line": cur_line, "partial": True, "is_err": False})
 
         def process_text(raw_txt: str) -> None:
             nonlocal pending_esc, cur_line, pending_cr, last_live
             txt, pending_esc = _consume_ansi(raw_txt, pending_esc)
             for ch in txt:
                 if ch == "\n":
-                    self.broadcast("log", {"run_id": run_id, "line": cur_line, "partial": False})
+                    emit_committed_line(cur_line)
                     cur_line = ""
                     pending_cr = False
                     last_live = None
                 elif ch == "\r":
-                    # Defer clearing cur_line until new content arrives so:
-                    # 1) CRLF split across read() chunks commits cur_line cleanly,
-                    # 2) CR never overwrites a previously committed line,
-                    # 3) trailing CR before EOF does not erase the last line.
                     pending_cr = True
                 elif ch == "\x08":
                     if pending_cr:
@@ -699,7 +836,7 @@ class BridgeState:
             if tail:
                 process_text(tail)
             if cur_line:
-                self.broadcast("log", {"run_id": run_id, "line": cur_line, "partial": False})
+                emit_committed_line(cur_line)
                 cur_line = ""
                 last_live = None
         finally:
@@ -708,12 +845,15 @@ class BridgeState:
             except OSError:
                 pass
             rc = proc.wait()
+            stopped = bool(self.stopped_by_user or rc in (-2, -15, 130))
             with self.lock:
                 if self.proc is proc:
                     self.proc = None
                     self.master_fd = None
                     self.running_cmd = ""
-            self.broadcast("finished", {"run_id": run_id, "command": cmd, "exit_code": rc})
+            if stopped and (not self.log_lines or "Stopped by user" not in str(self.log_lines[-1].get("line", ""))):
+                self.broadcast("log", {"run_id": run_id, "line": "[*] Stopped by user.", "partial": False, "is_err": False})
+            self.broadcast("finished", {"run_id": run_id, "command": cmd, "exit_code": 130 if stopped else rc, "stopped": stopped})
 
     def send_stdin(self, text: str) -> bool:
         with self.lock:
@@ -729,6 +869,8 @@ class BridgeState:
     def stop_command(self) -> bool:
         with self.lock:
             proc = self.proc
+            if proc is not None and proc.poll() is None:
+                self.stopped_by_user = True
         if proc is None or proc.poll() is not None:
             return False
         try:
@@ -885,6 +1027,7 @@ def make_handler(state: BridgeState, ui_dir: Path):
                         "type": "sync",
                         "run_id": cur_run_id,
                         "lines": [str(h.get("line", "")) for h in hist],
+                        "entries": [{"line": str(h.get("line", "")), "is_err": bool(h.get("is_err", False))} for h in hist],
                         "live": str(live.get("line", "")) if live is not None else None,
                     }
                     self.wfile.write(f"data: {json.dumps(sync_payload)}\n\n".encode("utf-8"))

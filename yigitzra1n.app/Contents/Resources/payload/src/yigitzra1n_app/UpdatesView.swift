@@ -91,7 +91,16 @@ struct UpdatesView: View {
                 }
 
                 Section {
-                    if state.hasPendingAppUpdate {
+                    if state.isA10Ios18 && state.otaManifest == nil && !state.isLoadingOta {
+                        HStack(spacing: 10) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundColor(YGTheme.accent)
+                            Text("\(state.deviceDisplayName) (iOS 18) — system patches are up to date (v\(YIGITZRA1N_APP_VERSION))")
+                                .font(.subheadline)
+                                .foregroundColor(YGTheme.primary)
+                        }
+                        .listRowBackground(YGTheme.card)
+                    } else if state.hasPendingAppUpdate {
                         HStack(spacing: 10) {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .foregroundColor(YGTheme.warn)
@@ -227,7 +236,7 @@ struct UpdatesView: View {
                         .listRowBackground(YGTheme.card)
                     }
 
-                    if let desktopList = state.otaManifest?.desktopOnly, !desktopList.isEmpty {
+                    if !state.isA10Ios18, let desktopList = state.otaManifest?.desktopOnly, !desktopList.isEmpty {
                         ForEach(desktopList) { dp in
                             let cur = state.installedPatchVersion(for: dp.id)
                             let outdated = state.isPatchOutdated(id: dp.id, remoteVersion: dp.version)
@@ -261,16 +270,18 @@ struct UpdatesView: View {
                                 .foregroundColor(YGTheme.secondary)
                         }
                         .listRowBackground(YGTheme.card)
-                    } else if state.otaManifest == nil {
+                    } else if state.otaManifest == nil && !state.isA10Ios18 {
                         Text("Pull down to check GitHub Releases for OTA patches.")
                             .font(.footnote)
                             .foregroundColor(YGTheme.secondary)
                             .listRowBackground(YGTheme.card)
                     }
                 } header: {
-                    Text("System Patches (OTA)")
+                    Text(state.isA10Ios18 ? "System Patches (\(state.deviceDisplayName))" : "System Patches (OTA)")
                 } footer: {
-                    Text("Daemon, baseband, audio, Siri and tweak patches install directly on-device. Kernel and IPSW patches require yigitzra1n patch on Mac or Linux followed by DFU + Boot.")
+                    Text(state.isA10Ios18
+                         ? "\(state.deviceDisplayName) (A10 · iOS 18) uses its own dedicated patch channel separate from iPhone 6s."
+                         : "Daemon, baseband, audio, Siri and tweak patches install directly on-device. Kernel and IPSW patches require yigitzra1n patch on Mac or Linux followed by DFU + Boot.")
                 }
 
                 if let err = state.releasesError {

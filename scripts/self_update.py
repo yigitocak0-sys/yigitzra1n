@@ -138,12 +138,18 @@ def ensure_exec_permissions(root: pathlib.Path) -> None:
                 targets.append(p)
     for host_dir in (
         root / "tools" / "host_bin",
+        root / "tools" / "host_bin" / "macos-universal",
         root / "tools" / "host_bin" / "linux-x86_64",
     ):
         if host_dir.is_dir():
             for p in host_dir.iterdir():
                 if p.is_file():
                     targets.append(p)
+    targets_dir = root / "targets"
+    if targets_dir.is_dir():
+        for p in targets_dir.rglob("*.py"):
+            if p.is_file():
+                targets.append(p)
     for t in targets:
         if t.is_file() and not t.is_symlink():
             try:
@@ -151,16 +157,18 @@ def ensure_exec_permissions(root: pathlib.Path) -> None:
                 t.chmod(mode | 0o755)
             except OSError:
                 pass
-    if platform.system() == "Darwin" and (root / "yigitzra1n.app").is_dir() and shutil.which("xattr"):
-        try:
-            subprocess.run(
-                ["xattr", "-dr", "com.apple.quarantine", str(root / "yigitzra1n.app")],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=5,
-            )
-        except Exception:
-            pass
+    if platform.system() == "Darwin" and shutil.which("xattr"):
+        for qtarget in (root / "yigitzra1n.app", root / "tools" / "host_bin" / "macos-universal"):
+            if qtarget.exists():
+                try:
+                    subprocess.run(
+                        ["xattr", "-dr", "com.apple.quarantine", str(qtarget)],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=5,
+                    )
+                except Exception:
+                    pass
 
 def update_git_repo(
     root: pathlib.Path,
@@ -548,4 +556,7 @@ def main() -> int:
     return update_zip_install(root, repo_url, sha_url, tarball_url, branch, timeout, explicit, check_only, args.force)
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)

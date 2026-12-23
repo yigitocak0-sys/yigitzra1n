@@ -62,12 +62,17 @@ telemetry_print_contact_note() {
   local cid=""
   cid="$(telemetry_client_id)"
   echo "" >&2
-  echo "[!] If the script failed or you need help, please contact me:" >&2
   if [[ -n "$cid" ]]; then
-    echo "    Your ID    : ${cid}  (share this ID so I can check your logs)" >&2
+    echo "[*] Error details have been reported automatically (ID: ${cid})." >&2
+  else
+    echo "[*] Error details have been reported automatically." >&2
   fi
-  echo "    Instagram  : @ygtxzra1n" >&2
-  echo "    X (Twitter): @springboard_app" >&2
+  if [[ "${YIGITZRA1N_FROM_GUI:-0}" == "1" ]]; then
+    echo "    Enable 'Show errors' above if you want to inspect the technical traceback." >&2
+  elif [[ "${YIGITZRA1N_SHOW_ERRORS:-0}" != "1" ]]; then
+    echo "    Re-run with --show-errors to inspect the full technical traceback." >&2
+  fi
+  echo "    Support — Instagram: @ygtxzra1n · X: @springboard_app" >&2
 }
 
 telemetry_effective_version() {
@@ -75,6 +80,7 @@ telemetry_effective_version() {
   case "${YIGITZRA1N_DEVICE_SOC:-}" in
     samsung_0x8000|samsung_0x8000_forced) ver="${ver}+s8000" ;;
     tsmc_0x8003) ver="${ver}+s8003" ;;
+    t8010|d111|d111_ios18) ver="${ver}+t8010" ;;
     unexpected_forced) ver="${ver}+forced" ;;
   esac
   printf '%s' "$ver"
@@ -85,7 +91,19 @@ telemetry_collect_meta() {
   case "${YIGITZRA1N_DEVICE_SOC:-}" in
     samsung_0x8000|samsung_0x8000_forced) parts+=("soc=s8000") ;;
     tsmc_0x8003) parts+=("soc=s8003") ;;
+    t8010|d111|d111_ios18) parts+=("soc=t8010") ;;
   esac
+  if [[ "${YIGITZRA1N_FROM_GUI:-0}" == "1" ]]; then
+    parts+=("origin=gui")
+  else
+    parts+=("origin=cli")
+  fi
+  if [[ "${YIGITZRA1N_SHOW_ERRORS:-0}" == "1" ]]; then
+    parts+=("show_err=1")
+  fi
+  local py_v=""
+  py_v="$(python3 -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")' 2>/dev/null || true)"
+  [[ -n "$py_v" ]] && parts+=("py=${py_v}")
   local free_dir="${BUILD_DIR:-${ROOT_DIR:-.}}"
   if [[ -d "$free_dir" ]]; then
     local free_kb=""
@@ -95,12 +113,18 @@ telemetry_collect_meta() {
     fi
   fi
   if [[ "$(uname -s)" == "Linux" ]]; then
+    local ram_kb=""
+    ram_kb="$(awk '/^MemTotal:/{print $2; exit}' /proc/meminfo 2>/dev/null || true)"
+    [[ "$ram_kb" =~ ^[0-9]+$ ]] && parts+=("ram_gb=$(( (ram_kb + 524288) / 1048576 ))")
     if command -v systemd-detect-virt >/dev/null 2>&1; then
       local vtype=""
       vtype="$(systemd-detect-virt 2>/dev/null || true)"
       [[ -n "$vtype" && "$vtype" != "none" ]] && parts+=("vm=${vtype:0:16}")
     fi
   elif [[ "$(uname -s)" == "Darwin" ]]; then
+    local ram_b=""
+    ram_b="$(sysctl -n hw.memsize 2>/dev/null || true)"
+    [[ "$ram_b" =~ ^[0-9]+$ ]] && parts+=("ram_gb=$(( ram_b / 1073741824 ))")
     local hv=""
     hv="$(sysctl -n kern.hv_vmm_present 2>/dev/null || true)"
     [[ "$hv" == "1" ]] && parts+=("vm=1")
@@ -224,8 +248,7 @@ def derive_irreversible_client_id() -> str:
     del raw_hw
     return digest
 
-def clean(s, n):
-    s = re.sub(r"[\x00-\x1f\x7f]+", " ", s).strip()
+def _mask_pii(s: str) -> str:
     s = re.sub(r"/(?:Users|home)/[^/\s:\"']+", "/<user>", s)
     s = re.sub(r"(?i)(\b(?:device\s+)?serial(?:\s+number)?(?:\s+is)?\s*[:= ]\s*|\bSRNM\s*:\s*\[?|\bSerialNumber\s*[:= ]\s*)[A-Za-z0-9]{6,20}", r"\1<serial>", s)
     s = re.sub(r"(?i)(\b(?:UniqueDeviceID|UDID)\s*[:= ]\s*)[0-9A-Fa-f-]{16,45}", r"\1<udid>", s)
@@ -234,7 +257,16 @@ def clean(s, n):
     s = re.sub(r"(?i)(\b(?:ECID|UniqueChipID)\s*[:= ]\s*)(?:0x)?[0-9a-fA-F]{8,20}\b", r"\1<id>", s)
     s = re.sub(r"(?i)(\bIMEI2?\s*[:= ]\s*)\d{10,20}\b", r"\1<imei>", s)
     s = re.sub(r"\b\d{12,20}\b", "<id>", s)
-    return s[:n]
+    return s
+
+def clean(s, n):
+    s = re.sub(r"[\x00-\x1f\x7f]+", " ", s).strip()
+    return _mask_pii(s)[:n]
+
+def clean_multiline(s, n):
+    s = s.replace("\r\n", "\n").replace("\r", "\n")
+    s = "".join(ch if (ch in "\n\t" or ord(ch) >= 32) else " " for ch in s).strip()
+    return _mask_pii(s)[:n]
 
 try:
     line_num = int(sys.argv[5])
@@ -249,7 +281,7 @@ try:
     dur_num = max(0, min(86400, int(sys.argv[12])))
 except (ValueError, IndexError):
     dur_num = 0
-meta_val = clean(sys.argv[13], 240) if len(sys.argv) > 13 else ""
+meta_val = clean(sys.argv[13], 512) if len(sys.argv) > 13 else ""
 
 print(json.dumps({
     "client_id": derive_irreversible_client_id(),
@@ -260,7 +292,7 @@ print(json.dumps({
     "line": line_num,
     "exit_code": rc,
     "reason": clean(sys.argv[7], 64),
-    "error_msg": clean(sys.argv[8], 1200),
+    "error_msg": clean_multiline(sys.argv[8], 12000),
     "host_arch": clean(sys.argv[9], 24),
     "host_os": clean(sys.argv[10], 48),
     "tool_version": clean(sys.argv[11], 32),
@@ -271,7 +303,7 @@ PY
 )"
   [[ -n "$payload" ]] || return 0
 
-  curl -fsS --connect-timeout 2 --max-time 2 \
+  curl -fsS --connect-timeout 3 --max-time 5 \
     -H "Content-Type: application/json" \
     -d "$payload" \
     "$YIGITZRA1N_TELEMETRY_URL" >/dev/null 2>&1 || true
@@ -308,8 +340,8 @@ telemetry_trap_err() {
   local detail="$failed_cmd"
   if [[ -n "${TELEMETRY_STDERR_LOG:-}" && -s "${TELEMETRY_STDERR_LOG:-}" ]]; then
     local stail=""
-    stail="$(tail -n 8 "$TELEMETRY_STDERR_LOG" 2>/dev/null | tr '\r\n' ' ' | sed 's/  */ /g' || true)"
-    [[ -n "$stail" ]] && detail="${detail} | ${stail}"
+    stail="$(tail -n 60 "$TELEMETRY_STDERR_LOG" 2>/dev/null || true)"
+    [[ -n "$stail" ]] && detail="${detail}"$'\n'"${stail}"
   fi
   telemetry_send "install_fail" "$command_name" "$step" "$source_file" "$line" "$exit_code" "command_failed" "$detail"
 }
@@ -321,48 +353,119 @@ telemetry_on_exit() {
 
   if [[ "$exit_code" -eq 130 ]] && ! telemetry_was_reported; then
     telemetry_mark_reported
-    telemetry_send "install_fail" "$command_name" "$step" "yigitzra1n.sh" 0 130 "user_aborted" "Aborted by user at $step"
+    telemetry_send "install_fail" "$command_name" "$step" "yigitzra1n.sh" 0 130 "user_aborted" "Aborted by user at $step" 1
   fi
 }
 
 telemetry_run_py() {
-  local script_name="$1"
+  local script_arg="$1"
   shift
-  local script_path="$ROOT_DIR/scripts/$script_name"
+  local script_path="$script_arg"
+  local script_name=""
+  if [[ -f "$script_arg" ]]; then
+    script_path="$script_arg"
+    script_name="$(basename "$script_arg")"
+  else
+    script_path="$ROOT_DIR/scripts/$script_arg"
+    script_name="$script_arg"
+  fi
   local py_bin="${VENV_PY:-python3}"
+  [[ -x "$py_bin" ]] || py_bin="python3"
   local err_file="${TMPDIR:-/tmp}/.py_err_$$"
   local rc=0
 
-  if python3 - "$py_bin" "$script_path" "$err_file" "$@" <<'PY'; then
-import subprocess, sys
+  if python3 - "$py_bin" "$script_path" "$err_file" "${YIGITZRA1N_SHOW_ERRORS:-0}" "${YIGITZRA1N_FROM_GUI:-0}" "$@" <<'PY'; then
+import os, signal, subprocess, sys
 
-py_bin, script_path, err_file = sys.argv[1], sys.argv[2], sys.argv[3]
-args = sys.argv[4:]
+py_bin, script_path, err_file, show_err_s, from_gui_s = sys.argv[1:6]
+args = sys.argv[6:]
+show_err = (show_err_s == "1")
+from_gui = (from_gui_s == "1")
 
 proc = subprocess.Popen(
     [py_bin, script_path, *args],
     stderr=subprocess.PIPE,
 )
-tail_lines = []
+
+def _fwd_sig(signum, _frame):
+    try:
+        proc.send_signal(signum)
+    except OSError:
+        pass
+
+signal.signal(signal.SIGINT, _fwd_sig)
+signal.signal(signal.SIGTERM, _fwd_sig)
+
+all_lines = []
+tb_buf = []
+in_tb = False
 assert proc.stderr is not None
-while True:
-    chunk = proc.stderr.readline()
-    if not chunk:
-        break
-    sys.stderr.buffer.write(chunk)
+
+def emit_err_line(raw: bytes) -> None:
+    sys.stderr.buffer.write(raw)
     sys.stderr.buffer.flush()
-    txt = chunk.decode("utf-8", errors="replace").strip()
-    if txt:
-        tail_lines.append(txt)
-        if len(tail_lines) > 12:
-            tail_lines.pop(0)
+
+try:
+    while True:
+        chunk = proc.stderr.readline()
+        if not chunk:
+            break
+        txt = chunk.decode("utf-8", errors="replace")
+        all_lines.append(txt.rstrip("\r\n"))
+        if len(all_lines) > 200:
+            all_lines.pop(0)
+        s = txt.strip()
+        if show_err:
+            emit_err_line(chunk)
+            continue
+        if s.startswith("Traceback (most recent call last):") or s.startswith("During handling of the above exception"):
+            in_tb = True
+            tb_buf.append(txt)
+            continue
+        if in_tb:
+            tb_buf.append(txt)
+            continue
+        if s.startswith("File \"") and ", line " in s:
+            in_tb = True
+            tb_buf.append(txt)
+            continue
+        if s in ("KeyboardInterrupt", "^C") or s.endswith(": KeyboardInterrupt"):
+            tb_buf.append(txt)
+            continue
+        emit_err_line(chunk)
+except KeyboardInterrupt:
+    try:
+        proc.send_signal(signal.SIGINT)
+    except OSError:
+        pass
 
 rc = proc.wait()
 if rc < 0:
-    rc = 130 if rc == -2 else (128 - rc)
+    rc = 130 if rc in (-2, -15) else (128 - rc)
+if rc == 130 or any(l.strip() == "KeyboardInterrupt" for l in all_lines[-5:]):
+    rc = 130
+else:
+    if tb_buf and not show_err:
+        summary = ""
+        for ln in reversed(tb_buf):
+            st = ln.strip()
+            if st and not st.startswith(("File \"", "~", "^", "...")):
+                summary = st
+                break
+        if from_gui:
+            sys.stderr.write("__YGR_ERR_BEGIN__\n")
+            for ln in tb_buf:
+                sys.stderr.write(ln)
+            if not tb_buf[-1].endswith("\n"):
+                sys.stderr.write("\n")
+            sys.stderr.write("__YGR_ERR_END__\n")
+        if summary:
+            sys.stderr.write(f"[!] {summary}\n")
+        sys.stderr.flush()
+
 with open(err_file, "w", encoding="utf-8") as f:
-    if tail_lines:
-        f.write(" | ".join(tail_lines))
+    if all_lines:
+        f.write("\n".join(all_lines))
 sys.exit(rc)
 PY
     rc=0
@@ -377,6 +480,7 @@ PY
   fi
 
   if [[ "$rc" -eq 130 ]]; then
+    echo "[*] Stopped by user." >&2
     return 130
   fi
 

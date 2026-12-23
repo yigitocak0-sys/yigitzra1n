@@ -324,31 +324,27 @@ def main():
 
     print(f"[+] Resolved {len(order)} extra packages ({total / 1024 / 1024:.2f} MB) in {deb_dir}")
 
-    # Also fetch latest rootless (iphoneos-arm64) ElleKit .deb so RootFS boots with tweak injection ready
-    try:
-        ek_pkg_file = cache / "ElleKit_Packages"
-        download_if_needed(ELLEKIT_PACKAGES_URL, ek_pkg_file, max_attempts=2)
-        ek_raw = ek_pkg_file.read_text(encoding="utf-8", errors="replace")
-        best_ek = None
-        for blk in ek_raw.strip().split("\n\n"):
-            entry = {}
-            for ln in blk.splitlines():
-                if ":" in ln and not ln.startswith((" ", "\t")):
-                    k, v = ln.split(":", 1)
-                    entry[k.strip()] = v.strip()
-            if entry.get("Package") == "ellekit" and entry.get("Architecture") == "iphoneos-arm64" and entry.get("Filename"):
-                if best_ek is None or _ver_key(entry.get("Version", "")) > _ver_key(best_ek.get("Version", "")):
-                    best_ek = entry
-        if best_ek is not None:
-            ek_fn = best_ek["Filename"]
-            ek_sha = best_ek.get("SHA256", "")
-            ek_sz = int(best_ek.get("Size", 0))
-            print(f"  + {'ellekit':22s} {best_ek.get('Version', '?'):16s} ({ek_sz} B) [ellekit.space]")
-            if not args.list_only:
-                out_ek = deb_dir / os.path.basename(ek_fn)
-                download_if_needed(ELLEKIT_BASE_URL + ek_fn.lstrip("/"), out_ek, ek_sha, max_attempts=3)
-    except Exception as exc:
-        print(f"[!] Optional ElleKit pre-fetch skipped ({exc}); Sileo repo remains preconfigured.", file=sys.stderr)
+    ek_pkg_file = cache / "ElleKit_Packages"
+    download_if_needed(ELLEKIT_PACKAGES_URL, ek_pkg_file, max_attempts=4)
+    ek_raw = ek_pkg_file.read_text(encoding="utf-8", errors="replace")
+    best_ek = None
+    for blk in ek_raw.strip().split("\n\n"):
+        entry = {}
+        for ln in blk.splitlines():
+            if ":" in ln and not ln.startswith((" ", "\t")):
+                k, v = ln.split(":", 1)
+                entry[k.strip()] = v.strip()
+        if entry.get("Package") == "ellekit" and entry.get("Architecture") == "iphoneos-arm64" and entry.get("Filename"):
+            if best_ek is None or _ver_key(entry.get("Version", "")) > _ver_key(best_ek.get("Version", "")):
+                best_ek = entry
+    if best_ek is not None:
+        ek_fn = best_ek["Filename"]
+        ek_sha = best_ek.get("SHA256", "")
+        ek_sz = int(best_ek.get("Size", 0))
+        print(f"  + {'ellekit':22s} {best_ek.get('Version', '?'):16s} ({ek_sz} B) [ellekit.space]")
+        if not args.list_only:
+            out_ek = deb_dir / os.path.basename(ek_fn)
+            download_if_needed(ELLEKIT_BASE_URL + ek_fn.lstrip("/"), out_ek, ek_sha, max_attempts=4)
 
 if __name__ == "__main__":
     main()

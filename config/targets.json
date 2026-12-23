@@ -1,0 +1,42 @@
+{
+  "version": "5.0.0",
+  "targets": {
+    "n71_ios16": {
+      "id": "n71_ios16",
+      "name": "iPhone 6s",
+      "ios_version": "16.7.16",
+      "ios_build": "20H392",
+      "soc": "A9 (S8000 / S8003)",
+      "cpids": ["0x8000", "0x8003"],
+      "bdids": ["0x04"],
+      "products": ["iPhone8,1"],
+      "boards": ["N71AP", "N71mAP"],
+      "engine": "a9_turdus"
+    },
+    "d111_ios18": {
+      "id": "d111_ios18",
+      "name": "iPhone 7 Plus (Intel)",
+      "ios_version": "18.7.12",
+      "ios_build": "22H390",
+      "soc": "A10 Fusion (T8010)",
+      "cpids": ["0x8010"],
+      "bdids": ["0x0e"],
+      "products": ["iPhone9,4"],
+      "boards": ["D111AP"],
+      "engine": "a10_ygr"
+    },
+    "d101_ios18": {
+      "id": "d101_ios18",
+      "name": "iPhone 7 (Intel · Experimental)",
+      "ios_version": "18.7.12",
+      "ios_build": "22H390",
+      "soc": "A10 Fusion (T8010)",
+      "cpids": ["0x8010"],
+      "bdids": ["0x0a"],
+      "products": ["iPhone9,3"],
+      "boards": ["D101AP"],
+      "engine": "a10_ygr",
+      "experimental": true
+    }
+  }
+}

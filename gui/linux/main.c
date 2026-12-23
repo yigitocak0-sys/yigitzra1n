@@ -121,7 +121,7 @@ static void prepare_linux_workspace(char *out_root, size_t out_sz) {
         mkdir_p(share_dir);
         const char *items[] = {
             "yigitzra1n.sh", "VERSION", "LICENSE", "README.md",
-            "config", "entitlements", "scripts", "src", "tools", "gui", "yigitzra1n-gui", NULL
+            "config", "entitlements", "scripts", "src", "targets", "tools", "gui", "yigitzra1n-gui", NULL
         };
         for (int i = 0; items[i]; i++) {
             char s[PATH_MAX], d[PATH_MAX];
@@ -163,7 +163,7 @@ static void prepare_linux_workspace(char *out_root, size_t out_sz) {
             "[Desktop Entry]\n"
             "Type=Application\n"
             "Name=yigitzra1n\n"
-            "Comment=iOS 16.7.16 (20H392) for iPhone 6s\n"
+            "Comment=iOS 16.7.16 (iPhone 6s) & iOS 18.7.12 (iPhone 7 Plus)\n"
             "Exec=\"%s/yigitzra1n-gui\"\n"
             "Icon=yigitzra1n\n"
             "Terminal=false\n"
@@ -182,7 +182,7 @@ static void prepare_linux_workspace(char *out_root, size_t out_sz) {
             setenv("YIGITZRA1N_NO_UPDATE", "1", 1);
             freopen("/dev/null", "w", stdout);
             freopen("/dev/null", "w", stderr);
-            execlp("bash", "bash", cli_script, "--no-update", "version", (char *)NULL);
+            execlp("bash", "bash", cli_script, "version", "--no-update", (char *)NULL);
             _exit(0);
         }
     }

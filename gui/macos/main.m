@@ -34,6 +34,19 @@ static void syncItemPreservingData(NSString *srcDir, NSString *dstDir, NSString 
     }
 }
 
+static NSComparisonResult compareVersionStr(NSString *a, NSString *b) {
+    NSArray<NSString *> *pa = [[a stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] componentsSeparatedByString:@"."];
+    NSArray<NSString *> *pb = [[b stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] componentsSeparatedByString:@"."];
+    NSUInteger n = MAX(pa.count, pb.count);
+    for (NSUInteger i = 0; i < n; i++) {
+        NSInteger va = (i < pa.count) ? pa[i].integerValue : 0;
+        NSInteger vb = (i < pb.count) ? pb[i].integerValue : 0;
+        if (va < vb) return NSOrderedAscending;
+        if (va > vb) return NSOrderedDescending;
+    }
+    return NSOrderedSame;
+}
+
 static NSString *prepareWorkspaceAndInstall(void) {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *home = NSHomeDirectory();
@@ -54,11 +67,17 @@ static NSString *prepareWorkspaceAndInstall(void) {
     NSString *resolvedParent = [bundleParent stringByResolvingSymlinksInPath];
     BOOL runningFromInstalled = [resolvedParent isEqualToString:resolvedSup];
 
-    if (!runningFromInstalled && [fm fileExistsAtPath:[payloadDir stringByAppendingPathComponent:@"yigitzra1n.sh"]]) {
+    NSString *instVer = [NSString stringWithContentsOfFile:[appSup stringByAppendingPathComponent:@"VERSION"] encoding:NSUTF8StringEncoding error:nil];
+    NSString *payVer = [NSString stringWithContentsOfFile:[payloadDir stringByAppendingPathComponent:@"VERSION"] encoding:NSUTF8StringEncoding error:nil];
+    BOOL installedIsNewer = (instVer.length > 0 && payVer.length > 0 &&
+                             [fm fileExistsAtPath:installedScript] &&
+                             compareVersionStr(instVer, payVer) == NSOrderedDescending);
+
+    if (!runningFromInstalled && !installedIsNewer && [fm fileExistsAtPath:[payloadDir stringByAppendingPathComponent:@"yigitzra1n.sh"]]) {
         [fm createDirectoryAtPath:appSup withIntermediateDirectories:YES attributes:nil error:nil];
         NSArray<NSString *> *items = @[
             @"yigitzra1n.sh", @"VERSION", @"LICENSE", @"README.md",
-            @"config", @"entitlements", @"scripts", @"src", @"tools", @"gui"
+            @"config", @"entitlements", @"scripts", @"src", @"targets", @"tools", @"gui"
         ];
         for (NSString *it in items) {
             syncItemPreservingData(payloadDir, appSup, it);
@@ -112,7 +131,7 @@ static NSString *prepareWorkspaceAndInstall(void) {
     if ([fm fileExistsAtPath:activeScript]) {
         NSTask *initCli = [[NSTask alloc] init];
         initCli.executableURL = [NSURL fileURLWithPath:@"/bin/bash"];
-        initCli.arguments = @[activeScript, @"--no-update", @"version"];
+        initCli.arguments = @[activeScript, @"version", @"--no-update"];
         NSMutableDictionary *env = [[[NSProcessInfo processInfo] environment] mutableCopy];
         env[@"YIGITZRA1N_QUIET_INSTALL"] = @"1";
         env[@"YIGITZRA1N_NO_UPDATE"] = @"1";
@@ -288,24 +307,76 @@ initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(BOOL))completi
     completionHandler([a runModal] == NSAlertFirstButtonReturn);
 }
 
+- (void)openGitHubHelp:(id)sender {
+    (void)sender;
+    NSURL *u = [NSURL URLWithString:@"https://github.com/yigitocak0-sys/yigitzra1n"];
+    if (u) [[NSWorkspace sharedWorkspace] openURL:u];
+}
+
 @end
 
-static void setupMainMenu(void) {
+static void setupMainMenu(YigitzAppDelegate *del) {
     NSMenu *bar = [[NSMenu alloc] init];
+
     NSMenuItem *appItem = [[NSMenuItem alloc] init];
     [bar addItem:appItem];
-    NSMenu *appMenu = [[NSMenu alloc] init];
+    NSMenu *appMenu = [[NSMenu alloc] initWithTitle:@"yigitzra1n"];
+    [appMenu addItemWithTitle:@"About yigitzra1n" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
+    [appMenu addItem:[NSMenuItem separatorItem]];
+    [appMenu addItemWithTitle:@"Hide yigitzra1n" action:@selector(hide:) keyEquivalent:@"h"];
+    NSMenuItem *appHideOthers = [appMenu addItemWithTitle:@"Hide Others" action:@selector(hideOtherApplications:) keyEquivalent:@"h"];
+    appHideOthers.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
+    [appMenu addItemWithTitle:@"Show All" action:@selector(unhideAllApplications:) keyEquivalent:@""];
+    [appMenu addItem:[NSMenuItem separatorItem]];
     [appMenu addItemWithTitle:@"Quit yigitzra1n" action:@selector(terminate:) keyEquivalent:@"q"];
     appItem.submenu = appMenu;
 
     NSMenuItem *editItem = [[NSMenuItem alloc] init];
     [bar addItem:editItem];
     NSMenu *editMenu = [[NSMenu alloc] initWithTitle:@"Edit"];
+    [editMenu addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
+    NSMenuItem *redoItem = [editMenu addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"Z"];
+    redoItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+    [editMenu addItem:[NSMenuItem separatorItem]];
     [editMenu addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
     [editMenu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
     [editMenu addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
     [editMenu addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
     editItem.submenu = editMenu;
+
+    NSArray<NSString *> *birdNames = @[@"Ruya", @"Daisy", @"Anka", @"Masal", @"Sky"];
+    for (NSString *bname in birdNames) {
+        NSMenuItem *bItem = [[NSMenuItem alloc] initWithTitle:bname action:NULL keyEquivalent:@""];
+        NSMenu *bMenu = [[NSMenu alloc] initWithTitle:bname];
+        bMenu.autoenablesItems = NO;
+        bItem.submenu = bMenu;
+        [bar addItem:bItem];
+    }
+
+    NSMenuItem *winItem = [[NSMenuItem alloc] init];
+    [bar addItem:winItem];
+    NSMenu *winMenu = [[NSMenu alloc] initWithTitle:@"Pencere"];
+    [winMenu addItemWithTitle:@"Kapat" action:@selector(performClose:) keyEquivalent:@"w"];
+    [winMenu addItemWithTitle:@"Simge Durumuna Küçült" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+    [winMenu addItemWithTitle:@"Büyüt" action:@selector(performZoom:) keyEquivalent:@""];
+    [winMenu addItem:[NSMenuItem separatorItem]];
+    [winMenu addItemWithTitle:@"yigitzra1n'i Gizle" action:@selector(hide:) keyEquivalent:@""];
+    NSMenuItem *winHideOthers = [winMenu addItemWithTitle:@"Diğerlerini Gizle" action:@selector(hideOtherApplications:) keyEquivalent:@""];
+    winHideOthers.target = NSApp;
+    NSMenuItem *winShowAll = [winMenu addItemWithTitle:@"Tümünü Göster" action:@selector(unhideAllApplications:) keyEquivalent:@""];
+    winShowAll.target = NSApp;
+    [winMenu addItem:[NSMenuItem separatorItem]];
+    [winMenu addItemWithTitle:@"Tümünü Öne Getir" action:@selector(arrangeInFront:) keyEquivalent:@""];
+    winItem.submenu = winMenu;
+    [NSApp setWindowsMenu:winMenu];
+
+    NSMenuItem *helpItem = [[NSMenuItem alloc] init];
+    [bar addItem:helpItem];
+    NSMenu *helpMenu = [[NSMenu alloc] initWithTitle:@"Yardım"];
+    NSMenuItem *ghItem = [helpMenu addItemWithTitle:@"yigitzra1n GitHub" action:@selector(openGitHubHelp:) keyEquivalent:@""];
+    ghItem.target = del;
+    helpItem.submenu = helpMenu;
+    [NSApp setHelpMenu:helpMenu];
 
     [NSApp setMainMenu:bar];
 }
@@ -315,8 +386,8 @@ int main(int argc, const char *argv[]) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
-        setupMainMenu();
         YigitzAppDelegate *del = [[YigitzAppDelegate alloc] init];
+        setupMainMenu(del);
         [NSApp setDelegate:del];
         [NSApp run];
     }

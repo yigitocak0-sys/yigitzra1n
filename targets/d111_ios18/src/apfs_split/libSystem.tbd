@@ -1,0 +1,9 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64-ios ]
+install-name:    '/usr/lib/libSystem.B.dylib'
+current-version: 1345.120.2
+exports:
+  - targets:     [ arm64-ios ]
+    symbols:     [ _write, _read, _open, _close, _fsync, _stat, _lstat, _mkdir, _rmdir, _unlink, _rename, _symlink, _link, _readlink, _fchmod, _chmod, _lchown, _fchown, _snprintf, _strlen, _strncmp, _strcmp, _strstr, _strchr, _strrchr, _memchr, _memcpy, _memcmp, ___memcpy_chk, _bzero, _memset, _malloc, _free, _strtoll, _lseek, _fsctl, ___error, _usleep, _sleep, _sync, _reboot, _kill, _waitpid, _posix_spawn, _posix_spawn_file_actions_init, _posix_spawn_file_actions_destroy, _posix_spawn_file_actions_addopen, _posix_spawn_file_actions_adddup2, _opendir, _readdir, _closedir, _exit, __exit, ___stack_chk_fail, ___stack_chk_guard, ___stderrp, _fprintf, _fwrite, _access, _dlopen, _dlsym, _fork, _execv, _pipe, _dup2, _socket, _setsockopt, _bind, _listen, _accept, _strerror ]
+...

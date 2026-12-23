@@ -169,13 +169,18 @@ struct FeaturesView: View {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
+    private var isDynamicIslandEnabled: Bool {
+        [2556, 2796, 2622, 2868].contains(state.tweaks.dynamicIslandSubtype)
+    }
+
     private var hasDynamicIsland: Binding<Bool> {
         Binding(
-            get: { state.tweaks.dynamicIslandSubtype == 2556 || state.tweaks.dynamicIslandSubtype == 2796 },
+            get: { isDynamicIslandEnabled },
             set: { enabled in
+                let isIos18 = state.isA10Ios18
                 withAnimation(.easeInOut(duration: 0.2)) {
                     if enabled {
-                        state.tweaks.dynamicIslandSubtype = 2556
+                        state.tweaks.dynamicIslandSubtype = (isIos18 && DevicePlatform.isPlusA10) ? 2796 : 2556
                         state.tweaks.fixDiCorners = true
                         state.tweaks.compactDi = true
                         state.tweaks.homeSafeArea = true
@@ -230,7 +235,7 @@ struct FeaturesView: View {
                         Toggle(isOn: hasDynamicIsland) {
                             YGRowLabel(
                                 "Dynamic Island",
-                                subtitle: "Adapted island & split status bar on iPhone 6s",
+                                subtitle: "Adapted island & status bar on \(state.deviceDisplayName)",
                                 icon: "capsule.inset.filled",
                                 color: YGTheme.indigo
                             )
@@ -238,10 +243,14 @@ struct FeaturesView: View {
                         .tint(YGTheme.accent)
                         .listRowBackground(YGTheme.card)
 
-                        if state.tweaks.dynamicIslandSubtype == 2556 || state.tweaks.dynamicIslandSubtype == 2796 {
+                        if isDynamicIslandEnabled {
                             Picker(selection: $state.tweaks.dynamicIslandSubtype) {
-                                Text("14 Pro (2556)").tag(2556)
-                                Text("14 Pro Max (2796)").tag(2796)
+                                Text("14 Pro / 15 Pro (2556)").tag(2556)
+                                Text("14 Pro Max / 15 Pro Max (2796)").tag(2796)
+                                if state.isA10Ios18 {
+                                    Text("16 Pro (2622)").tag(2622)
+                                    Text("16 Pro Max (2868)").tag(2868)
+                                }
                             } label: {
                                 YGRowLabel("Island Profile", icon: "rectangle.compress.vertical", color: YGTheme.indigo)
                             }
@@ -250,7 +259,7 @@ struct FeaturesView: View {
                             Toggle(isOn: $state.tweaks.fixDiCorners) {
                                 YGRowLabel(
                                     "Corner Radius Fix",
-                                    subtitle: "Smooths idle pill corners into a clean capsule",
+                                    subtitle: "Smooths idle & expanded island corners into a clean capsule",
                                     icon: "square.on.circle",
                                     color: YGTheme.indigo
                                 )
@@ -287,8 +296,8 @@ struct FeaturesView: View {
                             .listRowBackground(YGTheme.card)
 
                             Picker(selection: $state.tweaks.statusBarStyle) {
-                                Text("Classic (iPhone 6s)").tag("")
-                                Text("Dynamic Split").tag("dynamic_split")
+                                Text("Classic (\(state.deviceDisplayName))").tag("")
+                                Text("Dynamic Split (14 Pro)").tag("dynamic_split")
                             } label: {
                                 YGRowLabel("Status Bar Style", icon: "menubar.rectangle", color: YGTheme.indigo)
                             }
@@ -312,10 +321,45 @@ struct FeaturesView: View {
                         .tint(YGTheme.accent)
                         .listRowBackground(YGTheme.card)
 
+                        if state.isA10Ios18 {
+                            Toggle(isOn: $state.tweaks.chargeLimit) {
+                                YGRowLabel(
+                                    "Charge Limit (80–95%)",
+                                    subtitle: "Unlocks Settings > Battery > Charging limit slider on iOS 18",
+                                    icon: "battery.75percent",
+                                    color: YGTheme.accent
+                                )
+                            }
+                            .tint(YGTheme.accent)
+                            .listRowBackground(YGTheme.card)
+
+                            Toggle(isOn: $state.tweaks.bootChime) {
+                                YGRowLabel(
+                                    "Power On / Off Chime",
+                                    subtitle: "Unlocks Settings > Accessibility > Audio & Visual boot chime",
+                                    icon: "speaker.wave.2.fill",
+                                    color: YGTheme.blue
+                                )
+                            }
+                            .tint(YGTheme.accent)
+                            .listRowBackground(YGTheme.card)
+
+                            Toggle(isOn: $state.tweaks.actionButton) {
+                                YGRowLabel(
+                                    "Action Button Settings",
+                                    subtitle: "Unlocks Action Button menu in Settings on iOS 18",
+                                    icon: "button.vertical.left.press.fill",
+                                    color: YGTheme.indigo
+                                )
+                            }
+                            .tint(YGTheme.accent)
+                            .listRowBackground(YGTheme.card)
+                        }
+
                         Toggle(isOn: $state.tweaks.tapToWake) {
                             YGRowLabel(
                                 "Tap to Wake",
-                                subtitle: "Experimental — iPhone 6s LCD panel may not keep touch active asleep",
+                                subtitle: "Experimental — \(state.deviceDisplayName) LCD panel may not keep touch active asleep",
                                 icon: "hand.tap.fill",
                                 color: YGTheme.blue
                             )

@@ -248,15 +248,46 @@ def main() -> int:
             for p in Path(base).glob("*.rules")
             if Path(base).is_dir() and p.is_file()
         )
+        if not udev_has_pongo and sys.stdin.isatty() and os.geteuid() != 0:
+            p_warn("udev rules: no 05ac:4141 (PongoOS) rule found — needed for non-root DFU/PongoOS")
+            ans = input("  [?] Install udev rules now with sudo? [Y/n]: ").strip().lower()
+            if ans in ("", "y", "yes"):
+                rule_txt = (
+                    'ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="4141", TAG+="uaccess", MODE="0666"\n'
+                    'ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="122[27]|128[0-3]|1338", TAG+="uaccess", MODE="0666"\n'
+                )
+                r1 = subprocess.run(["sudo", "tee", "/etc/udev/rules.d/99-yigitzra1n-pongo.rules"], input=rule_txt, text=True, stdout=subprocess.DEVNULL)
+                if r1.returncode == 0:
+                    subprocess.run(["sudo", "udevadm", "control", "--reload-rules"], check=False)
+                    subprocess.run(["sudo", "udevadm", "trigger"], check=False)
+                    udev_has_pongo = True
         if udev_has_pongo:
             p_ok("udev rules: PongoOS (05ac:4141) USB access configured")
         else:
-            p_warn("udev rules: no 05ac:4141 (PongoOS) rule found — will be installed automatically on prepare/install/boot")
+            p_warn("udev rules: no 05ac:4141 (PongoOS) rule found — needed for non-root DFU/PongoOS")
+
+        has_mux = os.path.exists("/var/run/usbmuxd")
+        if not has_mux and sys.stdin.isatty():
+            p_warn("usbmuxd: /var/run/usbmuxd not running (required for USB transfer / install)")
+            ans = input("  [?] Start usbmuxd now with sudo? [Y/n]: ").strip().lower()
+            if ans in ("", "y", "yes"):
+                r_mux = subprocess.run(["sudo", "systemctl", "start", "usbmuxd"])
+                if r_mux.returncode != 0:
+                    subprocess.Popen(["sudo", "usbmuxd", "-f"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                for _ in range(10):
+                    if os.path.exists("/var/run/usbmuxd"):
+                        has_mux = True
+                        break
+                    time.sleep(0.3)
+        if has_mux:
+            p_ok("usbmuxd: /var/run/usbmuxd active")
+        else:
+            p_warn("usbmuxd: /var/run/usbmuxd not running (run: sudo systemctl start usbmuxd)")
 
     print("\n[4] Python Virtual Environment")
     if venv_py.is_file() and os.access(venv_py, os.X_OK):
         rc_mod, mod_out, mod_err = run_cmd(
-            [str(venv_py), "-c", "import pyimg4, capstone, remotezip; print('pyimg4,capstone,remotezip')"],
+            [str(venv_py), "-c", "import pyimg4, capstone, remotezip, requests; print('pyimg4,capstone,remotezip,requests')"],
             timeout=15.0,
         )
         if rc_mod == 0:

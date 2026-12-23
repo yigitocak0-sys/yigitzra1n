@@ -1,0 +1,770 @@
+#include <arpa/inet.h>
+#include <dirent.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define YGR_PORT  41818
+#define YGR_MAGIC 0x31524759u
+
+typedef const void *CFTypeRef;
+typedef const void *CFStringRef;
+typedef int kern_return_t;
+typedef void *IOUSBDeviceControllerRef;
+typedef void *IOUSBDeviceDescriptionRef;
+
+enum {
+    OP_PING     = 1,
+    OP_LISTDIR  = 2,
+    OP_PUT      = 3,
+    OP_EXEC     = 4,
+    OP_UNTAR    = 5,
+    OP_SPLIT    = 6,
+    OP_RM       = 7,
+    OP_SYMLINK  = 8,
+    OP_RENAME   = 9,
+    OP_READFILE = 10,
+    OP_MKDIR    = 11,
+    OP_REBOOT   = 12
+};
+
+struct __attribute__((packed)) ygr_hdr {
+    uint32_t magic;
+    uint32_t op;
+    uint64_t arg_len;
+    uint64_t data_len;
+};
+
+static int read_all(int fd, void *buf, size_t n) {
+    uint8_t *p = (uint8_t *)buf;
+    while (n > 0) {
+        ssize_t r = read(fd, p, n);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (r == 0) return -1;
+        p += (size_t)r;
+        n -= (size_t)r;
+    }
+    return 0;
+}
+
+static int write_all(int fd, const void *buf, size_t n) {
+    const uint8_t *p = (const uint8_t *)buf;
+    while (n > 0) {
+        ssize_t w = write(fd, p, n);
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        p += (size_t)w;
+        n -= (size_t)w;
+    }
+    return 0;
+}
+
+static void send_reply_raw(int fd, int32_t status, const void *data, size_t blen) {
+    struct __attribute__((packed)) {
+        uint32_t magic;
+        int32_t status;
+        uint64_t len;
+    } rh = { YGR_MAGIC, status, (uint64_t)blen };
+    (void)write_all(fd, &rh, sizeof(rh));
+    if (blen > 0 && data) (void)write_all(fd, data, blen);
+}
+
+static void send_reply(int fd, int32_t status, const char *body) {
+    send_reply_raw(fd, status, body, body ? strlen(body) : 0);
+}
+
+static void mkdir_p(const char *path, mode_t mode) {
+    char tmp[1024];
+    snprintf(tmp, sizeof(tmp), "%s", path);
+    size_t len = strlen(tmp);
+    while (len > 1 && tmp[len - 1] == '/') tmp[--len] = '\0';
+    for (char *p = tmp + 1; *p; p++) {
+        if (*p == '/') {
+            *p = '\0';
+            struct stat st;
+            if (lstat(tmp, &st) != 0) mkdir(tmp, 0755);
+            *p = '/';
+        }
+    }
+    struct stat st;
+    if (lstat(tmp, &st) != 0) mkdir(tmp, mode);
+}
+
+static int rm_rf(const char *path) {
+    struct stat st;
+    if (lstat(path, &st) != 0) return (errno == ENOENT) ? 0 : -errno;
+    if (!S_ISDIR(st.st_mode)) {
+        return (unlink(path) == 0) ? 0 : -errno;
+    }
+    DIR *d = opendir(path);
+    if (!d) return -errno;
+    struct dirent *de;
+    char child[1024];
+    while ((de = readdir(d)) != NULL) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        snprintf(child, sizeof(child), "%s/%s", path, de->d_name);
+        (void)rm_rf(child);
+    }
+    closedir(d);
+    return (rmdir(path) == 0) ? 0 : -errno;
+}
+
+static void *dlopen_any(const char *const *paths) {
+    for (size_t i = 0; paths[i]; i++) {
+        void *h = dlopen(paths[i], RTLD_NOW);
+        if (h) return h;
+    }
+    return NULL;
+}
+
+static int init_usb_mux(void) {
+    const char *cf_paths[] = {
+        "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+        "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+        NULL
+    };
+    const char *io_paths[] = {
+        "/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit",
+        "/System/Library/Frameworks/IOKit.framework/IOKit",
+        NULL
+    };
+    void *cf = dlopen_any(cf_paths);
+    void *io = dlopen_any(io_paths);
+    if (!cf || !io) {
+        fprintf(stderr, "[ygr_a10_installer] FATAL: dlopen CF/IOKit failed (cf=%p io=%p)\n", cf, io);
+        return -1;
+    }
+
+    typedef CFStringRef (*fn_CFStr)(CFTypeRef, const char *, uint32_t);
+    typedef void (*fn_CFRel)(CFTypeRef);
+    typedef kern_return_t (*fn_CtrlCreate)(CFTypeRef, IOUSBDeviceControllerRef *);
+    typedef IOUSBDeviceDescriptionRef (*fn_DescType)(CFTypeRef, CFStringRef);
+    typedef void (*fn_DescSer)(IOUSBDeviceDescriptionRef, CFStringRef);
+    typedef kern_return_t (*fn_CtrlSet)(IOUSBDeviceControllerRef, IOUSBDeviceDescriptionRef);
+
+    fn_CFStr pCFStr = (fn_CFStr)dlsym(cf, "CFStringCreateWithCString");
+    fn_CFRel pCFRel = (fn_CFRel)dlsym(cf, "CFRelease");
+    fn_CtrlCreate pCreate = (fn_CtrlCreate)dlsym(io, "IOUSBDeviceControllerCreate");
+    fn_DescType pDesc = (fn_DescType)dlsym(io, "IOUSBDeviceDescriptionCreateWithType");
+    fn_DescSer pSer = (fn_DescSer)dlsym(io, "IOUSBDeviceDescriptionSetSerialString");
+    fn_CtrlSet pSet = (fn_CtrlSet)dlsym(io, "IOUSBDeviceControllerSetDescription");
+    if (!pCFStr || !pCreate || !pDesc || !pSet) {
+        fprintf(stderr, "[ygr_a10_installer] FATAL: missing IOUSBDeviceController symbols\n");
+        return -1;
+    }
+
+    IOUSBDeviceControllerRef ctrl = NULL;
+    for (int i = 0; i < 40 && !ctrl; i++) {
+        if (pCreate(NULL, &ctrl) == 0 && ctrl) break;
+        usleep(250000);
+    }
+    if (!ctrl) {
+        fprintf(stderr, "[ygr_a10_installer] FATAL: IOUSBDeviceControllerCreate failed\n");
+        return -1;
+    }
+    CFStringRef mux = pCFStr(NULL, "standardMuxOnly", 0x08000100u);
+    IOUSBDeviceDescriptionRef d = pDesc(NULL, mux);
+    kern_return_t kr = -1;
+    if (d) {
+        if (pSer) {
+            CFStringRef s = pCFStr(NULL, "yigitzra1n_A10_INSTALLER", 0x08000100u);
+            if (s) { pSer(d, s); if (pCFRel) pCFRel(s); }
+        }
+        kr = pSet(ctrl, d);
+        if (pCFRel) pCFRel(d);
+    }
+    if (pCFRel && mux) pCFRel(mux);
+    if (kr != 0) {
+        fprintf(stderr, "[ygr_a10_installer] FATAL: IOUSBDeviceControllerSetDescription kr=0x%x\n", kr);
+        return -1;
+    }
+    fprintf(stderr, "[ygr_a10_installer] USB standardMuxOnly initialized cleanly\n");
+    return 0;
+}
+
+static int run_execv_capture(char *const argv[], char *out, size_t out_cap) {
+    int pfd[2];
+    if (pipe(pfd) != 0) return -errno;
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pfd[0]);
+        close(pfd[1]);
+        return -errno;
+    }
+    if (pid == 0) {
+        close(pfd[0]);
+        dup2(pfd[1], STDOUT_FILENO);
+        dup2(pfd[1], STDERR_FILENO);
+        close(pfd[1]);
+        execv(argv[0], argv);
+        _exit(127);
+    }
+    close(pfd[1]);
+    size_t used = 0;
+    while (used + 1 < out_cap) {
+        ssize_t r = read(pfd[0], out + used, out_cap - 1 - used);
+        if (r <= 0) break;
+        used += (size_t)r;
+    }
+
+    char drain[1024];
+    while (read(pfd[0], drain, sizeof(drain)) > 0) {}
+    out[used] = '\0';
+    close(pfd[0]);
+    int st = 0;
+    waitpid(pid, &st, 0);
+    return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
+static int handle_put(int cfd, const char *dst_path, uint64_t total) {
+    char parent[1024];
+    snprintf(parent, sizeof(parent), "%s", dst_path);
+    char *slash = strrchr(parent, '/');
+    if (slash && slash != parent) {
+        *slash = '\0';
+        mkdir_p(parent, 0755);
+    }
+    int fd = open(dst_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return -errno;
+
+    static uint8_t chunk[262144];
+    uint64_t rem = total;
+    while (rem > 0) {
+        size_t want = rem > sizeof(chunk) ? sizeof(chunk) : (size_t)rem;
+        if (read_all(cfd, chunk, want) != 0) {
+            close(fd);
+            return -EIO;
+        }
+        if (write_all(fd, chunk, want) != 0) {
+            int e = errno;
+            close(fd);
+            return -e;
+        }
+        rem -= want;
+    }
+    fsync(fd);
+    close(fd);
+    return 0;
+}
+
+static uint64_t parse_tar_num(const char *p, size_t n) {
+    if (n > 0 && ((unsigned char)p[0] & 0x80)) {
+
+        uint64_t v = (unsigned char)p[0] & 0x7f;
+        for (size_t i = 1; i < n; i++) v = (v << 8) | (unsigned char)p[i];
+        return v;
+    }
+    uint64_t v = 0;
+    size_t i = 0;
+    while (i < n && (p[i] == ' ' || p[i] == '\0')) i++;
+    while (i < n && p[i] >= '0' && p[i] <= '7') {
+        v = (v << 3) | (uint64_t)(p[i] - '0');
+        i++;
+    }
+    return v;
+}
+
+static int skip_fd(int fd, uint64_t n) {
+    if (n == 0) return 0;
+    if (lseek(fd, (off_t)n, SEEK_CUR) >= 0) return 0;
+    static uint8_t trash[4096];
+    while (n > 0) {
+        size_t want = n > sizeof(trash) ? sizeof(trash) : (size_t)n;
+        if (read_all(fd, trash, want) != 0) return -1;
+        n -= want;
+    }
+    return 0;
+}
+
+static void parse_pax_records(const char *buf, size_t len,
+                              char *pax_path, size_t path_cap,
+                              char *pax_link, size_t link_cap,
+                              int64_t *pax_size) {
+    size_t pos = 0;
+    while (pos < len) {
+        size_t rec_len = 0;
+        size_t start = pos;
+        while (pos < len && buf[pos] >= '0' && buf[pos] <= '9') {
+            rec_len = rec_len * 10 + (size_t)(buf[pos] - '0');
+            pos++;
+        }
+        if (rec_len == 0 || start + rec_len > len || pos >= len || buf[pos] != ' ') break;
+        pos++;
+        const char *kv = buf + pos;
+        size_t kv_len = (start + rec_len) - pos;
+        if (kv_len > 0 && kv[kv_len - 1] == '\n') kv_len--;
+        const char *eq = memchr(kv, '=', kv_len);
+        if (eq) {
+            size_t klen = (size_t)(eq - kv);
+            const char *val = eq + 1;
+            size_t vlen = kv_len - klen - 1;
+            if (klen == 4 && !memcmp(kv, "path", 4)) {
+                size_t c = vlen < path_cap - 1 ? vlen : path_cap - 1;
+                memcpy(pax_path, val, c);
+                pax_path[c] = '\0';
+            } else if (klen == 8 && !memcmp(kv, "linkpath", 8)) {
+                size_t c = vlen < link_cap - 1 ? vlen : link_cap - 1;
+                memcpy(pax_link, val, c);
+                pax_link[c] = '\0';
+            } else if (klen == 4 && !memcmp(kv, "size", 4)) {
+                char num[32];
+                size_t c = vlen < sizeof(num) - 1 ? vlen : sizeof(num) - 1;
+                memcpy(num, val, c);
+                num[c] = '\0';
+                *pax_size = strtoll(num, NULL, 10);
+            }
+        }
+        pos = start + rec_len;
+    }
+}
+
+static int extract_tar_native(const char *tar_path, const char *dest_dir, char *msg, size_t msg_cap) {
+    int tfd = open(tar_path, O_RDONLY);
+    if (tfd < 0) {
+        snprintf(msg, msg_cap, "open(%s): %s", tar_path, strerror(errno));
+        return -errno;
+    }
+    mkdir_p(dest_dir, 0755);
+
+    uint8_t hdr[512];
+    static uint8_t io_buf[65536];
+    char pax_path[1024] = {0};
+    char pax_link[1024] = {0};
+    int64_t pax_size = -1;
+    char gnu_longname[1024] = {0};
+    char gnu_longlink[1024] = {0};
+    uint64_t count = 0;
+
+    for (;;) {
+        ssize_t got = 0;
+        while (got < 512) {
+            ssize_t r = read(tfd, hdr + got, (size_t)(512 - got));
+            if (r < 0) { if (errno == EINTR) continue; close(tfd); return -errno; }
+            if (r == 0) break;
+            got += r;
+        }
+        if (got == 0) {
+            close(tfd);
+            snprintf(msg, msg_cap, "premature EOF before tar end-of-archive marker");
+            return -EIO;
+        }
+        if (got < 512) {
+            close(tfd);
+            snprintf(msg, msg_cap, "truncated tar header (%zd bytes)", got);
+            return -EIO;
+        }
+
+        int all_zero = 1;
+        for (int i = 0; i < 512; i++) {
+            if (hdr[i] != 0) { all_zero = 0; break; }
+        }
+        if (all_zero) break;
+
+        uint64_t want_ck = parse_tar_num((const char *)hdr + 148, 8);
+        uint64_t usum = 0;
+        int64_t ssum = 0;
+        for (int i = 0; i < 512; i++) {
+            uint8_t b = (i >= 148 && i < 156) ? (uint8_t)' ' : hdr[i];
+            usum += b;
+            ssum += (int8_t)b;
+        }
+        if (want_ck != usum && (int64_t)want_ck != ssum) {
+            close(tfd);
+            snprintf(msg, msg_cap, "tar checksum mismatch (want=%llu got=%llu)",
+                     (unsigned long long)want_ck, (unsigned long long)usum);
+            return -EINVAL;
+        }
+
+        char typeflag = (char)hdr[156];
+        uint64_t fsize = parse_tar_num((const char *)hdr + 124, 12);
+        if (pax_size >= 0 && typeflag != 'x' && typeflag != 'g') fsize = (uint64_t)pax_size;
+        mode_t fmode = (mode_t)parse_tar_num((const char *)hdr + 100, 8);
+        uid_t fuid = (uid_t)parse_tar_num((const char *)hdr + 108, 8);
+        gid_t fgid = (gid_t)parse_tar_num((const char *)hdr + 116, 8);
+        uint64_t pad = (512 - (fsize & 511)) & 511;
+
+        if (typeflag == 'x' || typeflag == 'g') {
+            size_t cap = (fsize < 65535) ? (size_t)fsize : 65535;
+            char *pbuf = (char *)malloc(cap + 1);
+            if (!pbuf) { close(tfd); return -ENOMEM; }
+            if (read_all(tfd, pbuf, cap) != 0) { free(pbuf); close(tfd); return -EIO; }
+            pbuf[cap] = '\0';
+            if (fsize > cap) (void)skip_fd(tfd, fsize - cap);
+            (void)skip_fd(tfd, pad);
+            if (typeflag == 'x') {
+                parse_pax_records(pbuf, cap, pax_path, sizeof(pax_path), pax_link, sizeof(pax_link), &pax_size);
+            }
+            free(pbuf);
+            continue;
+        }
+        if (typeflag == 'L' || typeflag == 'K') {
+            char *dst = (typeflag == 'L') ? gnu_longname : gnu_longlink;
+            size_t cap = (fsize < 1023) ? (size_t)fsize : 1023;
+            if (read_all(tfd, dst, cap) != 0) { close(tfd); return -EIO; }
+            dst[cap] = '\0';
+            if (fsize > cap) (void)skip_fd(tfd, fsize - cap);
+            (void)skip_fd(tfd, pad);
+            continue;
+        }
+
+        char rel[1024];
+        if (pax_path[0]) {
+            snprintf(rel, sizeof(rel), "%s", pax_path);
+        } else if (gnu_longname[0]) {
+            snprintf(rel, sizeof(rel), "%s", gnu_longname);
+        } else {
+            char name[101], prefix[156];
+            memcpy(name, hdr, 100); name[100] = '\0';
+            memcpy(prefix, hdr + 345, 155); prefix[155] = '\0';
+            if (prefix[0]) snprintf(rel, sizeof(rel), "%s/%s", prefix, name);
+            else snprintf(rel, sizeof(rel), "%s", name);
+        }
+
+        char linkname[1024];
+        if (pax_link[0]) {
+            snprintf(linkname, sizeof(linkname), "%s", pax_link);
+        } else if (gnu_longlink[0]) {
+            snprintf(linkname, sizeof(linkname), "%s", gnu_longlink);
+        } else {
+            memcpy(linkname, hdr + 157, 100); linkname[100] = '\0';
+        }
+
+        pax_path[0] = '\0'; pax_link[0] = '\0'; pax_size = -1;
+        gnu_longname[0] = '\0'; gnu_longlink[0] = '\0';
+
+        const char *rp = rel;
+        while (*rp == '.' && rp[1] == '/') rp += 2;
+        while (*rp == '/') rp++;
+
+        if (!rp[0] || !strcmp(rp, ".")) {
+            (void)skip_fd(tfd, fsize + pad);
+            continue;
+        }
+
+        char clean_rel[1024];
+        snprintf(clean_rel, sizeof(clean_rel), "%s", rp);
+        size_t clen = strlen(clean_rel);
+        while (clen > 0 && clean_rel[clen - 1] == '/') clean_rel[--clen] = '\0';
+
+        char full[1400];
+        snprintf(full, sizeof(full), "%s/%s", dest_dir, clean_rel);
+
+        char parent[1400];
+        snprintf(parent, sizeof(parent), "%s", full);
+        char *sl = strrchr(parent, '/');
+        if (sl && sl != parent) {
+            *sl = '\0';
+            mkdir_p(parent, 0755);
+        }
+
+        if (typeflag == '5') {
+
+            struct stat st;
+            if (lstat(full, &st) != 0) {
+                if (mkdir(full, fmode ? (fmode & 07777) : 0755) != 0 && errno != EEXIST) {
+                    int e = errno;
+                    close(tfd);
+                    snprintf(msg, msg_cap, "mkdir(%s): %s", full, strerror(e));
+                    return -e;
+                }
+                if (lchown(full, fuid, fgid) != 0) {
+                    int e = errno;
+                    close(tfd);
+                    snprintf(msg, msg_cap, "lchown(%s): %s", full, strerror(e));
+                    return -e;
+                }
+            } else if (!S_ISDIR(st.st_mode) && !S_ISLNK(st.st_mode)) {
+                if (unlink(full) != 0 || mkdir(full, fmode ? (fmode & 07777) : 0755) != 0) {
+                    int e = errno;
+                    close(tfd);
+                    snprintf(msg, msg_cap, "replace-dir(%s): %s", full, strerror(e));
+                    return -e;
+                }
+                if (lchown(full, fuid, fgid) != 0) {
+                    int e = errno;
+                    close(tfd);
+                    snprintf(msg, msg_cap, "lchown(%s): %s", full, strerror(e));
+                    return -e;
+                }
+            }
+            if (skip_fd(tfd, fsize + pad) != 0) { close(tfd); snprintf(msg, msg_cap, "truncated dir payload"); return -EIO; }
+            count++;
+        } else if (typeflag == '2') {
+            struct stat st;
+            if (lstat(full, &st) == 0 && !S_ISDIR(st.st_mode)) unlink(full);
+            if (symlink(linkname, full) != 0) {
+                int e = errno;
+                close(tfd);
+                snprintf(msg, msg_cap, "symlink(%s -> %s): %s", full, linkname, strerror(e));
+                return -e;
+            }
+            if (lchown(full, fuid, fgid) != 0) {
+                int e = errno;
+                close(tfd);
+                snprintf(msg, msg_cap, "lchown(%s): %s", full, strerror(e));
+                return -e;
+            }
+            if (skip_fd(tfd, fsize + pad) != 0) { close(tfd); snprintf(msg, msg_cap, "truncated symlink payload"); return -EIO; }
+            count++;
+        } else if (typeflag == '1') {
+            const char *lp = linkname;
+            while (*lp == '.' && lp[1] == '/') lp += 2;
+            while (*lp == '/') lp++;
+            char lfull[1400];
+            snprintf(lfull, sizeof(lfull), "%s/%s", dest_dir, lp);
+            struct stat st;
+            if (lstat(full, &st) == 0 && !S_ISDIR(st.st_mode)) unlink(full);
+            if (link(lfull, full) != 0) {
+                int e = errno;
+                close(tfd);
+                snprintf(msg, msg_cap, "hardlink(%s -> %s): %s", full, lfull, strerror(e));
+                return -e;
+            }
+            if (skip_fd(tfd, fsize + pad) != 0) { close(tfd); snprintf(msg, msg_cap, "truncated hardlink payload"); return -EIO; }
+            count++;
+        } else if (typeflag == '0' || typeflag == '\0') {
+            struct stat st;
+            if (lstat(full, &st) == 0 && !S_ISDIR(st.st_mode)) unlink(full);
+            int ofd = open(full, O_WRONLY | O_CREAT | O_TRUNC, fmode ? (fmode & 0777) : 0644);
+            if (ofd < 0) {
+                snprintf(msg, msg_cap, "create(%s): %s", full, strerror(errno));
+                close(tfd);
+                return -errno;
+            }
+            uint64_t rem = fsize;
+            while (rem > 0) {
+                size_t want = rem > sizeof(io_buf) ? sizeof(io_buf) : (size_t)rem;
+                if (read_all(tfd, io_buf, want) != 0) {
+                    close(ofd);
+                    close(tfd);
+                    snprintf(msg, msg_cap, "read tar payload failed at %s", full);
+                    return -EIO;
+                }
+                if (write_all(ofd, io_buf, want) != 0) {
+                    int e = errno;
+                    close(ofd);
+                    close(tfd);
+                    snprintf(msg, msg_cap, "write(%s): %s", full, strerror(e));
+                    return -e;
+                }
+                rem -= want;
+            }
+            if (fmode && fchmod(ofd, fmode & 07777) != 0) {
+                int e = errno;
+                close(ofd);
+                close(tfd);
+                snprintf(msg, msg_cap, "fchmod(%s): %s", full, strerror(e));
+                return -e;
+            }
+            if (fchown(ofd, fuid, fgid) != 0) {
+                int e = errno;
+                close(ofd);
+                close(tfd);
+                snprintf(msg, msg_cap, "fchown(%s): %s", full, strerror(e));
+                return -e;
+            }
+            close(ofd);
+            if (skip_fd(tfd, pad) != 0) { close(tfd); snprintf(msg, msg_cap, "truncated file pad at %s", full); return -EIO; }
+            count++;
+        } else {
+            if (skip_fd(tfd, fsize + pad) != 0) { close(tfd); snprintf(msg, msg_cap, "truncated skip"); return -EIO; }
+        }
+    }
+    close(tfd);
+    snprintf(msg, msg_cap, "extracted %llu entries", (unsigned long long)count);
+    return 0;
+}
+
+static void handle_client(int cfd) {
+    char argbuf[8192];
+    char outbuf[32768];
+    struct ygr_hdr h;
+
+    while (read_all(cfd, &h, sizeof(h)) == 0) {
+        if (h.magic != YGR_MAGIC || h.arg_len >= sizeof(argbuf) - 1) {
+            send_reply(cfd, -EINVAL, "bad header");
+            break;
+        }
+        argbuf[0] = '\0';
+        if (h.arg_len > 0) {
+            if (read_all(cfd, argbuf, (size_t)h.arg_len) != 0) break;
+            argbuf[h.arg_len] = '\0';
+            argbuf[h.arg_len + 1] = '\0';
+        }
+
+        if (h.op == OP_PING) {
+            send_reply(cfd, 0, "yigitzra1n-v5-a10-installer-native");
+        } else if (h.op == OP_LISTDIR) {
+            DIR *d = opendir(argbuf[0] ? argbuf : "/dev");
+            if (!d) {
+                send_reply(cfd, -errno, strerror(errno));
+            } else {
+                size_t used = 0;
+                struct dirent *de;
+                while ((de = readdir(d)) != NULL) {
+                    if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+                    int n = snprintf(outbuf + used, sizeof(outbuf) - used, "%s\n", de->d_name);
+                    if (n <= 0 || used + (size_t)n >= sizeof(outbuf)) break;
+                    used += (size_t)n;
+                }
+                closedir(d);
+                outbuf[used] = '\0';
+                send_reply(cfd, 0, outbuf);
+            }
+        } else if (h.op == OP_PUT) {
+            int rc = handle_put(cfd, argbuf, h.data_len);
+            send_reply(cfd, rc, rc == 0 ? "ok" : strerror(-rc));
+        } else if (h.op == OP_EXEC) {
+            char *argv[64];
+            int argc = 0;
+            size_t pos = 0;
+            while (pos < h.arg_len && argc < 63) {
+                if (!argbuf[pos]) { pos++; continue; }
+                argv[argc++] = argbuf + pos;
+                pos += strlen(argbuf + pos) + 1;
+            }
+            argv[argc] = NULL;
+            if (argc == 0) {
+                send_reply(cfd, -EINVAL, "empty argv");
+            } else {
+                int rc = run_execv_capture(argv, outbuf, sizeof(outbuf));
+                send_reply(cfd, rc, outbuf);
+            }
+        } else if (h.op == OP_UNTAR) {
+            const char *tar_p = argbuf;
+            size_t l1 = strlen(tar_p);
+            const char *dst_p = (l1 + 1 < h.arg_len) ? (argbuf + l1 + 1) : "/";
+            int rc = extract_tar_native(tar_p, dst_p, outbuf, sizeof(outbuf));
+            send_reply(cfd, rc, outbuf);
+        } else if (h.op == OP_SPLIT) {
+            char *av[] = { "/usr/local/bin/ygr_apfs_split", "--no-reboot", NULL };
+            int rc = run_execv_capture(av, outbuf, sizeof(outbuf));
+            send_reply(cfd, rc, outbuf);
+        } else if (h.op == OP_RM) {
+            int rc = rm_rf(argbuf);
+            send_reply(cfd, rc, rc == 0 ? "ok" : strerror(-rc));
+        } else if (h.op == OP_SYMLINK) {
+            const char *tgt = argbuf;
+            size_t l1 = strlen(tgt);
+            const char *lnk = (l1 + 1 < h.arg_len) ? (argbuf + l1 + 1) : "";
+            if (!lnk[0]) {
+                send_reply(cfd, -EINVAL, "missing linkpath");
+            } else {
+                struct stat st;
+                if (lstat(lnk, &st) == 0) {
+                    if (S_ISLNK(st.st_mode)) {
+                        char cur[1024];
+                        ssize_t r = readlink(lnk, cur, sizeof(cur) - 1);
+                        if (r >= 0) {
+                            cur[r] = '\0';
+                            if (strcmp(cur, tgt) == 0) {
+                                send_reply(cfd, 0, "exists");
+                                continue;
+                            }
+                        }
+                        unlink(lnk);
+                    } else {
+                        send_reply(cfd, -EEXIST, "non-symlink exists at destination");
+                        continue;
+                    }
+                }
+                int rc = (symlink(tgt, lnk) == 0) ? 0 : -errno;
+                send_reply(cfd, rc, rc == 0 ? "ok" : strerror(-rc));
+            }
+        } else if (h.op == OP_RENAME) {
+            const char *oldp = argbuf;
+            size_t l1 = strlen(oldp);
+            const char *newp = (l1 + 1 < h.arg_len) ? (argbuf + l1 + 1) : "";
+            if (!newp[0]) {
+                send_reply(cfd, -EINVAL, "missing newpath");
+            } else {
+                int rc = (rename(oldp, newp) == 0) ? 0 : -errno;
+                send_reply(cfd, rc, rc == 0 ? "ok" : strerror(-rc));
+            }
+        } else if (h.op == OP_READFILE) {
+            int rfd = open(argbuf, O_RDONLY);
+            if (rfd < 0) {
+                send_reply(cfd, -errno, strerror(errno));
+            } else {
+                size_t total = 0;
+                ssize_t r = 0;
+                while (total < sizeof(outbuf)) {
+                    r = read(rfd, outbuf + total, sizeof(outbuf) - total);
+                    if (r < 0) { if (errno == EINTR) continue; break; }
+                    if (r == 0) break;
+                    total += (size_t)r;
+                }
+                close(rfd);
+                if (r < 0) send_reply(cfd, -errno, strerror(errno));
+                else send_reply_raw(cfd, 0, outbuf, total);
+            }
+        } else if (h.op == OP_MKDIR) {
+            mkdir_p(argbuf, 0755);
+            send_reply(cfd, 0, "ok");
+        } else if (h.op == OP_REBOOT) {
+            send_reply(cfd, 0, "rebooting");
+            sync();
+            sleep(1);
+            char *rb[] = { "/sbin/reboot", NULL };
+            execv("/sbin/reboot", rb);
+            _exit(0);
+        } else {
+            send_reply(cfd, -ENOSYS, "unknown op");
+        }
+    }
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "noop")) return 0;
+
+    for (int i = 0; i < 120 && access("/dev/disk1s1", F_OK) != 0 && access("/dev/disk0s1s1", F_OK) != 0; i++) {
+        sleep(1);
+    }
+
+    if (init_usb_mux() != 0) {
+        fprintf(stderr, "[ygr_a10_installer] USB mux init failed; exiting so launchd retries\n");
+        sleep(2);
+        return 10;
+    }
+
+    int sfd = socket(AF_INET, SOCK_STREAM, 0);
+    if (sfd < 0) return 1;
+    int one = 1;
+    setsockopt(sfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+
+    struct sockaddr_in sin;
+    memset(&sin, 0, sizeof(sin));
+    sin.sin_family = AF_INET;
+    sin.sin_port = htons(YGR_PORT);
+    sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+    if (bind(sfd, (struct sockaddr *)&sin, sizeof(sin)) != 0) return 2;
+    if (listen(sfd, 4) != 0) return 3;
+
+    fprintf(stderr, "[ygr_a10_installer] YGR1 native USB installer listening on 127.0.0.1:%d\n", YGR_PORT);
+    for (;;) {
+        int cfd = accept(sfd, NULL, NULL);
+        if (cfd < 0) {
+            if (errno == EINTR) continue;
+            sleep(1);
+            continue;
+        }
+        handle_client(cfd);
+        close(cfd);
+    }
+    return 0;
+}
