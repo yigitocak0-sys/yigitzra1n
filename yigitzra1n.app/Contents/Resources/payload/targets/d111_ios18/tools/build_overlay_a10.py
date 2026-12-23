@@ -546,7 +546,7 @@ def main():
             shutil.copy2(ssh_pub, os.path.join(ygr_root, "authorized_keys"))
             os.chmod(os.path.join(ygr_root, "authorized_keys"), 0o644)
             ver_p = os.path.join(V5_ROOT, "VERSION")
-            ygr_ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.1.2"
+            ygr_ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.1.3"
             open(os.path.join(stage, "yigitzra1n", "version"), "w").write(f"yigitzra1n-v{ygr_ver}-{MODEL_DIR.lower()}-18.7.12\n")
             os.makedirs(os.path.join(stage, "usr", "local", "share", "yigitzra1n"), exist_ok=True)
             import json as _json

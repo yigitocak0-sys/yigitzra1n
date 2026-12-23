@@ -1337,6 +1337,7 @@ def run_startup_auto_update(state: BridgeState) -> None:
         )
         if r.returncode == 10:
             ver = read_version(state.root_dir)
+            threading.Thread(target=track_gui_first_run, args=(state.root_dir,), daemon=True).start()
             state.broadcast("log", {"line": f"[+] Auto-updated yigitzra1n to v{ver} from GitHub."})
             state.broadcast("updated", {"version": ver})
     except Exception:

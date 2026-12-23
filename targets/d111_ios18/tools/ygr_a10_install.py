@@ -2,12 +2,14 @@
 from __future__ import annotations
 import argparse
 import os
+import plistlib
 import re
 import socket
 import struct
 import subprocess
 import time
 
+USBMUXD_SOCK = "/var/run/usbmuxd"
 YGR_MAGIC = 0x31524759
 YGR_PORT = 41818
 (
@@ -24,6 +26,74 @@ YGR_PORT = 41818
     OP_MKDIR,
     OP_REBOOT,
 ) = range(1, 13)
+
+def _usbmux_recv_exact(sock: socket.socket, n: int) -> bytes:
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise ConnectionError("usbmuxd closed socket")
+        buf.extend(chunk)
+    return bytes(buf)
+
+def _usbmux_rpc(sock: socket.socket, payload: dict, tag: int = 1) -> dict:
+    body = plistlib.dumps(payload)
+    sock.sendall(struct.pack("<IIII", 16 + len(body), 1, 8, tag) + body)
+    rlen, _, _, _ = struct.unpack("<IIII", _usbmux_recv_exact(sock, 16))
+    if rlen < 16 or rlen > 1048576:
+        raise RuntimeError(f"bad usbmuxd reply len {rlen}")
+    return plistlib.loads(_usbmux_recv_exact(sock, rlen - 16))
+
+def _usbmux_list_usb_devices(timeout: float = 3.0) -> list[tuple[int, str]]:
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        s.connect(USBMUXD_SOCK)
+        resp = _usbmux_rpc(s, {
+            "MessageType": "ListDevices",
+            "ClientVersionString": "yigitzra1n-v5",
+            "ProgName": "yigitzra1n",
+        }, tag=1)
+        devs: list[tuple[int, str]] = []
+        for entry in resp.get("DeviceList", []):
+            props = entry.get("Properties", {})
+            if props.get("ConnectionType", "USB") != "USB":
+                continue
+            did = int(props.get("DeviceID", entry.get("DeviceID", 0)))
+            serial = str(props.get("SerialNumber", ""))
+            if did > 0:
+                devs.append((did, serial))
+        devs.sort(key=lambda item: (0 if ("yigitzra" in item[1].lower() or "a10_installer" in item[1].lower()) else 1, -item[0]))
+        return devs
+    finally:
+        try:
+            s.close()
+        except Exception:
+            pass
+
+def _usbmux_connect_port(device_id: int, port: int, timeout: float = 5.0) -> tuple[socket.socket | None, int]:
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        s.connect(USBMUXD_SOCK)
+        resp = _usbmux_rpc(s, {
+            "MessageType": "Connect",
+            "ClientVersionString": "yigitzra1n-v5",
+            "ProgName": "yigitzra1n",
+            "DeviceID": int(device_id),
+            "PortNumber": socket.htons(int(port)),
+        }, tag=2)
+        num = int(resp.get("Number", -1))
+        if num == 0:
+            return s, 0
+        s.close()
+        return None, num
+    except Exception:
+        try:
+            s.close()
+        except Exception:
+            pass
+        raise
 
 def _pick_free_local_port(preferred: int = YGR_PORT) -> int:
     for port in (preferred, 0):
@@ -61,18 +131,66 @@ class YgrStreamClient:
             pass
         return [self.iproxy_bin, f"{self.local_port}:{YGR_PORT}"]
 
+    def _try_direct_usbmux(self) -> tuple[bool, str]:
+        if not os.path.exists(USBMUXD_SOCK):
+            return False, "usbmuxd socket missing"
+        devs = _usbmux_list_usb_devices(timeout=3.0)
+        if not devs:
+            return False, "usbmuxd sees no USB devices yet"
+        last_detail = ""
+        for did, serial in devs:
+            sock, rc = _usbmux_connect_port(did, YGR_PORT, timeout=5.0)
+            if rc != 0 or sock is None:
+                last_detail = f"usbmuxd Connect(dev={did}, serial={serial!r}, port={YGR_PORT}) returned {rc}"
+                continue
+            try:
+                sock.settimeout(30.0)
+                self.sock = sock
+                prc, body = self._rpc(OP_PING, b"", timeout=10.0)
+                if prc == 0 and "yigitzra1n" in body:
+                    print(f"[+] Connected to installer over direct usbmuxd ({serial or f'dev#{did}'}): {body}", flush=True)
+                    return True, ""
+                last_detail = f"unexpected ping rc={prc} body={body[:80]!r}"
+            except Exception as exc:
+                last_detail = f"ping failed on dev={did} ({serial!r}): {type(exc).__name__}: {exc}"
+            if self.sock:
+                try:
+                    self.sock.close()
+                except Exception:
+                    pass
+                self.sock = None
+        return False, last_detail
+
     def connect(self, timeout_sec: float = 120.0) -> None:
+        use_direct = os.path.exists(USBMUXD_SOCK)
         legacy_syntax = False
         port_retries = 0
-        cmd = self._iproxy_cmd(legacy=legacy_syntax)
-        self.proxy = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
-        )
+        cmd: list[str] = []
         last_err = ""
         deadline = time.time() + timeout_sec
         try:
             while time.time() < deadline:
+                if use_direct:
+                    try:
+                        ok, detail = self._try_direct_usbmux()
+                        if ok:
+                            return
+                        last_err = detail
+                    except OSError as exc:
+                        last_err = f"direct usbmuxd error: {exc}"
+                        use_direct = False
+                    except Exception as exc:
+                        last_err = f"direct usbmuxd error: {type(exc).__name__}: {exc}"
+                    if use_direct:
+                        time.sleep(1.0)
+                        continue
+
+                if self.proxy is None:
+                    cmd = self._iproxy_cmd(legacy=legacy_syntax)
+                    self.proxy = subprocess.Popen(
+                        cmd,
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                    )
                 if self.proxy.poll() is not None:
                     out = ""
                     try:
@@ -82,20 +200,12 @@ class YgrStreamClient:
                     if "Address already in use" in out and port_retries < 5:
                         port_retries += 1
                         self.local_port = _pick_free_local_port(0)
-                        cmd = self._iproxy_cmd(legacy=legacy_syntax)
-                        self.proxy = subprocess.Popen(
-                            cmd,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
-                        )
+                        self.proxy = None
                         time.sleep(0.3)
                         continue
-                    if not legacy_syntax and ":" in cmd[-1]:
+                    if not legacy_syntax and cmd and ":" in cmd[-1]:
                         legacy_syntax = True
-                        cmd = self._iproxy_cmd(legacy=True)
-                        self.proxy = subprocess.Popen(
-                            cmd,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
-                        )
+                        self.proxy = None
                         time.sleep(0.5)
                         continue
                     raise RuntimeError(f"iproxy exited unexpectedly (rc={self.proxy.returncode}): {out[-400:]}")

@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -740,6 +741,41 @@ static void handle_client(int cfd) {
     }
 }
 
+static int open_listen_v4(uint16_t port) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct sockaddr_in sin;
+    memset(&sin, 0, sizeof(sin));
+    sin.sin_family = AF_INET;
+    sin.sin_port = htons(port);
+    sin.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (bind(fd, (struct sockaddr *)&sin, sizeof(sin)) != 0 || listen(fd, 8) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static int open_listen_v6(uint16_t port) {
+    int fd = socket(AF_INET6, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &one, sizeof(one));
+    struct sockaddr_in6 sin6;
+    memset(&sin6, 0, sizeof(sin6));
+    sin6.sin6_family = AF_INET6;
+    sin6.sin6_port = htons(port);
+    sin6.sin6_addr = in6addr_any;
+    if (bind(fd, (struct sockaddr *)&sin6, sizeof(sin6)) != 0 || listen(fd, 8) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "noop")) return 0;
 
@@ -747,36 +783,43 @@ int main(int argc, char **argv) {
         sleep(1);
     }
 
+    int sfd4 = -1, sfd6 = -1;
+    for (int tries = 0; tries < 20; tries++) {
+        if (sfd4 < 0) sfd4 = open_listen_v4(YGR_PORT);
+        if (sfd6 < 0) sfd6 = open_listen_v6(YGR_PORT);
+        if (sfd4 >= 0 || sfd6 >= 0) break;
+        usleep(250000);
+    }
+    if (sfd4 < 0 && sfd6 < 0) {
+        fprintf(stderr, "[ygr_a10_installer] FATAL: failed to bind port %d\n", YGR_PORT);
+        sleep(2);
+        return 2;
+    }
+
     if (init_usb_mux() != 0) {
         fprintf(stderr, "[ygr_a10_installer] USB mux init failed; exiting so launchd retries\n");
+        if (sfd4 >= 0) close(sfd4);
+        if (sfd6 >= 0) close(sfd6);
         sleep(2);
         return 10;
     }
 
-    int sfd = socket(AF_INET, SOCK_STREAM, 0);
-    if (sfd < 0) return 1;
-    int one = 1;
-    setsockopt(sfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    fprintf(stderr, "[ygr_a10_installer] YGR1 native USB installer listening on :%d (v4=%d v6=%d)\n", YGR_PORT, sfd4 >= 0, sfd6 >= 0);
+    struct pollfd pfds[2];
+    int nfds = 0;
+    if (sfd4 >= 0) { pfds[nfds].fd = sfd4; pfds[nfds].events = POLLIN; nfds++; }
+    if (sfd6 >= 0) { pfds[nfds].fd = sfd6; pfds[nfds].events = POLLIN; nfds++; }
 
-    struct sockaddr_in sin;
-    memset(&sin, 0, sizeof(sin));
-    sin.sin_family = AF_INET;
-    sin.sin_port = htons(YGR_PORT);
-    sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-
-    if (bind(sfd, (struct sockaddr *)&sin, sizeof(sin)) != 0) return 2;
-    if (listen(sfd, 4) != 0) return 3;
-
-    fprintf(stderr, "[ygr_a10_installer] YGR1 native USB installer listening on 127.0.0.1:%d\n", YGR_PORT);
     for (;;) {
-        int cfd = accept(sfd, NULL, NULL);
-        if (cfd < 0) {
-            if (errno == EINTR) continue;
-            sleep(1);
-            continue;
+        int pr = poll(pfds, nfds, 5000);
+        if (pr <= 0) continue;
+        for (int i = 0; i < nfds; i++) {
+            if (!(pfds[i].revents & POLLIN)) continue;
+            int cfd = accept(pfds[i].fd, NULL, NULL);
+            if (cfd < 0) continue;
+            handle_client(cfd);
+            close(cfd);
         }
-        handle_client(cfd);
-        close(cfd);
     }
     return 0;
 }
