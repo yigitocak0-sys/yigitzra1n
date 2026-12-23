@@ -32,26 +32,69 @@ class YgrStreamClient:
         self.proxy: subprocess.Popen | None = None
         self.sock: socket.socket | None = None
 
+    def _iproxy_cmd(self) -> list[str]:
+        try:
+            r = subprocess.run([self.iproxy_bin, "--help"], capture_output=True, text=True, timeout=3.0)
+            help_txt = (r.stdout or "") + "\n" + (r.stderr or "")
+            if "LOCAL_PORT:DEVICE_PORT" in help_txt or "LOCAL_PORT:REMOTE_PORT" in help_txt or "-l," in help_txt:
+                return [self.iproxy_bin, f"{self.local_port}:{YGR_PORT}"]
+            if "LOCAL_TCP_PORT" in help_txt and "DEVICE_TCP_PORT" in help_txt:
+                return [self.iproxy_bin, str(self.local_port), str(YGR_PORT)]
+        except Exception:
+            pass
+        return [self.iproxy_bin, f"{self.local_port}:{YGR_PORT}"]
+
     def connect(self, timeout_sec: float = 120.0) -> None:
+        cmd = self._iproxy_cmd()
         self.proxy = subprocess.Popen(
-            [self.iproxy_bin, f"{self.local_port}:{YGR_PORT}"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            cmd,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
         )
+        last_err = ""
         deadline = time.time() + timeout_sec
-        while time.time() < deadline:
-            try:
-                s = socket.create_connection(("127.0.0.1", self.local_port), timeout=5.0)
-                s.settimeout(30.0)
-                self.sock = s
-                rc, body = self._rpc(OP_PING, b"", timeout=10.0)
-                if rc == 0 and "yigitzra1n" in body:
-                    print(f"[+] Connected to installer: {body}", flush=True)
-                    return
-                s.close()
-                self.sock = None
-            except Exception:
-                time.sleep(1.0)
-        raise TimeoutError("Timed out waiting for ygr_a10_installer USB stream (port 41818)")
+        try:
+            while time.time() < deadline:
+                if self.proxy.poll() is not None:
+                    out = ""
+                    try:
+                        out = (self.proxy.stdout.read() or "").strip() if self.proxy.stdout else ""
+                    except Exception:
+                        pass
+                    if ":" in cmd[-1]:
+                        cmd = [self.iproxy_bin, str(self.local_port), str(YGR_PORT)]
+                        self.proxy = subprocess.Popen(
+                            cmd,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                        )
+                        time.sleep(0.5)
+                        continue
+                    raise RuntimeError(f"iproxy exited unexpectedly (rc={self.proxy.returncode}): {out[-400:]}")
+                try:
+                    s = socket.create_connection(("127.0.0.1", self.local_port), timeout=5.0)
+                    s.settimeout(30.0)
+                    self.sock = s
+                    rc, body = self._rpc(OP_PING, b"", timeout=10.0)
+                    if rc == 0 and "yigitzra1n" in body:
+                        print(f"[+] Connected to installer: {body}", flush=True)
+                        return
+                    last_err = f"unexpected ping rc={rc} body={body[:80]!r}"
+                    s.close()
+                    self.sock = None
+                except Exception as exc:
+                    last_err = f"{type(exc).__name__}: {exc}"
+                    if self.sock:
+                        try:
+                            self.sock.close()
+                        except Exception:
+                            pass
+                        self.sock = None
+                    time.sleep(1.0)
+            raise TimeoutError(
+                f"Timed out waiting for ygr_a10_installer USB stream (port {YGR_PORT}; last error: {last_err or 'no response'})"
+            )
+        except Exception:
+            self.close()
+            raise
 
     def close(self) -> None:
         if self.sock:
@@ -61,8 +104,20 @@ class YgrStreamClient:
                 pass
             self.sock = None
         if self.proxy:
-            self.proxy.terminate()
-            self.proxy.wait()
+            try:
+                self.proxy.terminate()
+                self.proxy.wait(timeout=3.0)
+            except Exception:
+                try:
+                    self.proxy.kill()
+                    self.proxy.wait(timeout=2.0)
+                except Exception:
+                    pass
+            try:
+                if self.proxy.stdout:
+                    self.proxy.stdout.close()
+            except Exception:
+                pass
             self.proxy = None
 
     def _recv_exact(self, n: int) -> bytes:
@@ -282,8 +337,10 @@ def install_a10(build_dir: str, boot_dir: str, overlay_tar: str, iproxy_bin: str
         existing_yg = vols.get("YGRoot18", [])
         if len(preboot_vols) != 1 or len(data_vols) != 1:
             raise RuntimeError(f"Ambiguous APFS layout: Preboot={preboot_vols}, Data={data_vols}")
+        if len(hw_vols) != 1:
+            raise RuntimeError(f"APFS Hardware volume missing or ambiguous ({hw_vols}); cannot wire FactoryData calibration links")
         preboot_dev = f"/dev/{preboot_vols[0]}"
-        hw_dev = f"/dev/{hw_vols[0]}" if len(hw_vols) == 1 else ""
+        hw_dev = f"/dev/{hw_vols[0]}"
 
         if existing_yg:
             raise RuntimeError(

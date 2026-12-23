@@ -117,7 +117,7 @@ def sync_preboot_tar(boot_dir: str) -> None:
 
 def print_banner(title: str) -> None:
     ver_p = os.path.join(V5_ROOT, "VERSION")
-    ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.1.0"
+    ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.1.1"
     print("")
     print("======================================================================")
     print(f"  yigitzra1n v{ver} :: {title}")
@@ -346,29 +346,63 @@ def ensure_ipsw_cli(bin_dir: str) -> None:
         want_subs = ("macOS_universal.tar.gz", f"macOS_{a10_host.HOST_ARCH}.tar.gz")
         label = "macOS universal"
     else:
-        want_subs = (f"linux_{a10_host.HOST_ARCH}.tar.gz", "linux_x86_64.tar.gz")
-        label = f"Linux {a10_host.HOST_ARCH}"
+        arch = "arm64" if a10_host.HOST_ARCH in ("aarch64", "arm64") else "x86_64"
+        want_subs = (f"linux_{arch}.tar.gz", "linux_x86_64.tar.gz")
+        label = f"Linux {arch}"
     print(f"  [GET] ipsw CLI ({label})...", flush=True)
-    req = urllib.request.Request(
-        "https://api.github.com/repos/blacktop/ipsw/releases/latest",
-        headers={"User-Agent": "yigitzra1n-v5", "Accept": "application/vnd.github+json"},
-    )
-    with urllib.request.urlopen(req, timeout=20) as r:
-        rel = json.loads(r.read().decode("utf-8"))
-    dl_url = ""
-    for sub in want_subs:
-        for a in rel.get("assets", []):
-            nm = a.get("name", "")
-            if nm.startswith("ipsw_") and sub in nm and "extras" not in nm and "frida" not in nm:
-                dl_url = a["browser_download_url"]
-                break
-        if dl_url:
-            break
-    if not dl_url:
-        raise RuntimeError(f"Could not find ipsw release asset for {label}")
+
+    dl_urls: list[str] = []
+    latest_tag = ""
+    try:
+        r_head = subprocess.run(
+            ["curl", "-fsSI", "-o", os.devnull, "-w", "%{redirect_url}", "https://github.com/blacktop/ipsw/releases/latest"],
+            capture_output=True, text=True, timeout=15,
+        )
+        redir = (r_head.stdout or "").strip()
+        if "/releases/tag/" in redir:
+            latest_tag = redir.rsplit("/releases/tag/", 1)[-1].strip("/")
+    except Exception:
+        latest_tag = ""
+
+    for tag in ([latest_tag] if latest_tag else []) + ["v3.1.763"]:
+        ver = tag.lstrip("v")
+        for sub in want_subs:
+            u = f"https://github.com/blacktop/ipsw/releases/download/{tag}/ipsw_{ver}_{sub}"
+            if u not in dl_urls:
+                dl_urls.append(u)
+
+    if not latest_tag:
+        try:
+            req = urllib.request.Request(
+                "https://api.github.com/repos/blacktop/ipsw/releases/latest",
+                headers={"User-Agent": "yigitzra1n-v5", "Accept": "application/vnd.github+json"},
+            )
+            with urllib.request.urlopen(req, timeout=20) as r:
+                rel = json.loads(r.read().decode("utf-8"))
+            for sub in want_subs:
+                for a in rel.get("assets", []):
+                    nm = a.get("name", "")
+                    if nm.startswith("ipsw_") and sub in nm and "extras" not in nm and "frida" not in nm:
+                        u = a["browser_download_url"]
+                        if u not in dl_urls:
+                            dl_urls.insert(0, u)
+                        break
+        except Exception:
+            pass
+
     with tempfile.TemporaryDirectory() as td:
         tgz = os.path.join(td, "ipsw.tar.gz")
-        subprocess.check_call(["curl", "-fsSL", "--retry", "5", "--retry-delay", "1", "-o", tgz, dl_url])
+        last_err: Exception | None = None
+        for dl_url in dl_urls:
+            try:
+                subprocess.check_call(["curl", "-fsSL", "--retry", "3", "--retry-delay", "1", "-o", tgz, dl_url])
+                if os.path.isfile(tgz) and os.path.getsize(tgz) > 100000:
+                    last_err = None
+                    break
+            except Exception as exc:
+                last_err = exc
+        if last_err is not None or not os.path.isfile(tgz):
+            raise RuntimeError(f"Could not download ipsw CLI for {label}: {last_err}")
         subprocess.check_call(["tar", "-xzf", tgz, "-C", td, "ipsw"])
         os.makedirs(bin_dir, exist_ok=True)
         shutil.move(os.path.join(td, "ipsw"), dst)
@@ -621,6 +655,21 @@ def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str =
     img18 = os.path.join(deps_dir, "18images")
     img4_env = a10_host.tool_env()
 
+    req_built = [
+        os.path.join(built, bm["llb_out"]),
+        os.path.join(built, bm["dt_out"]),
+        os.path.join(built, "kernelcache_d111_18.7.12.im4p"),
+        os.path.join(raw, "AOP.im4p"),
+        os.path.join(raw, "AVE18.im4p"),
+    ]
+    missing_built = [p for p in req_built if not os.path.isfile(p) or os.path.getsize(p) == 0]
+    if missing_built:
+        raise SystemExit(
+            "[!] Missing prepared A10 build artifact(s):\n  "
+            + "\n  ".join(missing_built)
+            + "\n    Run 'prepare' first."
+        )
+
     if not force_rebuild:
         ok, reason = _verify_boot_bundle(boot_dir, built, bm, img4, img4_env)
         if ok:
@@ -854,25 +903,62 @@ def cmd_prepare(ecid: str, force_overlay: bool = False, board: str = "d111ap") -
     subprocess.check_call([
         sys.executable, os.path.join(SCRIPT_DIR, "build_ygr_binpack.py"),
         "--base", bp_src, "--out", bp_out, "--hfsplus", hfsplus, "--daemon", comp["daemon"],
-    ])
+    ], env=env)
 
     rd1_out = os.path.join(BUILD_DIR, "ygr_a10_stage1_rd.dmg")
     subprocess.check_call([
         sys.executable, os.path.join(SCRIPT_DIR, "build_installer_ramdisk.py"),
         "--rd-im4p", rd15_src, "--hfsplus", hfsplus, "--out", rd1_out,
         "--target-ios", "15.0", "--no-split",
-    ])
+    ], env=env)
     rd_out = os.path.join(BUILD_DIR, "ygr_a10_installer_rd.dmg")
     subprocess.check_call([
         sys.executable, os.path.join(SCRIPT_DIR, "build_installer_ramdisk.py"),
         "--rd-im4p", rd_src, "--hfsplus", hfsplus, "--out", rd_out,
-    ])
+    ], env=env)
 
     if ecid:
         sync_preboot_tar(boot_dir)
     verify_manifest([ov_out, bp_out, rd1_out, rd_out], "A10 prepare output")
     print("[+] Prepare complete.")
     return 0
+
+def _ensure_valid_ramdisk(rd_dmg: str, rd_im4p: str, hfsplus: str, target_ios: str, include_split: bool, env: dict[str, str]) -> None:
+    if os.path.isfile(rd_dmg) and os.path.isfile(hfsplus):
+        with tempfile.TemporaryDirectory() as td:
+            chk = os.path.join(td, "ru.plist")
+            r = subprocess.run(
+                [hfsplus, rd_dmg, "extract", "System/Library/LaunchDaemons/com.apple.restored_update.plist", chk],
+                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            plist_ok = False
+            if r.returncode == 0 and os.path.isfile(chk) and os.path.getsize(chk) > 0:
+                try:
+                    pl = plistlib.load(open(chk, "rb"))
+                    plist_ok = (pl.get("ProgramArguments") == ["/usr/local/bin/ygr_a10_installer"])
+                except Exception:
+                    plist_ok = False
+            if plist_ok:
+                req_bins = ["usr/local/bin/ygr_a10_installer"] + (["usr/local/bin/ygr_apfs_split"] if include_split else [])
+                bins_ok = True
+                for rb in req_bins:
+                    rb_chk = subprocess.run([hfsplus, rd_dmg, "ls", rb], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    if rb_chk.returncode != 0:
+                        bins_ok = False
+                        break
+                if bins_ok:
+                    return
+    if not (os.path.isfile(rd_im4p) and os.path.isfile(hfsplus)):
+        return
+    print(f"[*] Rebuilding {os.path.basename(rd_dmg)} (updating installer launch daemon)...", flush=True)
+    cmd = [
+        sys.executable, os.path.join(SCRIPT_DIR, "build_installer_ramdisk.py"),
+        "--rd-im4p", rd_im4p, "--hfsplus", hfsplus, "--out", rd_dmg,
+        "--target-ios", target_ios,
+    ]
+    if not include_split:
+        cmd.append("--no-split")
+    subprocess.check_call(cmd, env=env)
 
 def cmd_install(ecid: str, stage: int = 2, board: str = "d111ap") -> int:
     bm = board_meta(board)
@@ -881,12 +967,13 @@ def cmd_install(ecid: str, stage: int = 2, board: str = "d111ap") -> int:
     iproxy = find_host_bin("iproxy")
     if not iproxy:
         raise SystemExit("[!] iproxy not found")
-    env = os.environ.copy()
-    env["YIGITZRA1N_A10_DEPS"] = deps_dir
+    env = a10_host.tool_env({"YIGITZRA1N_A10_DEPS": deps_dir})
+    hfsplus = os.path.join(deps_dir, "boot_tools", "bin", "hfsplus")
 
     if stage == 1:
         print_banner(f"Install Step 1/2 — {bm['name']}")
         rd1_dmg = os.path.join(BUILD_DIR, "ygr_a10_stage1_rd.dmg")
+        _ensure_valid_ramdisk(rd1_dmg, os.path.join(deps_dir, "raw", "ramdisk15_update.im4p"), hfsplus, "15.0", False, env)
         verify_manifest([rd1_dmg, os.path.join(boot_dir, "preboot.tar")], "A10 install stage 1")
         print("[*] Booting Step 1 ramdisk...", flush=True)
         subprocess.check_call([
@@ -906,6 +993,7 @@ def cmd_install(ecid: str, stage: int = 2, board: str = "d111ap") -> int:
 
     print_banner(f"Install Step 2/2 — {bm['name']} (iOS 18.7.12)")
     rd_dmg = os.path.join(BUILD_DIR, "ygr_a10_installer_rd.dmg")
+    _ensure_valid_ramdisk(rd_dmg, os.path.join(deps_dir, "raw", "ramdisk17_update.im4p"), hfsplus, "17.0", True, env)
     ov_tar = os.path.join(BUILD_DIR, bm["overlay"])
     llb = os.path.join(boot_dir, "llb.img4")
     sep = os.path.join(deps_dir, "raw", "sep-firmware.j171ap.im4p")

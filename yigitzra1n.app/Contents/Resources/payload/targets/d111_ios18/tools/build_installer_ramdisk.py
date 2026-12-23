@@ -17,6 +17,44 @@ V5_ROOT = os.path.dirname(os.path.dirname(TARGET_DIR))
 SPLIT_SRC = os.path.join(TARGET_DIR, "src", "apfs_split")
 INST_SRC = os.path.join(TARGET_DIR, "src", "installer")
 
+DEFAULT_RESTORED_UPDATE_PLIST = {
+    "EnablePressuredExit": False,
+    "EnvironmentVariables": {
+        "ACTIVITY_LOG_STDERR": "1",
+        "OS_ACTIVITY_DT_MODE": "1",
+        "OS_ACTIVITY_MODE": "info",
+        "OS_LOG_FAULT_REPORTS": "always",
+    },
+    "KeepAlive": True,
+    "Label": "com.apple.restored_update",
+    "POSIXSpawnType": "Interactive",
+    "ProgramArguments": ["/usr/local/bin/ygr_a10_installer"],
+    "RunAtLoad": True,
+    "StandardErrorPath": "/dev/console",
+    "StandardOutPath": "/dev/console",
+    "Umask": 0,
+}
+
+def _write_restored_update_plist(dst_path: str, existing_path: str | None = None) -> None:
+    pl = dict(DEFAULT_RESTORED_UPDATE_PLIST)
+    if existing_path and os.path.isfile(existing_path) and os.path.getsize(existing_path) > 0:
+        try:
+            with open(existing_path, "rb") as f:
+                loaded = plistlib.load(f)
+            if isinstance(loaded, dict):
+                pl = loaded
+        except Exception:
+            pass
+    pl["Label"] = "com.apple.restored_update"
+    pl["ProgramArguments"] = ["/usr/local/bin/ygr_a10_installer"]
+    pl["RunAtLoad"] = True
+    pl["KeepAlive"] = True
+    pl["StandardOutPath"] = "/dev/console"
+    pl["StandardErrorPath"] = "/dev/console"
+    os.makedirs(os.path.dirname(dst_path), exist_ok=True)
+    with open(dst_path, "wb") as f:
+        plistlib.dump(pl, f)
+
 def _resolve_sdk() -> str:
     return subprocess.check_output(
         [sys.executable, os.path.join(V5_ROOT, "scripts", "prepare_ios_sdk.py"), V5_ROOT], text=True
@@ -72,20 +110,13 @@ def _build_installer_ramdisk_linux(apple_dmg: str, hfsplus_bin: str, bins_to_sta
 
         ru_rel = "System/Library/LaunchDaemons/com.apple.restored_update.plist"
         ru_tmp = os.path.join(td, "com.apple.restored_update.plist")
-        if hfs("extract", ru_rel, ru_tmp, check=False).returncode == 0 and os.path.isfile(ru_tmp):
-            with open(ru_tmp, "rb") as f:
-                pl = plistlib.load(f)
-            pl["ProgramArguments"] = ["/usr/local/bin/ygr_a10_installer"]
-            pl["RunAtLoad"] = True
-            pl["KeepAlive"] = True
-            pl["StandardOutPath"] = "/dev/console"
-            pl["StandardErrorPath"] = "/dev/console"
-            with open(ru_tmp, "wb") as f:
-                plistlib.dump(pl, f)
-            hfs("rm", ru_rel, check=False)
-            hfs("add", ru_tmp, ru_rel)
-            hfs("chmod", "0644", ru_rel)
-            hfs("chown", "0:0", ru_rel)
+        ru_orig = os.path.join(td, "com.apple.restored_update.orig.plist")
+        ext_ok = hfs("extract", ru_rel, ru_orig, check=False).returncode == 0 and os.path.isfile(ru_orig) and os.path.getsize(ru_orig) > 0
+        _write_restored_update_plist(ru_tmp, ru_orig if ext_ok else None)
+        hfs("rm", ru_rel, check=False)
+        hfs("add", ru_tmp, ru_rel)
+        hfs("chmod", "0644", ru_rel)
+        hfs("chown", "0:0", ru_rel)
     else:
         stage = os.path.join(td, "stage")
         os.makedirs(stage, exist_ok=True)
@@ -123,17 +154,8 @@ def _build_installer_ramdisk_linux(apple_dmg: str, hfsplus_bin: str, bins_to_sta
             os.makedirs(os.path.join(stage, mdir), exist_ok=True)
 
         ru_plist = os.path.join(stage, "System", "Library", "LaunchDaemons", "com.apple.restored_update.plist")
-        if os.path.exists(ru_plist):
-            with open(ru_plist, "rb") as f:
-                pl = plistlib.load(f)
-            pl["ProgramArguments"] = ["/usr/local/bin/ygr_a10_installer"]
-            pl["RunAtLoad"] = True
-            pl["KeepAlive"] = True
-            pl["StandardOutPath"] = "/dev/console"
-            pl["StandardErrorPath"] = "/dev/console"
-            with open(ru_plist, "wb") as f:
-                plistlib.dump(pl, f)
-            os.chmod(ru_plist, 0o644)
+        _write_restored_update_plist(ru_plist, ru_plist if os.path.isfile(ru_plist) else None)
+        os.chmod(ru_plist, 0o644)
 
         mp_dst = os.path.join(stage, "private", "etc", "master.passwd")
         if os.path.isfile(mp_dst):
@@ -185,6 +207,14 @@ def _build_installer_ramdisk_linux(apple_dmg: str, hfsplus_bin: str, bins_to_sta
 
     with open(work_dmg, "rb") as f:
         assert f.read(4) == b"\x00\x00\x00\x00", "HFSX boot block non-zero!"
+
+    ru_verify = os.path.join(td, "verify_ru.plist")
+    if hfs("extract", "System/Library/LaunchDaemons/com.apple.restored_update.plist", ru_verify, check=False).returncode != 0 or not os.path.isfile(ru_verify):
+        raise RuntimeError("Ramdisk verification failed: com.apple.restored_update.plist unreadable after build")
+    with open(ru_verify, "rb") as vf:
+        vpl = plistlib.load(vf)
+    if vpl.get("ProgramArguments") != ["/usr/local/bin/ygr_a10_installer"]:
+        raise RuntimeError(f"Ramdisk verification failed: unexpected ProgramArguments {vpl.get('ProgramArguments')!r}")
 
     os.makedirs(os.path.dirname(os.path.abspath(out_dmg)), exist_ok=True)
     shutil.move(work_dmg, out_dmg)
@@ -298,17 +328,8 @@ def build_installer_ramdisk(rd_im4p: str, img4_bin: str, hfsplus_bin: str, out_d
             os.makedirs(os.path.join(stage, mdir), exist_ok=True)
 
         ru_plist = os.path.join(stage, "System", "Library", "LaunchDaemons", "com.apple.restored_update.plist")
-        if os.path.exists(ru_plist):
-            with open(ru_plist, "rb") as f:
-                pl = plistlib.load(f)
-            pl["ProgramArguments"] = ["/usr/local/bin/ygr_a10_installer"]
-            pl["RunAtLoad"] = True
-            pl["KeepAlive"] = True
-            pl["StandardOutPath"] = "/dev/console"
-            pl["StandardErrorPath"] = "/dev/console"
-            with open(ru_plist, "wb") as f:
-                plistlib.dump(pl, f)
-            os.chmod(ru_plist, 0o644)
+        _write_restored_update_plist(ru_plist, ru_plist if os.path.isfile(ru_plist) else None)
+        os.chmod(ru_plist, 0o644)
 
         tmp_dmg = os.path.join(td, "ygr_inst.dmg")
         used_kb = build_hfsx(stage, tmp_dmg, 270)

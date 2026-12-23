@@ -55,7 +55,21 @@ def _log_raw(text: str) -> None:
 
 def _run_quiet(cmd: list[str], timeout: float | None = None, check: bool = False) -> subprocess.CompletedProcess:
     _log_raw(f"$ {' '.join(cmd)}")
-    r = subprocess.run(cmd, env=_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=timeout)
+    try:
+        r = subprocess.run(cmd, env=_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raw_out = exc.stdout or ""
+        if isinstance(raw_out, bytes):
+            raw_out = raw_out.decode("utf-8", errors="replace")
+        if raw_out:
+            _log_raw(raw_out)
+        _log_raw(f"[timeout after {timeout}s]")
+        if check:
+            tail = "\n".join(raw_out.splitlines()[-12:]) if raw_out else ""
+            raise RuntimeError(
+                f"Step timed out after {int(timeout or 0)}s (replug USB-A cable, check udev permissions, or re-enter DFU). Log: {BOOT_LOG_PATH}\n{tail}"
+            )
+        return subprocess.CompletedProcess(cmd, 124, stdout=raw_out, stderr="")
     if r.stdout:
         _log_raw(r.stdout)
     if check and r.returncode != 0:
@@ -346,9 +360,8 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                     print(f"  [!] Device exited DFU ({info.get('MODE', '?')}) — retrying...", flush=True)
                     continue
                 print("  [2/5] Uploading patched LLB & waiting for stage-2 DFU...", flush=True)
-                try:
-                    _run_quiet([IRECOVERY, "-f", llb_img4], timeout=25)
-                except subprocess.TimeoutExpired:
+                r_llb = _run_quiet([IRECOVERY, "-f", llb_img4], timeout=25)
+                if r_llb.returncode == 124:
                     _log_raw("irecovery -f timed out after 25s")
                 print("        (If Apple logo appears, unplug & replug Lightning cable for 1s)", flush=True)
                 time.sleep(0.6)
@@ -422,7 +435,7 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
             elif has_bootlogo:
                 pongo.cmd("bootlogo")
             pongo.cmd("bootx", wait=False)
-            print("[+] Stage 1 bootstrap ramdisk booted! Waiting for USB stream...", flush=True)
+            print("[*] Stage 1 bootstrap ramdisk handoff sent. Waiting for USB stream...", flush=True)
             return
 
         print("  [4/5] Loading yigitzra1n boot logo, SEP firmware, kernel patches & overlay...", flush=True)

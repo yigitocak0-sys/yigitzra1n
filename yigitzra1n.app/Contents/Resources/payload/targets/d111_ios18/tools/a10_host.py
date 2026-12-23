@@ -46,11 +46,17 @@ def host_bin_dirs() -> list[str]:
     ]
 
 def find_host_bin(name: str) -> str:
+    def _blocked_snap(path: str) -> bool:
+        return name == "ipsw" and (path.startswith("/snap/") or "/snap/" in path or "/var/lib/snapd/" in path)
+
     for d in host_bin_dirs():
         p = os.path.join(d, name)
-        if os.path.isfile(p) and os.access(p, os.X_OK):
+        if os.path.isfile(p) and os.access(p, os.X_OK) and not _blocked_snap(p):
             return p
-    return shutil.which(name) or ""
+    found = shutil.which(name) or ""
+    if found and _blocked_snap(found):
+        return ""
+    return found
 
 def work_tmp_root() -> str:
     d = os.environ.get("YIGITZRA1N_TMPDIR") or os.path.join(V5_ROOT, "build", ".tmp")

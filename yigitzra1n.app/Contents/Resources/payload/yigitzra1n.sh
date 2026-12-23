@@ -97,7 +97,7 @@ ensure_desktop_gui_installed() {
     local dst_app="$app_sup/yigitzra1n.app"
     local sig_file="$app_sup/.gui_app_sig"
     local bin_sz=""
-    bin_sz="$(stat -f '%z:%m' "$src_app/Contents/MacOS/yigitzra1n" "$src_app/Contents/Info.plist" "$ROOT_DIR/yigitzra1n.sh" "$ROOT_DIR/gui/ui/app.js" "$ROOT_DIR/gui/ui/index.html" "$ROOT_DIR/gui/ui/style.css" "$ROOT_DIR/scripts/gui_bridge.py" 2>/dev/null | tr '\n' '|' || echo 0)"
+    bin_sz="$(stat -f '%z:%m' "$src_app/Contents/MacOS/yigitzra1n" "$src_app/Contents/Info.plist" "$ROOT_DIR/yigitzra1n.sh" "$ROOT_DIR/gui/ui/app.js" "$ROOT_DIR/gui/ui/index.html" "$ROOT_DIR/gui/ui/style.css" "$ROOT_DIR/scripts/gui_bridge.py" "$ROOT_DIR/targets/d111_ios18/tools/build_installer_ramdisk.py" "$ROOT_DIR/targets/d111_ios18/tools/a10_pipeline.py" "$ROOT_DIR/targets/d111_ios18/tools/a10_boot.py" "$ROOT_DIR/targets/d111_ios18/tools/a10_host.py" "$ROOT_DIR/targets/d111_ios18/tools/ygr_a10_install.py" 2>/dev/null | tr '\n' '|' || echo 0)"
     local want_sig="${cur_ver}:${bin_sz}"
     local have_sig=""
     [[ -f "$sig_file" ]] && have_sig="$(cat "$sig_file" 2>/dev/null || true)"
@@ -203,7 +203,7 @@ ensure_desktop_gui_installed() {
     local dst_bin="$share_dir/yigitzra1n-gui"
     local sig_file="$share_dir/.gui_app_sig"
     local bin_sz=""
-    bin_sz="$(stat -c '%s:%Y' "$src_bin" "$ROOT_DIR/yigitzra1n.sh" "$ROOT_DIR/gui/ui/app.js" 2>/dev/null | tr '\n' '|' || echo 0)"
+    bin_sz="$(stat -c '%s:%Y' "$src_bin" "$ROOT_DIR/yigitzra1n.sh" "$ROOT_DIR/gui/ui/app.js" "$ROOT_DIR/gui/ui/index.html" "$ROOT_DIR/gui/ui/style.css" "$ROOT_DIR/scripts/gui_bridge.py" "$ROOT_DIR/targets/d111_ios18/tools/build_installer_ramdisk.py" "$ROOT_DIR/targets/d111_ios18/tools/a10_pipeline.py" "$ROOT_DIR/targets/d111_ios18/tools/a10_boot.py" "$ROOT_DIR/targets/d111_ios18/tools/a10_host.py" "$ROOT_DIR/targets/d111_ios18/tools/ygr_a10_install.py" 2>/dev/null | tr '\n' '|' || echo 0)"
     local want_sig="${cur_ver}:${bin_sz}"
     local have_sig=""
     [[ -f "$sig_file" ]] && have_sig="$(cat "$sig_file" 2>/dev/null || true)"
@@ -858,14 +858,22 @@ is_dfu_mode() {
 
 maybe_enter_recovery_from_ios() {
   local id_bin="" er_bin=""
-  for c in /opt/homebrew/bin/idevice_id /usr/local/bin/idevice_id /usr/bin/idevice_id "$ROOT_DIR/tools/host_bin/macos-universal/idevice_id"; do
+  local -a id_cands=(/opt/homebrew/bin/idevice_id /usr/local/bin/idevice_id /usr/bin/idevice_id)
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    id_cands+=("$ROOT_DIR/tools/host_bin/macos-universal/idevice_id")
+  fi
+  for c in "${id_cands[@]}"; do
     [[ -x "$c" ]] && { id_bin="$c"; break; }
   done
   [[ -n "$id_bin" ]] || id_bin="$(command -v idevice_id 2>/dev/null || true)"
   [[ -n "$id_bin" ]] || return 0
 
   local -a er_cands=()
-  for c in /opt/homebrew/bin/ideviceenterrecovery /usr/local/bin/ideviceenterrecovery /usr/bin/ideviceenterrecovery "$ROOT_DIR/tools/host_bin/macos-universal/ideviceenterrecovery"; do
+  local -a er_probe=(/opt/homebrew/bin/ideviceenterrecovery /usr/local/bin/ideviceenterrecovery /usr/bin/ideviceenterrecovery)
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    er_probe+=("$ROOT_DIR/tools/host_bin/macos-universal/ideviceenterrecovery")
+  fi
+  for c in "${er_probe[@]}"; do
     [[ -x "$c" ]] && er_cands+=("$c")
   done
   if [[ ${#er_cands[@]} -eq 0 ]]; then
