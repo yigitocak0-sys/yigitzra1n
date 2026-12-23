@@ -117,7 +117,7 @@ def sync_preboot_tar(boot_dir: str) -> None:
 
 def print_banner(title: str) -> None:
     ver_p = os.path.join(V5_ROOT, "VERSION")
-    ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.1.3"
+    ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.1.4"
     print("")
     print("======================================================================")
     print(f"  yigitzra1n v{ver} :: {title}")
@@ -939,7 +939,7 @@ def _ensure_valid_ramdisk(rd_dmg: str, rd_im4p: str, hfsplus: str, target_ios: s
                 except Exception:
                     plist_ok = False
             if plist_ok:
-                req_bins = ["usr/local/bin/ygr_a10_installer", "usr/local/bin/.ygr_rd_v2"] + (["usr/local/bin/ygr_apfs_split"] if include_split else [])
+                req_bins = ["usr/local/bin/ygr_a10_installer", "usr/local/bin/.ygr_rd_v3"] + (["usr/local/bin/ygr_apfs_split"] if include_split else [])
                 bins_ok = True
                 for rb in req_bins:
                     rb_chk = subprocess.run([hfsplus, rd_dmg, "ls", rb], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

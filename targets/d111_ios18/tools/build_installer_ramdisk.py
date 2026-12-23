@@ -45,6 +45,8 @@ def _write_restored_update_plist(dst_path: str, existing_path: str | None = None
                 pl = loaded
         except Exception:
             pass
+    pl.pop("Program", None)
+    pl.pop("Disabled", None)
     pl["Label"] = "com.apple.restored_update"
     pl["ProgramArguments"] = ["/usr/local/bin/ygr_a10_installer"]
     pl["RunAtLoad"] = True
@@ -94,12 +96,12 @@ def _build_installer_ramdisk_linux(apple_dmg: str, hfsplus_bin: str, bins_to_sta
             hfs("add", src, dst)
             hfs("chmod", "0755", dst)
             hfs("chown", "0:0", dst)
-        v2_mark = os.path.join(td, ".ygr_rd_v2")
-        open(v2_mark, "w", encoding="utf-8").write("v2\n")
-        hfs("rm", "usr/local/bin/.ygr_rd_v2", check=False)
-        hfs("add", v2_mark, "usr/local/bin/.ygr_rd_v2")
-        hfs("chmod", "0644", "usr/local/bin/.ygr_rd_v2")
-        hfs("chown", "0:0", "usr/local/bin/.ygr_rd_v2")
+        v3_mark = os.path.join(td, ".ygr_rd_v3")
+        open(v3_mark, "w", encoding="utf-8").write("v3\n")
+        hfs("rm", "usr/local/bin/.ygr_rd_v3", check=False)
+        hfs("add", v3_mark, "usr/local/bin/.ygr_rd_v3")
+        hfs("chmod", "0644", "usr/local/bin/.ygr_rd_v3")
+        hfs("chown", "0:0", "usr/local/bin/.ygr_rd_v3")
 
         for d in ("cores", "cores/usr", "cores/usr/lib", "mnt1", "mnt2", "mnt5", "mnt6", "mnt7", "mnt8", "mnt9"):
             hfs("mkdir", d, check=False)
@@ -145,8 +147,8 @@ def _build_installer_ramdisk_linux(apple_dmg: str, hfsplus_bin: str, bins_to_sta
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copy2(src, dst)
             os.chmod(dst, 0o755)
-        with open(os.path.join(stage, "usr", "local", "bin", ".ygr_rd_v2"), "w", encoding="utf-8") as mf:
-            mf.write("v2\n")
+        with open(os.path.join(stage, "usr", "local", "bin", ".ygr_rd_v3"), "w", encoding="utf-8") as mf:
+            mf.write("v3\n")
 
         os.makedirs(os.path.join(stage, "cores", "usr", "lib"), exist_ok=True)
         for lp, target in [
@@ -221,8 +223,8 @@ def _build_installer_ramdisk_linux(apple_dmg: str, hfsplus_bin: str, bins_to_sta
         raise RuntimeError("Ramdisk verification failed: com.apple.restored_update.plist unreadable after build")
     with open(ru_verify, "rb") as vf:
         vpl = plistlib.load(vf)
-    if vpl.get("ProgramArguments") != ["/usr/local/bin/ygr_a10_installer"]:
-        raise RuntimeError(f"Ramdisk verification failed: unexpected ProgramArguments {vpl.get('ProgramArguments')!r}")
+    if vpl.get("ProgramArguments") != ["/usr/local/bin/ygr_a10_installer"] or "Program" in vpl or vpl.get("Disabled"):
+        raise RuntimeError(f"Ramdisk verification failed: invalid launchd plist {vpl!r}")
 
     os.makedirs(os.path.dirname(os.path.abspath(out_dmg)), exist_ok=True)
     shutil.move(work_dmg, out_dmg)
@@ -321,8 +323,8 @@ def build_installer_ramdisk(rd_im4p: str, img4_bin: str, hfsplus_bin: str, out_d
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copy2(src, dst)
             os.chmod(dst, 0o755)
-        with open(os.path.join(stage, "usr", "local", "bin", ".ygr_rd_v2"), "w", encoding="utf-8") as mf:
-            mf.write("v2\n")
+        with open(os.path.join(stage, "usr", "local", "bin", ".ygr_rd_v3"), "w", encoding="utf-8") as mf:
+            mf.write("v3\n")
 
         os.makedirs(os.path.join(stage, "cores", "usr", "lib"), exist_ok=True)
         for lp, target in [

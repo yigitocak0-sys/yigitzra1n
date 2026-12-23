@@ -5,18 +5,21 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 extern int reboot(int howto);
 
 #define YGR_PORT  41818
+#define YGR_LOCKDOWN_PORT 62078
 #define YGR_MAGIC 0x31524759u
 
 typedef const void *CFTypeRef;
@@ -70,6 +73,7 @@ static int write_all(int fd, const void *buf, size_t n) {
             if (errno == EINTR) continue;
             return -1;
         }
+        if (w == 0) return -1;
         p += (size_t)w;
         n -= (size_t)w;
     }
@@ -744,6 +748,7 @@ static void handle_client(int cfd) {
 static int open_listen_v4(uint16_t port) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return -1;
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
     int one = 1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
     struct sockaddr_in sin;
@@ -761,6 +766,7 @@ static int open_listen_v4(uint16_t port) {
 static int open_listen_v6(uint16_t port) {
     int fd = socket(AF_INET6, SOCK_STREAM, 0);
     if (fd < 0) return -1;
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
     int one = 1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
     setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &one, sizeof(one));
@@ -776,18 +782,63 @@ static int open_listen_v6(uint16_t port) {
     return fd;
 }
 
+static void handle_preflight_client(int cfd) {
+    int one = 1;
+#ifdef SO_NOSIGPIPE
+    setsockopt(cfd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
+    struct timeval tv = { 2, 0 };
+    setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+    static const char kReply[] =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+        "<plist version=\"1.0\">\n"
+        "<dict>\n"
+        "<key>Request</key><string>QueryType</string>\n"
+        "<key>Type</key><string>com.apple.mobile.restored</string>\n"
+        "</dict>\n"
+        "</plist>\n";
+
+    for (int reqs = 0; reqs < 4; reqs++) {
+        uint32_t net_len = 0;
+        if (read_all(cfd, &net_len, sizeof(net_len)) != 0) break;
+        uint32_t plen = ntohl(net_len);
+        if (plen == 0 || plen > 65536) break;
+        char *req_buf = (char *)malloc((size_t)plen + 1);
+        if (!req_buf) break;
+        if (read_all(cfd, req_buf, plen) != 0) {
+            free(req_buf);
+            return;
+        }
+        req_buf[plen] = '\0';
+        int is_query_type = (strstr(req_buf, "QueryType") != NULL);
+        free(req_buf);
+        if (!is_query_type) break;
+        uint32_t rlen = (uint32_t)(sizeof(kReply) - 1);
+        uint32_t net_rlen = htonl(rlen);
+        if (write_all(cfd, &net_rlen, sizeof(net_rlen)) != 0) break;
+        if (write_all(cfd, kReply, rlen) != 0) break;
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "noop")) return 0;
+    signal(SIGPIPE, SIG_IGN);
 
     for (int i = 0; i < 120 && access("/dev/disk1s1", F_OK) != 0 && access("/dev/disk0s1s1", F_OK) != 0; i++) {
         sleep(1);
     }
 
     int sfd4 = -1, sfd6 = -1;
+    int lfd4 = -1, lfd6 = -1;
     for (int tries = 0; tries < 20; tries++) {
         if (sfd4 < 0) sfd4 = open_listen_v4(YGR_PORT);
         if (sfd6 < 0) sfd6 = open_listen_v6(YGR_PORT);
-        if (sfd4 >= 0 || sfd6 >= 0) break;
+        if (lfd4 < 0) lfd4 = open_listen_v4(YGR_LOCKDOWN_PORT);
+        if (lfd6 < 0) lfd6 = open_listen_v6(YGR_LOCKDOWN_PORT);
+        if ((sfd4 >= 0 || sfd6 >= 0) && (lfd4 >= 0 || lfd6 >= 0)) break;
         usleep(250000);
     }
     if (sfd4 < 0 && sfd6 < 0) {
@@ -800,24 +851,44 @@ int main(int argc, char **argv) {
         fprintf(stderr, "[ygr_a10_installer] USB mux init failed; exiting so launchd retries\n");
         if (sfd4 >= 0) close(sfd4);
         if (sfd6 >= 0) close(sfd6);
+        if (lfd4 >= 0) close(lfd4);
+        if (lfd6 >= 0) close(lfd6);
         sleep(2);
         return 10;
     }
 
-    fprintf(stderr, "[ygr_a10_installer] YGR1 native USB installer listening on :%d (v4=%d v6=%d)\n", YGR_PORT, sfd4 >= 0, sfd6 >= 0);
-    struct pollfd pfds[2];
+    fprintf(stderr, "[ygr_a10_installer] YGR1 native USB installer listening on :%d (v4=%d v6=%d) + preflight :%d (v4=%d v6=%d)\n",
+            YGR_PORT, sfd4 >= 0, sfd6 >= 0, YGR_LOCKDOWN_PORT, lfd4 >= 0, lfd6 >= 0);
+    struct pollfd pfds[4];
+    int is_lockdown[4];
     int nfds = 0;
-    if (sfd4 >= 0) { pfds[nfds].fd = sfd4; pfds[nfds].events = POLLIN; nfds++; }
-    if (sfd6 >= 0) { pfds[nfds].fd = sfd6; pfds[nfds].events = POLLIN; nfds++; }
+    if (sfd4 >= 0) { pfds[nfds].fd = sfd4; pfds[nfds].events = POLLIN; is_lockdown[nfds] = 0; nfds++; }
+    if (sfd6 >= 0) { pfds[nfds].fd = sfd6; pfds[nfds].events = POLLIN; is_lockdown[nfds] = 0; nfds++; }
+    if (lfd4 >= 0) { pfds[nfds].fd = lfd4; pfds[nfds].events = POLLIN; is_lockdown[nfds] = 1; nfds++; }
+    if (lfd6 >= 0) { pfds[nfds].fd = lfd6; pfds[nfds].events = POLLIN; is_lockdown[nfds] = 1; nfds++; }
 
     for (;;) {
         int pr = poll(pfds, nfds, 5000);
-        if (pr <= 0) continue;
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            usleep(100000);
+            continue;
+        }
+        if (pr == 0) continue;
         for (int i = 0; i < nfds; i++) {
             if (!(pfds[i].revents & POLLIN)) continue;
             int cfd = accept(pfds[i].fd, NULL, NULL);
             if (cfd < 0) continue;
-            handle_client(cfd);
+            fcntl(cfd, F_SETFD, FD_CLOEXEC);
+#ifdef SO_NOSIGPIPE
+            int one = 1;
+            setsockopt(cfd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
+            if (is_lockdown[i]) {
+                handle_preflight_client(cfd);
+            } else {
+                handle_client(cfd);
+            }
             close(cfd);
         }
     }
