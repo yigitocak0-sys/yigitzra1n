@@ -4,6 +4,7 @@ import argparse
 import ctypes
 import ctypes.util
 import os
+import select
 import struct
 import subprocess
 import sys
@@ -76,6 +77,101 @@ def _run_quiet(cmd: list[str], timeout: float | None = None, check: bool = False
         tail = "\n".join(r.stdout.splitlines()[-12:]) if r.stdout else ""
         raise RuntimeError(f"Step failed (rc={r.returncode}). Log: {BOOT_LOG_PATH}\n{tail}")
     return r
+
+def _run_palera1n(cmd: list[str], timeout: float = 90.0, check: bool = False) -> tuple[subprocess.CompletedProcess, bool]:
+    _log_raw(f"$ {' '.join(cmd)}")
+    proc = subprocess.Popen(
+        cmd,
+        env=_env(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        bufsize=0,
+    )
+    fd = proc.stdout.fileno() if proc.stdout else -1
+    chunks: list[str] = []
+    pending = ""
+    start_t = time.monotonic()
+    checkmate_t: float | None = None
+    reminded = False
+    exploit_timeout = False
+
+    def _inspect_line(ln: str) -> None:
+        nonlocal checkmate_t, exploit_timeout
+        _log_raw(ln)
+        if "Checkmate!" in ln and checkmate_t is None:
+            checkmate_t = time.monotonic()
+        if "status_exploit_timeout_error" in ln or "Timed out waiting for download mode" in ln:
+            exploit_timeout = True
+
+    try:
+        while True:
+            elapsed = time.monotonic() - start_t
+            if elapsed >= timeout:
+                proc.kill()
+                _log_raw(f"[timeout after {timeout}s]")
+                raw_out = "".join(chunks)
+                if check:
+                    tail = "\n".join(raw_out.splitlines()[-12:]) if raw_out else ""
+                    raise RuntimeError(
+                        f"Step timed out after {int(timeout)}s (unplug & replug USB-A Lightning cable, check udev permissions, or re-enter DFU). Log: {BOOT_LOG_PATH}\n{tail}"
+                    )
+                return subprocess.CompletedProcess(cmd, 124, stdout=raw_out, stderr=""), exploit_timeout
+
+            if checkmate_t is not None and not reminded and (time.monotonic() - checkmate_t) >= 6.0 and not is_pongo_connected():
+                print("        [*] Still waiting for PongoOS — briefly unplug & replug Lightning cable now (use USB-A if on USB-C).", flush=True)
+                reminded = True
+
+            ready, _, _ = select.select([fd], [], [], 0.25) if fd >= 0 else ([], [], [])
+            if ready:
+                data = os.read(fd, 4096)
+                if data:
+                    text = data.decode("utf-8", errors="replace")
+                    chunks.append(text)
+                    pending += text
+                    while "\n" in pending:
+                        ln, pending = pending.split("\n", 1)
+                        _inspect_line(ln)
+                    if exploit_timeout:
+                        proc.kill()
+                        break
+                elif proc.poll() is not None:
+                    break
+            elif proc.poll() is not None:
+                if fd >= 0:
+                    while True:
+                        r2, _, _ = select.select([fd], [], [], 0)
+                        if not r2:
+                            break
+                        data = os.read(fd, 4096)
+                        if not data:
+                            break
+                        text = data.decode("utf-8", errors="replace")
+                        chunks.append(text)
+                        pending += text
+                break
+        if pending.strip():
+            _inspect_line(pending)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        try:
+            proc.wait(timeout=3.0)
+        except Exception:
+            pass
+        if proc.stdout:
+            try:
+                proc.stdout.close()
+            except Exception:
+                pass
+    raw_out = "".join(chunks)
+    rc = proc.returncode if proc.returncode is not None else 1
+    if exploit_timeout:
+        print("  [!] Exploit timed out waiting for download mode — unplug & replug Lightning cable (use a USB-A cable/port) and re-enter DFU.", flush=True)
+        return subprocess.CompletedProcess(cmd, 125, stdout=raw_out, stderr=""), True
+    if check and rc != 0:
+        tail = "\n".join(raw_out.splitlines()[-12:]) if raw_out else ""
+        raise RuntimeError(f"Step failed (rc={rc}). Log: {BOOT_LOG_PATH}\n{tail}")
+    return subprocess.CompletedProcess(cmd, rc, stdout=raw_out, stderr=""), False
 
 def _env():
     e = a10_host.tool_env()
@@ -341,11 +437,27 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
     if is_pongo_connected():
         print("  [1/5] Boot stage USB already active — continuing...", flush=True)
     elif direct_pongo:
-        wait_for_dfu(expected_ecid=expected_ecid, board=board)
         use_rd = rd_dmg or PALERA1N_RD
-        print("  [1/3] Starting stock-15.8.8 PongoOS + native KPF directly from DFU...", flush=True)
-        print("        (If stuck >5s on Apple logo, briefly unplug & replug Lightning cable)", flush=True)
-        _run_quiet([PALERA1N, "-l", "-P", "-r", use_rd], timeout=120, check=True)
+        last_res = None
+        for s1_try in range(1, 4):
+            wait_for_dfu(expected_ecid=expected_ecid, board=board)
+            print(f"  [1/3] Starting stock-15.8.8 PongoOS + native KPF directly from DFU{'' if s1_try == 1 else f' (attempt {s1_try}/3)'}...", flush=True)
+            print("        (If stuck >5s on Apple logo or black screen, briefly unplug & replug Lightning cable; use USB-A)", flush=True)
+            last_res, exp_to = _run_palera1n([PALERA1N, "-l", "-P", "-r", use_rd], timeout=90, check=False)
+            p_deadline = time.time() + 5.0
+            while time.time() < p_deadline:
+                if is_pongo_connected():
+                    break
+                time.sleep(0.25)
+            if is_pongo_connected():
+                break
+            if s1_try < 3:
+                if not exp_to:
+                    print("  [!] PongoOS USB did not enumerate — unplug & replug Lightning cable (use USB-A) and re-enter DFU...", flush=True)
+                time.sleep(1.0)
+        else:
+            tail = "\n".join((last_res.stdout or "").splitlines()[-10:]) if last_res else ""
+            raise RuntimeError(f"Stage 1 PongoOS boot failed after 3 attempts (use a USB-A cable/port and re-enter DFU). Log: {BOOT_LOG_PATH}\n{tail}")
         time.sleep(1.0)
     else:
         pre_info = query_irecovery()
@@ -441,8 +553,8 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
             time.sleep(1.0)
             for p_try in range(1, 3):
                 print(f"  [3/5] Starting yigitzra1n A10 boot stage{'' if p_try == 1 else f' (retry {p_try}/2)'}...", flush=True)
-                print("        (If stuck >5s on Apple logo, briefly unplug & replug Lightning cable)", flush=True)
-                res = _run_quiet([PALERA1N, "-f", "-p", "-k", PONGO_BIN], timeout=90, check=False)
+                print("        (If stuck >5s on Apple logo or black screen, briefly unplug & replug Lightning cable; use USB-A)", flush=True)
+                res, exp_to = _run_palera1n([PALERA1N, "-f", "-p", "-k", PONGO_BIN], timeout=90, check=False)
                 p_deadline = time.time() + 6.0
                 while time.time() < p_deadline:
                     if is_pongo_connected():
@@ -451,7 +563,8 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                 if is_pongo_connected():
                     break
                 if p_try < 2:
-                    print("  [!] Boot stage USB did not enumerate (softboot glitch) — retrying...", flush=True)
+                    if not exp_to:
+                        print("  [!] Boot stage USB did not enumerate (softboot glitch) — retrying...", flush=True)
                     time.sleep(1.5)
                 else:
                     tail = "\n".join((res.stdout or "").splitlines()[-8:])
