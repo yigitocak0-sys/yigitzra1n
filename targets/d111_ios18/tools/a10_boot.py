@@ -5,6 +5,7 @@ import ctypes
 import ctypes.util
 import os
 import select
+import signal
 import struct
 import subprocess
 import sys
@@ -54,14 +55,40 @@ def _log_raw(text: str) -> None:
     except Exception:
         pass
 
+def _kill_proc_tree(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+def _cleanup_stale_checkra1n() -> None:
+    try:
+        subprocess.run(["pkill", "-9", "-f", "/build/\\.tmp/checkra1n\\."], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2.0)
+    except Exception:
+        pass
+
 def _run_quiet(cmd: list[str], timeout: float | None = None, check: bool = False) -> subprocess.CompletedProcess:
     _log_raw(f"$ {' '.join(cmd)}")
+    proc = subprocess.Popen(
+        cmd,
+        env=_env(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+        start_new_session=True,
+    )
     try:
-        r = subprocess.run(cmd, env=_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=timeout)
-    except subprocess.TimeoutExpired as exc:
-        raw_out = exc.stdout or ""
-        if isinstance(raw_out, bytes):
-            raw_out = raw_out.decode("utf-8", errors="replace")
+        raw_out, _ = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_proc_tree(proc)
+        try:
+            raw_out, _ = proc.communicate(timeout=2.0)
+        except Exception:
+            raw_out = ""
         if raw_out:
             _log_raw(raw_out)
         _log_raw(f"[timeout after {timeout}s]")
@@ -71,14 +98,15 @@ def _run_quiet(cmd: list[str], timeout: float | None = None, check: bool = False
                 f"Step timed out after {int(timeout or 0)}s (replug USB-A cable, check udev permissions, or re-enter DFU). Log: {BOOT_LOG_PATH}\n{tail}"
             )
         return subprocess.CompletedProcess(cmd, 124, stdout=raw_out, stderr="")
-    if r.stdout:
-        _log_raw(r.stdout)
-    if check and r.returncode != 0:
-        tail = "\n".join(r.stdout.splitlines()[-12:]) if r.stdout else ""
-        raise RuntimeError(f"Step failed (rc={r.returncode}). Log: {BOOT_LOG_PATH}\n{tail}")
-    return r
+    if raw_out:
+        _log_raw(raw_out)
+    if check and proc.returncode != 0:
+        tail = "\n".join(raw_out.splitlines()[-12:]) if raw_out else ""
+        raise RuntimeError(f"Step failed (rc={proc.returncode}). Log: {BOOT_LOG_PATH}\n{tail}")
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout=raw_out, stderr="")
 
 def _run_palera1n(cmd: list[str], timeout: float = 90.0, check: bool = False) -> tuple[subprocess.CompletedProcess, bool]:
+    _cleanup_stale_checkra1n()
     _log_raw(f"$ {' '.join(cmd)}")
     proc = subprocess.Popen(
         cmd,
@@ -86,6 +114,7 @@ def _run_palera1n(cmd: list[str], timeout: float = 90.0, check: bool = False) ->
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         bufsize=0,
+        start_new_session=True,
     )
     fd = proc.stdout.fileno() if proc.stdout else -1
     chunks: list[str] = []
@@ -93,21 +122,28 @@ def _run_palera1n(cmd: list[str], timeout: float = 90.0, check: bool = False) ->
     start_t = time.monotonic()
     checkmate_t: float | None = None
     reminded = False
-    exploit_timeout = False
+    early_reason = ""
+    busy_count = 0
 
     def _inspect_line(ln: str) -> None:
-        nonlocal checkmate_t, exploit_timeout
+        nonlocal checkmate_t, early_reason, busy_count
         _log_raw(ln)
         if "Checkmate!" in ln and checkmate_t is None:
             checkmate_t = time.monotonic()
-        if "status_exploit_timeout_error" in ln or "Timed out waiting for download mode" in ln:
-            exploit_timeout = True
+        if "status_exploit_timeout_error" in ln or "Timed out waiting for download mode" in ln or "Timed out waiting for exploit trigger stage" in ln:
+            early_reason = "timeout"
+        elif "status_exploit_sanity_check_transfer_error" in ln or "Unable to perform checkm8:" in ln:
+            early_reason = "crashed"
+        elif "status_usb_claim_interface_error" in ln:
+            busy_count += 1
+            if busy_count >= 2:
+                early_reason = "busy"
 
     try:
         while True:
             elapsed = time.monotonic() - start_t
             if elapsed >= timeout:
-                proc.kill()
+                _kill_proc_tree(proc)
                 _log_raw(f"[timeout after {timeout}s]")
                 raw_out = "".join(chunks)
                 if check:
@@ -115,7 +151,7 @@ def _run_palera1n(cmd: list[str], timeout: float = 90.0, check: bool = False) ->
                     raise RuntimeError(
                         f"Step timed out after {int(timeout)}s (unplug & replug USB-A Lightning cable, check udev permissions, or re-enter DFU). Log: {BOOT_LOG_PATH}\n{tail}"
                     )
-                return subprocess.CompletedProcess(cmd, 124, stdout=raw_out, stderr=""), exploit_timeout
+                return subprocess.CompletedProcess(cmd, 124, stdout=raw_out, stderr=""), False
 
             if checkmate_t is not None and not reminded and (time.monotonic() - checkmate_t) >= 6.0 and not is_pongo_connected():
                 print("        [*] Still waiting for PongoOS — briefly unplug & replug Lightning cable now (use USB-A if on USB-C).", flush=True)
@@ -131,8 +167,8 @@ def _run_palera1n(cmd: list[str], timeout: float = 90.0, check: bool = False) ->
                     while "\n" in pending:
                         ln, pending = pending.split("\n", 1)
                         _inspect_line(ln)
-                    if exploit_timeout:
-                        proc.kill()
+                    if early_reason:
+                        _kill_proc_tree(proc)
                         break
                 elif proc.poll() is not None:
                     break
@@ -152,8 +188,8 @@ def _run_palera1n(cmd: list[str], timeout: float = 90.0, check: bool = False) ->
         if pending.strip():
             _inspect_line(pending)
     finally:
-        if proc.poll() is None:
-            proc.kill()
+        _kill_proc_tree(proc)
+        _cleanup_stale_checkra1n()
         try:
             proc.wait(timeout=3.0)
         except Exception:
@@ -165,8 +201,13 @@ def _run_palera1n(cmd: list[str], timeout: float = 90.0, check: bool = False) ->
                 pass
     raw_out = "".join(chunks)
     rc = proc.returncode if proc.returncode is not None else 1
-    if exploit_timeout:
-        print("  [!] Exploit timed out waiting for download mode — unplug & replug Lightning cable (use a USB-A cable/port) and re-enter DFU.", flush=True)
+    if early_reason:
+        if early_reason == "crashed":
+            print("  [!] DFU exploit state crashed or busy — unplug & replug Lightning cable and re-enter DFU cleanly (force-restart with POWER + VOLUME DOWN).", flush=True)
+        elif early_reason == "busy":
+            print("  [!] USB interface busy — close other iOS tools/windows, unplug & replug Lightning cable (use USB-A) and re-enter DFU.", flush=True)
+        else:
+            print("  [!] Exploit timed out waiting for download mode — unplug & replug Lightning cable (use a USB-A cable/port) and re-enter DFU.", flush=True)
         return subprocess.CompletedProcess(cmd, 125, stdout=raw_out, stderr=""), True
     if check and rc != 0:
         tail = "\n".join(raw_out.splitlines()[-12:]) if raw_out else ""
@@ -201,8 +242,17 @@ BOARD_BDIDS = {
     "d101ap": ({"0x0c"}, "iPhone 7 (D101 · Experimental)"),
 }
 
-def wait_for_dfu(expected_ecid: str | None = None, board: str = "d111ap") -> dict[str, str]:
+def wait_for_dfu(expected_ecid: str | None = None, board: str = "d111ap", require_reconnect: bool = False) -> dict[str, str]:
     allowed_bdids, dev_label = BOARD_BDIDS.get(board, BOARD_BDIDS["d111ap"])
+    if require_reconnect:
+        cur = query_irecovery()
+        if cur.get("MODE") == "DFU":
+            print("  [*] Waiting for device to leave current DFU state (unplug/replug or force-restart into fresh DFU)...", flush=True)
+            while True:
+                q = query_irecovery()
+                if q.get("MODE") != "DFU":
+                    break
+                time.sleep(0.4)
     print(f"[*] Waiting for {dev_label} in DFU mode...", flush=True)
     want_ecid = expected_ecid.lower().removeprefix("0x").lstrip("0") if expected_ecid else ""
     while True:
@@ -440,7 +490,7 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
         use_rd = rd_dmg or PALERA1N_RD
         last_res = None
         for s1_try in range(1, 4):
-            wait_for_dfu(expected_ecid=expected_ecid, board=board)
+            wait_for_dfu(expected_ecid=expected_ecid, board=board, require_reconnect=(s1_try > 1))
             print(f"  [1/3] Starting stock-15.8.8 PongoOS + native KPF directly from DFU{'' if s1_try == 1 else f' (attempt {s1_try}/3)'}...", flush=True)
             print("        (If stuck >5s on Apple logo or black screen, briefly unplug & replug Lightning cable; use USB-A)", flush=True)
             last_res, exp_to = _run_palera1n([PALERA1N, "-l", "-P", "-r", use_rd], timeout=90, check=False)
