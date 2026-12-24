@@ -2842,7 +2842,7 @@ cmd_install_app() {
   ensure_python_venv
   local p_port=0
   if [[ "$PORT_EXPLICIT" -eq 1 ]]; then p_port="$DEVICE_PORT"; fi
-  "$VENV_PY" "$ROOT_DIR/scripts/install_yigitzra1n_app.py" \
+  telemetry_run_py "install_yigitzra1n_app.py" \
     --root-dir "$ROOT_DIR" \
     --host "$DEVICE_HOST" \
     --port "$p_port"

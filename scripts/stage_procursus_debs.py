@@ -328,14 +328,25 @@ def upsert_dpkg_metadata(jb_root: Path, meta_list: list) -> None:
 
 def read_existing_entitlements(bin_path: Path):
     if platform.system() == "Darwin":
-        proc = subprocess.run(
+        for cmd in (
             ["codesign", "-d", "--entitlements", "-", "--xml", str(bin_path)],
-            capture_output=True,
-        )
+            ["codesign", "-d", "--entitlements", ":-", str(bin_path)],
+        ):
+            proc = subprocess.run(cmd, capture_output=True)
+            if proc.returncode == 0 and proc.stdout:
+                out = proc.stdout
+                if out.startswith(b"\xfa\xde\x71\x71") and len(out) > 8:
+                    out = out[8:]
+                xi = out.find(b"<?xml")
+                if xi >= 0:
+                    out = out[xi:]
+                out = out.strip(b"\x00 \t\r\n")
+                if b"<plist" in out:
+                    return out
     else:
         proc = subprocess.run([_ldid_bin(), "-e", str(bin_path)], capture_output=True)
-    if proc.returncode == 0 and proc.stdout and b"<plist" in proc.stdout:
-        return proc.stdout
+        if proc.returncode == 0 and proc.stdout and b"<plist" in proc.stdout:
+            return proc.stdout
 
     try:
         raw = bin_path.read_bytes()

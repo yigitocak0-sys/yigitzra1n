@@ -91,12 +91,47 @@ def find_otool() -> str:
     return shutil.which("otool") or find_tool("llvm-otool")
 
 
+def _extract_macho_entitlements_xml(binary_path: Path) -> bytes:
+    try:
+        raw = binary_path.read_bytes()
+    except OSError:
+        return b""
+    magic = b"\xfa\xde\x71\x71"
+    pos = len(raw)
+    while True:
+        idx = raw.rfind(magic, 0, pos)
+        if idx == -1:
+            return b""
+        if idx + 8 <= len(raw):
+            _, length = struct.unpack(">II", raw[idx : idx + 8])
+            if 16 <= length <= 1048576 and idx + length <= len(raw):
+                xml_bytes = raw[idx + 8 : idx + length].strip(b"\x00 \t\r\n")
+                if b"<plist" in xml_bytes:
+                    return xml_bytes
+        pos = idx
+
+
 def read_entitlements_xml(binary_path: Path) -> bytes:
     if not IS_LINUX:
-        return subprocess.check_output(
+        for cmd in (
             ["codesign", "-d", "--entitlements", "-", "--xml", str(binary_path)],
-            stderr=subprocess.DEVNULL,
-        )
+            ["codesign", "-d", "--entitlements", ":-", str(binary_path)],
+        ):
+            r = subprocess.run(cmd, capture_output=True)
+            if r.returncode == 0 and r.stdout:
+                out = r.stdout
+                if out.startswith(b"\xfa\xde\x71\x71") and len(out) > 8:
+                    out = out[8:]
+                xi = out.find(b"<?xml")
+                if xi >= 0:
+                    out = out[xi:]
+                out = out.strip(b"\x00 \t\r\n")
+                if b"<plist" in out:
+                    return out
+        fallback = _extract_macho_entitlements_xml(binary_path)
+        if fallback:
+            return fallback
+        raise RuntimeError(f"Could not extract XML entitlements from {binary_path}")
     ldid_bin = find_tool("ldid")
     r = subprocess.run([ldid_bin, "-e", str(binary_path)], capture_output=True)
     return r.stdout if r.returncode == 0 else b""

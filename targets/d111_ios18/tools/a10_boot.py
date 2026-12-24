@@ -517,6 +517,19 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
         ):
             print("  [1/5] Stage-2 DFU detected — skipping LLB upload.", flush=True)
         else:
+            last_reason = "unknown"
+            last_s1 = {}
+            last_llb = {}
+            last_llb_rc = None
+            last_llb_out = ""
+            def _short_info(d: dict) -> dict:
+                out = {}
+                for k in ("MODE", "CPID", "BDID", "SRTG", "IBFL"):
+                    if d.get(k):
+                        out[k] = d[k]
+                if d.get("NONC"):
+                    out["NONC"] = d["NONC"][:12]
+                return out
             for attempt in range(1, 4):
                 dfu_info = wait_for_dfu(expected_ecid=expected_ecid, board=board)
                 if (
@@ -549,16 +562,20 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                 if is_pongo_connected():
                     print("  [2/5] Boot stage USB active.", flush=True)
                     break
+                last_s1 = _short_info(info)
                 _log_raw(f"post-stage1: {info}")
                 if info.get("MODE") == "Recovery":
+                    last_reason = "post_stage1_recovery"
                     print("  [!] Device dropped to Recovery Mode — hold POWER + VOLUME DOWN to re-enter DFU.", flush=True)
                     _run_quiet([IRECOVERY, "-c", "reset"], timeout=10)
                     time.sleep(1.0)
                     continue
                 if info.get("MODE") != "DFU" or info.get("CPID", "").lower() != "0x8010":
+                    last_reason = f"post_stage1_bad_mode:{info.get('MODE', '?')}:{info.get('CPID', '?')}"
                     print(f"  [!] Device did not re-enumerate as A10 DFU ({info.get('MODE', '?')}, {info.get('CPID', '?')}) — retrying...", flush=True)
                     continue
                 if info.get("SRTG", "N/A") != "N/A" and info.get("NONC", "N/A") == "N/A":
+                    last_reason = "post_stage1_nonce_lost"
                     print("  [!] DFU handle lost nonce after boot chain prep — retrying...", flush=True)
                     continue
                 print("  [2/5] Uploading patched LLB & waiting for stage-2 DFU...", flush=True)
@@ -567,12 +584,15 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                 for llb_try in range(1, 7):
                     r_llb = _run_quiet([IRECOVERY, "-f", llb_img4], timeout=25)
                     out_txt = r_llb.stdout or ""
+                    last_llb_rc = r_llb.returncode
+                    last_llb_out = " ".join(out_txt.split())[-140:]
                     if r_llb.returncode == 0 and ("100.0%" in out_txt or "100%" in out_txt):
                         llb_sent = True
                         break
                     _log_raw(f"irecovery -f attempt {llb_try} incomplete (rc={r_llb.returncode}, has100={('100' in out_txt)}), retrying...")
                     time.sleep(0.8)
                 if not llb_sent:
+                    last_reason = "llb_upload_incomplete"
                     rc_disp = r_llb.returncode if r_llb is not None else -1
                     print(f"  [!] Patched LLB upload incomplete (rc={rc_disp}) — retrying...", flush=True)
                     continue
@@ -582,6 +602,7 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                 info = {}
                 got_ready = False
                 need_reset = False
+                saw_normal = False
                 id_bin = a10_host.find_host_bin("idevice_id")
                 deadline = time.time() + 22.0
                 while time.time() < deadline:
@@ -596,9 +617,11 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                         if time.time() - llb_done_t < 7.0:
                             time.sleep(0.35)
                             continue
+                        last_reason = "post_llb_stayed_securerom"
                         print("  [!] Device stayed in SecureROM DFU after LLB — retrying...", flush=True)
                         break
                     if info.get("MODE") == "Recovery":
+                        last_reason = "post_llb_recovery"
                         print("  [!] Device entered Recovery after LLB — resetting...", flush=True)
                         need_reset = True
                         break
@@ -606,19 +629,28 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                         try:
                             r_id = subprocess.run([id_bin, "-l"], capture_output=True, text=True, timeout=1.0)
                             if r_id.returncode == 0 and r_id.stdout.strip():
+                                last_reason = "post_llb_normal_ios"
+                                saw_normal = True
                                 print("  [!] Device booted to normal iOS after LLB — re-enter DFU to retry.", flush=True)
                                 break
                         except Exception:
                             pass
                     time.sleep(0.3)
+                last_llb = _short_info(info)
                 _log_raw(f"post-llb: {info}")
                 if got_ready:
                     break
+                if not saw_normal and not need_reset and last_reason != "post_llb_stayed_securerom":
+                    last_reason = "post_llb_timeout"
                 if need_reset:
                     _run_quiet([IRECOVERY, "-c", "reset"], timeout=10)
                     time.sleep(1.0)
             else:
-                raise RuntimeError(f"Failed to upload patched LLB after 3 attempts (log: {BOOT_LOG_PATH})")
+                raise RuntimeError(
+                    f"Failed to upload patched LLB after 3 attempts "
+                    f"(reason={last_reason}, stage1={last_s1}, llb_rc={last_llb_rc}, "
+                    f"llb_out={last_llb_out!r}, post_llb={last_llb}, log: {BOOT_LOG_PATH})"
+                )
 
         if not is_pongo_connected():
             time.sleep(1.0)

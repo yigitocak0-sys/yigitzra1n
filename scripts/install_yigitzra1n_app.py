@@ -197,13 +197,26 @@ def main() -> None:
                 sb_in.write_bytes(sb_raw)
                 inject_dylib(str(sb_in), "/usr/lib/libyigitzra1n_sb.dylib", str(sb_out), weak=True)
                 if os.uname().sysname == "Darwin":
-                    ent_r = subprocess.run(
+                    ent_bytes = b""
+                    for ecmd in (
                         ["codesign", "-d", "--entitlements", "-", "--xml", str(sb_in)],
-                        capture_output=True,
-                    )
+                        ["codesign", "-d", "--entitlements", ":-", str(sb_in)],
+                    ):
+                        ent_r = subprocess.run(ecmd, capture_output=True)
+                        if ent_r.returncode == 0 and ent_r.stdout:
+                            out = ent_r.stdout
+                            if out.startswith(b"\xfa\xde\x71\x71") and len(out) > 8:
+                                out = out[8:]
+                            xi = out.find(b"<?xml")
+                            if xi >= 0:
+                                out = out[xi:]
+                            out = out.strip(b"\x00 \t\r\n")
+                            if b"<plist" in out:
+                                ent_bytes = out
+                                break
                     cs_cmd = ["codesign", "-f", "-s", "-", "-i", "com.apple.springboard"]
-                    if ent_r.stdout.strip():
-                        sb_ent.write_bytes(ent_r.stdout)
+                    if ent_bytes:
+                        sb_ent.write_bytes(ent_bytes)
                         cs_cmd += ["--entitlements", str(sb_ent)]
                     cs_cmd.append(str(sb_out))
                     subprocess.run(cs_cmd, check=True)

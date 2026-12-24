@@ -413,7 +413,7 @@ def main():
                             retarget.retarget_binary(fp, f"com.apple.mobilephone.{rf}", sub_ent if sub_has_ent else None)
                     except Exception:
                         pass
-            macho_lc.resign(mp_dst_dir, "com.apple.mobilephone", mp_ent if has_ent else None)
+            macho_lc.resign(mp_dst_dir if a10_host.IS_MACOS else mp_bin, "com.apple.mobilephone", mp_ent if has_ent else None)
             print("  [+] Retargeted & signed /Applications/MobilePhone.app")
 
             fp_orig_dst = pull18("usr/sbin/fairplayd.A2")

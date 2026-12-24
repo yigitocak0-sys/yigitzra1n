@@ -158,9 +158,20 @@ def sign_macho(path: str, ident: str, ent_plist: str | None = None, der: bool = 
         cmd = [ldid, "-Cadhoc", f"-I{ident}", f"-S{ent_plist}" if has_ent else "-S", "-Hsha256", path]
         subprocess.check_call(cmd, env=tool_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if has_ent and der:
-        raw_signed = open(path, "rb").read()
-        if b"\xfa\xde\x71\x72" not in raw_signed:
-            raise RuntimeError(f"Signed Mach-O {path} is missing DER entitlements blob (0xfade7172)")
+        check_path = path
+        if os.path.isdir(check_path):
+            stem = os.path.splitext(os.path.basename(check_path.rstrip("/")))[0]
+            for cand in (
+                os.path.join(check_path, stem),
+                os.path.join(check_path, "Contents", "MacOS", stem),
+            ):
+                if os.path.isfile(cand):
+                    check_path = cand
+                    break
+        if os.path.isfile(check_path):
+            raw_signed = open(check_path, "rb").read()
+            if b"\xfa\xde\x71\x72" not in raw_signed:
+                raise RuntimeError(f"Signed Mach-O {check_path} is missing DER entitlements blob (0xfade7172)")
 
 def _extract_macho_xml_entitlements(bin_path: str) -> bytes:
     import struct
