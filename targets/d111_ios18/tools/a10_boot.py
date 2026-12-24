@@ -475,16 +475,17 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
         pass
 
     pongo_preloaded_stage1 = False
-    use_linux_yolo_stage1 = (
-        direct_pongo
-        and a10_host.IS_LINUX
+    can_linux_llb_fallback = (
+        a10_host.IS_LINUX
         and os.path.isfile(OPENRA1N)
         and os.path.isfile(PONGO_BIN)
         and bool(llb_img4 and os.path.isfile(llb_img4))
     )
+    run_llb_chain = not direct_pongo
     if is_pongo_connected():
         print("  [1/5] Boot stage USB already active — continuing...", flush=True)
-    elif direct_pongo and not use_linux_yolo_stage1:
+        run_llb_chain = False
+    elif direct_pongo:
         use_rd = rd_dmg or PALERA1N_RD
         last_res = None
         for s1_try in range(1, 4):
@@ -503,11 +504,15 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
             if s1_try < 3 and not exp_to:
                 print("  [!] PongoOS USB did not enumerate — retrying...", flush=True)
             time.sleep(1.5)
+        if pongo_preloaded_stage1:
+            time.sleep(1.0)
+        elif can_linux_llb_fallback:
+            print("  [!] Direct Stage 1 did not enter PongoOS — falling back to LLB boot chain...", flush=True)
+            run_llb_chain = True
         else:
             tail = "\n".join((last_res.stdout or "").splitlines()[-10:]) if last_res else ""
             raise RuntimeError(f"Stage 1 PongoOS boot failed after 3 attempts (try another USB port/cable and re-enter DFU). Log: {BOOT_LOG_PATH}\n{tail}")
-        time.sleep(1.0)
-    else:
+    if run_llb_chain and not is_pongo_connected():
         pre_info = query_irecovery()
         if (
             pre_info.get("MODE") == "DFU"
@@ -518,13 +523,14 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
             print("  [1/5] Stage-2 DFU detected — skipping LLB upload.", flush=True)
         else:
             last_reason = "unknown"
+            last_s1_rc = None
             last_s1 = {}
             last_llb = {}
             last_llb_rc = None
             last_llb_out = ""
             def _short_info(d: dict) -> dict:
                 out = {}
-                for k in ("MODE", "CPID", "BDID", "SRTG", "IBFL"):
+                for k in ("MODE", "CPID", "BDID", "SRTG", "IBFL", "PWND"):
                     if d.get(k):
                         out[k] = d[k]
                 if d.get("NONC"):
@@ -540,7 +546,8 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                     print("  [1/5] Stage-2 DFU ready.", flush=True)
                     break
                 print(f"  [1/5] Preparing A10 DFU boot chain (attempt {attempt}/3)...", flush=True)
-                _run_quiet([OPENRA1N, PONGO_BIN], timeout=45)
+                r_s1 = _run_quiet([OPENRA1N, PONGO_BIN], timeout=45)
+                last_s1_rc = r_s1.returncode
                 time.sleep(1.0)
                 info = {}
                 s1_deadline = time.time() + 12.0
@@ -648,7 +655,7 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
             else:
                 raise RuntimeError(
                     f"Failed to upload patched LLB after 3 attempts "
-                    f"(reason={last_reason}, stage1={last_s1}, llb_rc={last_llb_rc}, "
+                    f"(reason={last_reason}, s1_rc={last_s1_rc}, stage1={last_s1}, llb_rc={last_llb_rc}, "
                     f"llb_out={last_llb_out!r}, post_llb={last_llb}, log: {BOOT_LOG_PATH})"
                 )
 
