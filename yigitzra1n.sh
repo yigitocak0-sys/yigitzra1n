@@ -1813,8 +1813,8 @@ cmd_boot() {
   check_macos_host
   check_cli_tools
   ensure_python_venv
-  [[ -d "$BUILD_DIR/hybrid_ipsw" && -f "$BUILD_DIR/hybrid_ipsw/098-68805-067.dmg" && -f "$BUILD_DIR/bin/hw_init_probe.bin" ]] || {
-    echo "[ERROR] Build outputs missing (or incomplete hybrid_ipsw/098-68805-067.dmg). Run './yigitzra1n.sh prepare' first." >&2
+  [[ -d "$BUILD_DIR/hybrid_ipsw/Firmware/all_flash" && -f "$BUILD_DIR/kernelcache.release.n71.im4p" && -f "$BUILD_DIR/DeviceTree.n71map.im4p" && -f "$BUILD_DIR/bin/hw_init_probe.bin" ]] || {
+    echo "[ERROR] Build outputs missing (need hybrid_ipsw/Firmware/all_flash, kernelcache.release.n71.im4p, DeviceTree.n71map.im4p, bin/hw_init_probe.bin). Run './yigitzra1n.sh prepare' first." >&2
     exit 1
   }
   ensure_patched_engine
@@ -2993,15 +2993,15 @@ for extra in (["-s"], []):
       return 0
     fi
   fi
-  if [[ -f "$ROOT_DIR/build/d111_ios18/ygr_overlay_d111.tar" && ! -f "$ROOT_DIR/build/hybrid_ipsw/098-68805-067.dmg" ]]; then
+  if [[ -f "$ROOT_DIR/build/d111_ios18/ygr_overlay_d111.tar" && ! -f "$ROOT_DIR/build/hybrid_ipsw/098-68805-067.dmg" && ! -f "$ROOT_DIR/build/kernelcache.release.n71.im4p" ]]; then
     echo "d111_ios18"
     return 0
   fi
-  if [[ -f "$ROOT_DIR/build/d111_ios18/ygr_overlay_d101.tar" && ! -f "$ROOT_DIR/build/hybrid_ipsw/098-68805-067.dmg" ]]; then
+  if [[ -f "$ROOT_DIR/build/d111_ios18/ygr_overlay_d101.tar" && ! -f "$ROOT_DIR/build/hybrid_ipsw/098-68805-067.dmg" && ! -f "$ROOT_DIR/build/kernelcache.release.n71.im4p" ]]; then
     echo "d101_ios18"
     return 0
   fi
-  if [[ -d "$ROOT_DIR/build/d111_ios18/deps" && ! -f "$ROOT_DIR/build/hybrid_ipsw/098-68805-067.dmg" ]]; then
+  if [[ -d "$ROOT_DIR/build/d111_ios18/deps" && ! -f "$ROOT_DIR/build/hybrid_ipsw/098-68805-067.dmg" && ! -f "$ROOT_DIR/build/kernelcache.release.n71.im4p" ]]; then
     local _pb_b=""
     for _pb_f in "$ROOT_DIR"/build/d111_ios18/boot/*/.board; do
       [[ -f "$_pb_f" ]] && _pb_b="$(tr -d '[:space:]' < "$_pb_f" 2>/dev/null || true)"

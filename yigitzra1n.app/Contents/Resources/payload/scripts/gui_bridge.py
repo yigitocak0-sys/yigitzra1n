@@ -534,9 +534,16 @@ def compute_workspace_status(root_dir: Path, dev_override: dict | None = None) -
     build_dir = root_dir / "build"
     ipsw_dir = root_dir / "ipsw"
     ipsws = [p.name for p in ipsw_dir.glob("*.ipsw") if not p.name.endswith(".part") and _file_min_size(p, 100 * 1024 * 1024)] if ipsw_dir.is_dir() else []
-    has_a9 = (
+    has_a9_install = (
         _file_min_size(build_dir / "hybrid_ipsw/098-68805-067.dmg", 100 * 1024 * 1024)
         and _file_min_size(build_dir / "kernelcache.release.n71.im4p", 5 * 1024 * 1024)
+    )
+    has_a9 = (
+        (build_dir / "hybrid_ipsw/Firmware/all_flash").is_dir()
+        and _file_min_size(build_dir / "kernelcache.release.n71.im4p", 5 * 1024 * 1024)
+        and _file_min_size(build_dir / "DeviceTree.n71map.im4p", 4 * 1024)
+        and _file_min_size(build_dir / "bin/hw_init_probe.bin", 10 * 1024)
+        and _file_min_size(build_dir / "engine/bin/engine_helper", 100 * 1024)
     )
     a10_dir = build_dir / "d111_ios18"
     has_a10_common = (
@@ -597,6 +604,7 @@ def compute_workspace_status(root_dir: Path, dev_override: dict | None = None) -
         "ipsw_ready": len(ipsws) >= 3,
         "prepare_ready": prep_ready,
         "prepare_ready_a9": has_a9,
+        "prepare_ready_a9_install": has_a9_install,
         "prepare_ready_a10": has_a10_d111,
         "prepare_ready_a10_d101": has_a10_d101,
         "has_a10_bundle_d111": has_a10_bundle_d111,

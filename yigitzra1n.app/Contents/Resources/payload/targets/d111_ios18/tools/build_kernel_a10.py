@@ -21,14 +21,50 @@ V5_ROOT = os.path.dirname(os.path.dirname(BASE_DIR))
 IMG4_BIN = a10_host.find_host_bin("img4") or "img4"
 
 def decompress_im4p(im4p_path: str, out_path: str) -> bytes:
-    if not os.path.exists(out_path):
+    if not os.path.exists(out_path) or os.path.getsize(out_path) < 1024 * 1024:
         d = os.path.dirname(out_path)
         os.makedirs(d, exist_ok=True)
         ipsw_bin = a10_host.find_host_bin("ipsw") or "ipsw"
-        subprocess.check_call([ipsw_bin, "kernel", "dec", "-o", d, im4p_path], env=a10_host.tool_env(), stdout=subprocess.DEVNULL)
-        expected = os.path.join(d, os.path.basename(im4p_path) + ".decompressed")
-        if expected != out_path and os.path.exists(expected):
-            os.replace(expected, out_path)
+        abs_im4p = os.path.abspath(im4p_path)
+        td = tempfile.mkdtemp(prefix=".dec_", dir=d)
+        try:
+            try:
+                rc = subprocess.call(
+                    [ipsw_bin, "kernel", "dec", "-o", td, abs_im4p],
+                    env=a10_host.tool_env(),
+                    stdout=subprocess.DEVNULL,
+                )
+            except OSError:
+                rc = 127
+            found = []
+            for root_d, _, fnames in os.walk(td):
+                for fn in fnames:
+                    if fn.startswith("."):
+                        continue
+                    fp = os.path.join(root_d, fn)
+                    try:
+                        sz = os.path.getsize(fp)
+                    except OSError:
+                        continue
+                    if sz > 0:
+                        found.append((fn.endswith(".decompressed"), sz, fp))
+            if rc == 0 and found:
+                found.sort(key=lambda x: (x[0], x[1]), reverse=True)
+                os.replace(found[0][2], out_path)
+            else:
+                expected = os.path.join(d, os.path.basename(im4p_path) + ".decompressed")
+                if expected != out_path and os.path.exists(expected) and os.path.getsize(expected) > 0:
+                    os.replace(expected, out_path)
+                else:
+                    subprocess.check_call(
+                        [IMG4_BIN, "-i", abs_im4p, "-o", out_path],
+                        env=a10_host.tool_env(),
+                        stdout=subprocess.DEVNULL,
+                    )
+        finally:
+            shutil.rmtree(td, ignore_errors=True)
+    if not os.path.exists(out_path) or os.path.getsize(out_path) < 1024 * 1024:
+        raise FileNotFoundError(f"Failed to decompress kernelcache {im4p_path} -> {out_path}")
     with open(out_path, "rb") as f:
         return f.read()
 

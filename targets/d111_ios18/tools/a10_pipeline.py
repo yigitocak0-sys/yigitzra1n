@@ -37,7 +37,7 @@ def compile_a10_components() -> dict[str, str]:
         [sys.executable, os.path.join(V5_ROOT, "scripts", "prepare_ios_sdk.py"), V5_ROOT], text=True, env=env
     ).strip()
     print(f"[*] Using yigitzra1n iOS SDK: {ios_sdk}", flush=True)
-    cc = a10_host.apple_clang_cmd(ios_sdk, ios_ver="16.0")
+    cc = a10_host.apple_clang_cmd(ios_sdk, ios_ver="15.0")
 
     sb_out = os.path.join(out_dir, "libyigitzra1n_sb.dylib")
     subprocess.check_call([
@@ -793,12 +793,20 @@ def cmd_prepare(ecid: str, force_overlay: bool = False, board: str = "d111ap") -
     ecid_label = f"ECID {ecid}" if ecid else "device-agnostic"
     print_banner(f"Prepare — {bm['name']} ({bm['board_upper']} · iOS 18.7.12 · {ecid_label})")
     os.makedirs(BUILD_DIR, exist_ok=True)
+    deps_dir, boot_dir = ensure_v5_a10_workspace(ecid or "_pending")
+    has_18_imgs = (
+        os.path.isfile(os.path.join(deps_dir, "18images", "root.dmg"))
+        and os.path.isfile(os.path.join(deps_dir, "18images", "os.dmg"))
+    )
+    min_gb = 12 if has_18_imgs else 20
     free_gb = shutil.disk_usage(BUILD_DIR).free / (1024 ** 3)
-    if free_gb < 15:
-        raise SystemExit(f"[!] Not enough free disk space in {BUILD_DIR}: {free_gb:.1f} GB free (need at least 15-25 GB for A10 prepare).")
+    if free_gb < min_gb:
+        raise SystemExit(
+            f"[!] Not enough free disk space in {BUILD_DIR}: {free_gb:.1f} GB free "
+            f"(need at least {min_gb} GB for A10 prepare)."
+        )
     elif free_gb < 25:
         print(f"[WARN] Low free disk space in {BUILD_DIR}: {free_gb:.1f} GB (25+ GB recommended for a fresh prepare).", flush=True)
-    deps_dir, boot_dir = ensure_v5_a10_workspace(ecid or "_pending")
 
     env = a10_host.tool_env({"YIGITZRA1N_A10_DEPS": deps_dir})
     os.environ["TMPDIR"] = a10_host.work_tmp_root()

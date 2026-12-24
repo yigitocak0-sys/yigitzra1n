@@ -290,12 +290,14 @@ class YgrStreamClient:
         last_nudge = 0.0
         mux_usb_seen_at = 0.0
         warned_sudo = False
+        warned_replug = False
         legacy_syntax = False
         port_retries = 0
         cmd: list[str] = []
         last_err = ""
         first_err = ""
-        deadline = time.monotonic() + timeout_sec
+        connect_start = time.monotonic()
+        deadline = connect_start + timeout_sec
         if sys.platform.startswith("linux"):
             st0 = self._probe_linux_usbmuxd()
             has_mux_usb0 = self._linux_has_mux_usb_device()
@@ -324,6 +326,7 @@ class YgrStreamClient:
                 if use_direct:
                     self._close_proxy()
                     mux_state = "ok"
+                    detail = ""
                     try:
                         ok, detail = self._try_direct_usbmux(deadline)
                         if ok:
@@ -353,12 +356,28 @@ class YgrStreamClient:
                         last_err = f"direct usbmuxd error: {type(exc).__name__}: {exc}"
                         direct_failures += 1
                     now_m = time.monotonic()
-                    need_recover = mux_state == "wedged" or (
+                    if not warned_replug and (now_m - connect_start) >= 18.0 and (
+                        "sees no USB" in last_err or "socket missing" in last_err
+                    ):
+                        warned_replug = True
+                        print(
+                            "  [*] Still waiting for installer USB — if stuck >15s on Apple logo or black screen, "
+                            "unplug & replug the Lightning cable once (use USB-A to Lightning).",
+                            flush=True,
+                        )
+                    stale_empty = (
+                        mux_state == "ok"
+                        and detail == "usbmuxd sees no USB devices yet"
+                        and mux_usb_seen_at > 0.0
+                        and (now_m - mux_usb_seen_at) >= 8.0
+                    )
+                    need_recover = mux_state == "wedged" or stale_empty or (
                         mux_state == "stopped" and mux_usb_seen_at > 0.0 and (now_m - mux_usb_seen_at) >= 4.0
                     )
                     if sys.platform.startswith("linux") and need_recover and (now_m - last_nudge) >= 5.0:
                         last_nudge = now_m
-                        if self._recover_linux_usbmuxd(mux_state):
+                        rec_mode = "wedged" if stale_empty else mux_state
+                        if self._recover_linux_usbmuxd(rec_mode):
                             time.sleep(0.6)
                             use_direct = True
                             continue

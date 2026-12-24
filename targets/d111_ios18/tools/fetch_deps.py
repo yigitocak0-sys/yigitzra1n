@@ -299,15 +299,30 @@ def cmd_18images():
         aea = dst + ".aea"
         fetch_member(URLS["ipad7_18.7.12"], entries, p, aea)
         out_dir = os.path.join(IMG18, "_aea_tmp")
+        shutil.rmtree(out_dir, ignore_errors=True)
         os.makedirs(out_dir, exist_ok=True)
         ipsw_bin = a10_host.find_host_bin("ipsw") or "ipsw"
         print(f"DEC  {os.path.basename(aea)} via ipsw fw aea...", flush=True)
-        subprocess.check_call([ipsw_bin, "fw", "aea", "-o", out_dir, aea], env=a10_host.tool_env())
-        files = [f for f in os.listdir(out_dir) if not f.startswith(".")]
-        if len(files) != 1:
-            raise RuntimeError(f"Unexpected AEA outputs: {files}")
-        os.replace(os.path.join(out_dir, files[0]), dst)
-        os.rmdir(out_dir)
+        try:
+            subprocess.check_call([ipsw_bin, "fw", "aea", "-o", out_dir, aea], env=a10_host.tool_env())
+            found = []
+            for root_d, _, fnames in os.walk(out_dir):
+                for fn in fnames:
+                    if fn.startswith("."):
+                        continue
+                    fp = os.path.join(root_d, fn)
+                    try:
+                        sz = os.path.getsize(fp)
+                    except OSError:
+                        continue
+                    if sz > 0:
+                        found.append((sz, fp))
+            if not found:
+                raise RuntimeError(f"Unexpected AEA outputs: [] in {out_dir}")
+            found.sort(reverse=True)
+            os.replace(found[0][1], dst)
+        finally:
+            shutil.rmtree(out_dir, ignore_errors=True)
         os.remove(aea)
         with open(dst, "rb") as f:
             f.seek(32)

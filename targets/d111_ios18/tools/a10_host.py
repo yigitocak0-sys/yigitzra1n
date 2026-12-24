@@ -97,7 +97,9 @@ def _linux_apple_ld_flag() -> list[str]:
         pass
     return [f"-fuse-ld={ld}"]
 
-def apple_clang_cmd(ios_sdk: str, ios_ver: str = "16.0") -> list[str]:
+def apple_clang_cmd(ios_sdk: str, ios_ver: str = "15.0") -> list[str]:
+    if IS_LINUX and "iPhoneOS15." in os.path.basename(ios_sdk.rstrip("/")) and ios_ver.startswith("16."):
+        ios_ver = "15.0"
     cmd = [
         "clang",
         "-isysroot", ios_sdk,
