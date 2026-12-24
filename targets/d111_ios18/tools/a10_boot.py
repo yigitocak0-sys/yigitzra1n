@@ -394,9 +394,11 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                 if r_llb is not None and r_llb.returncode == 124:
                     _log_raw("irecovery -f timed out after 25s")
                 print("        (If Apple logo appears, unplug & replug Lightning cable for 1s)", flush=True)
-                time.sleep(0.6)
+                time.sleep(0.8)
+                llb_done_t = time.time()
                 info = {}
                 got_ready = False
+                need_reset = False
                 id_bin = a10_host.find_host_bin("idevice_id")
                 deadline = time.time() + 22.0
                 while time.time() < deadline:
@@ -408,10 +410,14 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                         if info.get("SRTG", "N/A") == "N/A":
                             got_ready = True
                             break
-                        print("  [!] Device stayed in SecureROM DFU after LLB — resetting...", flush=True)
+                        if time.time() - llb_done_t < 7.0:
+                            time.sleep(0.35)
+                            continue
+                        print("  [!] Device stayed in SecureROM DFU after LLB — retrying...", flush=True)
                         break
                     if info.get("MODE") == "Recovery":
                         print("  [!] Device entered Recovery after LLB — resetting...", flush=True)
+                        need_reset = True
                         break
                     if id_bin:
                         try:
@@ -425,8 +431,9 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                 if got_ready:
                     break
                 _log_raw(f"post-llb: {info}")
-                _run_quiet([IRECOVERY, "-c", "reset"], timeout=10)
-                time.sleep(1.0)
+                if need_reset:
+                    _run_quiet([IRECOVERY, "-c", "reset"], timeout=10)
+                    time.sleep(1.0)
             else:
                 raise RuntimeError(f"Failed to upload patched LLB after 3 attempts (log: {BOOT_LOG_PATH})")
 

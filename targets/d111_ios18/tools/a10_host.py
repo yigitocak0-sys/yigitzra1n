@@ -135,6 +135,7 @@ def sign_macho(path: str, ident: str, ent_plist: str | None = None, der: bool = 
     os.chmod(path, os.stat(path).st_mode | 0o200)
     has_ent = bool(ent_plist and os.path.isfile(ent_plist) and os.path.getsize(ent_plist) > 10)
     if IS_MACOS:
+        subprocess.call(["/usr/bin/xattr", "-cr", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         cmd = ["codesign", "-f", "-s", "-", "--pagesize", "4096", "-i", ident]
         if has_ent:
             cmd += ["--entitlements", ent_plist]

@@ -139,8 +139,15 @@ def _prune_stage2_linux(stage: str) -> None:
         "System/Library/Filesystems/apfs.fs/apfs.util",
         "System/Library/Filesystems/apfs.fs/apfs_migrator",
         "System/Library/PrivateFrameworks/APFS.framework/APFS",
+        "System/Library/PrivateFrameworks/CoreServicesInternal.framework/CoreServicesInternal",
         "System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
         "System/Library/Frameworks/IOKit.framework/Versions/A/IOKit",
+        "System/Library/Extensions/IOUSBDeviceFamily.kext/PlugIns/IOUSBDeviceLib.plugin/IOUSBDeviceLib",
+        "System/Library/Extensions/IOUSBHostFamily.kext/PlugIns/IOUSBLib.bundle/IOUSBLib",
+        "usr/lib/libobjc-trampolines.dylib",
+        "usr/lib/system/liblaunch.dylib",
+        "usr/lib/libReverseProxyDevice.dylib",
+        "usr/lib/libimage4.dylib",
     ]
     keep: set[str] = set()
     queue = [r for r in roots if os.path.lexists(os.path.join(stage, r))]
@@ -228,12 +235,12 @@ def _build_installer_ramdisk_linux(apple_dmg: str, hfsplus_bin: str, bins_to_sta
             hfs("add", src, dst)
             hfs("chmod", "0755", dst)
             hfs("chown", "0:0", dst)
-        v4_mark = os.path.join(td, ".ygr_rd_v4")
-        open(v4_mark, "w", encoding="utf-8").write("v4\n")
-        hfs("rm", "usr/local/bin/.ygr_rd_v4", check=False)
-        hfs("add", v4_mark, "usr/local/bin/.ygr_rd_v4")
-        hfs("chmod", "0644", "usr/local/bin/.ygr_rd_v4")
-        hfs("chown", "0:0", "usr/local/bin/.ygr_rd_v4")
+        v5_mark = os.path.join(td, ".ygr_rd_v5")
+        open(v5_mark, "w", encoding="utf-8").write("v5\n")
+        hfs("rm", "usr/local/bin/.ygr_rd_v5", check=False)
+        hfs("add", v5_mark, "usr/local/bin/.ygr_rd_v5")
+        hfs("chmod", "0644", "usr/local/bin/.ygr_rd_v5")
+        hfs("chown", "0:0", "usr/local/bin/.ygr_rd_v5")
 
         for d in ("cores", "cores/usr", "cores/usr/lib", "mnt1", "mnt2", "mnt5", "mnt6", "mnt7", "mnt8", "mnt9"):
             hfs("mkdir", d, check=False)
@@ -279,8 +286,8 @@ def _build_installer_ramdisk_linux(apple_dmg: str, hfsplus_bin: str, bins_to_sta
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copy2(src, dst)
             os.chmod(dst, 0o755)
-        with open(os.path.join(stage, "usr", "local", "bin", ".ygr_rd_v4"), "w", encoding="utf-8") as mf:
-            mf.write("v4\n")
+        with open(os.path.join(stage, "usr", "local", "bin", ".ygr_rd_v5"), "w", encoding="utf-8") as mf:
+            mf.write("v5\n")
 
         os.makedirs(os.path.join(stage, "cores", "usr", "lib"), exist_ok=True)
         for lp, target in [
@@ -470,8 +477,8 @@ def build_installer_ramdisk(rd_im4p: str, img4_bin: str, hfsplus_bin: str, out_d
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copy2(src, dst)
             os.chmod(dst, 0o755)
-        with open(os.path.join(stage, "usr", "local", "bin", ".ygr_rd_v4"), "w", encoding="utf-8") as mf:
-            mf.write("v4\n")
+        with open(os.path.join(stage, "usr", "local", "bin", ".ygr_rd_v5"), "w", encoding="utf-8") as mf:
+            mf.write("v5\n")
 
         os.makedirs(os.path.join(stage, "cores", "usr", "lib"), exist_ok=True)
         for lp, target in [

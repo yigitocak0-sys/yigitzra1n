@@ -39,7 +39,7 @@ fetch_with_resume() {
       extra_flags=(-4 --http1.1)
     fi
     set +e
-    curl -fL -C - "${extra_flags[@]}" --connect-timeout 15 --retry 5 --retry-delay 3 --retry-connrefused --progress-bar -o "$part" "$url"
+    curl -fL -C - ${extra_flags[@]+"${extra_flags[@]}"} --connect-timeout 15 --retry 5 --retry-delay 3 --retry-connrefused --progress-bar -o "$part" "$url"
     rc=$?
     set -e
     if [[ "$rc" -eq 0 ]]; then

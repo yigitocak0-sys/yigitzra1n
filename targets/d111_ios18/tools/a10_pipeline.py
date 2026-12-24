@@ -117,7 +117,7 @@ def sync_preboot_tar(boot_dir: str) -> None:
 
 def print_banner(title: str) -> None:
     ver_p = os.path.join(V5_ROOT, "VERSION")
-    ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.2.0"
+    ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.2.1"
     print("")
     print("======================================================================")
     print(f"  yigitzra1n v{ver} :: {title}")
@@ -879,7 +879,9 @@ def cmd_prepare(ecid: str, force_overlay: bool = False, board: str = "d111ap") -
     ) == 0:
         print(f"[+] Built full v5 yigitzra1n.app from source with Xcode -> {app_out}")
     elif os.path.isfile(prebuilt_zip):
-        if os.path.isdir(app_out):
+        if os.path.islink(app_out):
+            os.unlink(app_out)
+        elif os.path.isdir(app_out):
             shutil.rmtree(app_out)
         os.makedirs(os.path.dirname(app_out), exist_ok=True)
         with zipfile.ZipFile(prebuilt_zip, "r") as zf:
@@ -957,8 +959,14 @@ def _ensure_valid_ramdisk(rd_dmg: str, rd_im4p: str, hfsplus: str, target_ios: s
                 except Exception:
                     plist_ok = False
             if plist_ok and size_ok:
-                req_bins = ["usr/local/bin/ygr_a10_installer", "usr/local/bin/.ygr_rd_v4"] + (
-                    ["usr/local/bin/ygr_apfs_split", "usr/libexec/xpcproxy"] if include_split else []
+                req_bins = ["usr/local/bin/ygr_a10_installer", "usr/local/bin/.ygr_rd_v5"] + (
+                    [
+                        "usr/local/bin/ygr_apfs_split",
+                        "usr/libexec/xpcproxy",
+                        "System/Library/Extensions/IOUSBDeviceFamily.kext/PlugIns/IOUSBDeviceLib.plugin/IOUSBDeviceLib",
+                    ]
+                    if include_split
+                    else []
                 )
                 bins_ok = True
                 for rb in req_bins:
