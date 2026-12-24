@@ -204,19 +204,24 @@ def cmd_doctor(board: str = "d111ap") -> int:
                     _t.sleep(0.3)
         print(f"  [{'OK' if has_mux else 'WARN':7s}] {'usbmuxd':22s} -> {'/var/run/usbmuxd' if has_mux else 'not running (sudo systemctl start usbmuxd)'}")
         udev_p = "/etc/udev/rules.d/70-yigitzra1n.rules"
-        has_udev = os.path.isfile(udev_p) and ("yigitzra1n-udev-v3" in open(udev_p, errors="ignore").read())
+        has_udev = os.path.isfile(udev_p) and ("yigitzra1n-udev-v4" in open(udev_p, errors="ignore").read())
         if not has_udev and sys.stdin.isatty() and os.geteuid() != 0:
             print("  [WARN   ] udev 70-yigitzra1n     -> missing or outdated (required for non-root DFU/PongoOS)")
             ans = input("  [?] Install udev rules now with sudo? [Y/n]: ").strip().lower()
             if ans in ("", "y", "yes"):
                 ub = ', RUN+="/bin/sh -c \'echo -n %k > /sys/bus/usb/drivers/apple-mfi-fastcharge/unbind 2>/dev/null || true\'"'
+                mux_fix = (
+                    'ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="05ac", ATTR{idProduct}=="12a8", '
+                    'ATTR{serial}=="yigitzra1n_*", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0", ENV{GVFS_IGNORE}="1"\n'
+                )
                 rule_txt = (
-                    "# yigitzra1n-udev-v3\n"
+                    "# yigitzra1n-udev-v4\n"
                     f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="1222", MODE="0666", TAG+="uaccess", ENV{{ID_MM_DEVICE_IGNORE}}="1", ENV{{MTP_NO_PROBE}}="1", ENV{{ID_GPHOTO2}}="0"{ub}\n'
                     f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="1227", MODE="0666", TAG+="uaccess", ENV{{ID_MM_DEVICE_IGNORE}}="1", ENV{{MTP_NO_PROBE}}="1", ENV{{ID_GPHOTO2}}="0"{ub}\n'
                     f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="128[0-3]", MODE="0666", TAG+="uaccess", ENV{{ID_MM_DEVICE_IGNORE}}="1", ENV{{MTP_NO_PROBE}}="1", ENV{{ID_GPHOTO2}}="0"{ub}\n'
                     f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="1338", MODE="0666", TAG+="uaccess", ENV{{ID_MM_DEVICE_IGNORE}}="1", ENV{{MTP_NO_PROBE}}="1", ENV{{ID_GPHOTO2}}="0"{ub}\n'
                     f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="4141", MODE="0666", TAG+="uaccess", ENV{{ID_MM_DEVICE_IGNORE}}="1", ENV{{MTP_NO_PROBE}}="1", ENV{{ID_GPHOTO2}}="0"{ub}\n'
+                    + mux_fix
                 )
                 subprocess.run(["sudo", "rm", "-f", "/etc/udev/rules.d/99-yigitzra1n.rules", "/etc/udev/rules.d/99-yigitzra1n-pongo.rules"], check=False)
                 r1 = subprocess.run(["sudo", "tee", udev_p], input=rule_txt, text=True, stdout=subprocess.DEVNULL)
@@ -226,19 +231,19 @@ def cmd_doctor(board: str = "d111ap") -> int:
                     subprocess.run(["sudo", "udevadm", "control", "--reload-rules"], check=False)
                     subprocess.run(["sudo", "udevadm", "trigger", "--subsystem-match=usb", "--attr-match=idVendor=05ac"], check=False)
                     has_udev = True
-        print(f"  [{'OK' if has_udev else 'WARN':7s}] {'udev 70-yigitzra1n':22s} -> {'configured (v3)' if has_udev else 'missing/outdated (needed for non-root DFU/PongoOS)'}")
+        print(f"  [{'OK' if has_udev else 'WARN':7s}] {'udev 70-yigitzra1n':22s} -> {'configured (v4)' if has_udev else 'missing/outdated (needed for non-root DFU/PongoOS)'}")
     if missing_tools:
         sys.stderr.write(f"[!] Doctor missing tools: {', '.join(missing_tools)}\n")
         return 1
     return 0
 
-def normalize_ecid(raw: str) -> str:
+def normalize_ecid(raw: str, *, dec: bool = False) -> str:
     s = (raw or "").strip()
     if not s:
         return ""
     if s.lower().startswith("0x"):
         return f"{int(s, 16):X}"
-    if all(c in "0123456789" for c in s) and len(s) >= 13:
+    if dec:
         return f"{int(s, 10):X}"
     return f"{int(s, 16):X}"
 
@@ -274,7 +279,7 @@ def detect_connected_ecid(board: str = "d111ap") -> str:
                     hw = kv.get("HardwareModel", "").lower()
                     ecid_v = kv.get("UniqueChipID", "")
                     if ecid_v and (prod in want_prods or hw.startswith(want_prefix)):
-                        return normalize_ecid(ecid_v)
+                        return normalize_ecid(ecid_v, dec=(not ecid_v.lower().startswith("0x") and ecid_v.isdigit()))
             except Exception:
                 pass
     return ""
@@ -326,9 +331,9 @@ def ensure_v5_a10_workspace(ecid: str) -> tuple[str, str]:
     return deps_dir, boot_dir
 
 def verify_manifest(files: list[str], label: str) -> None:
-    missing = [p for p in files if not os.path.isfile(p)]
+    missing = [p for p in files if not os.path.isfile(p) or os.path.getsize(p) == 0]
     if missing:
-        raise SystemExit(f"[!] Missing mandatory {label} artifact(s):\n  " + "\n  ".join(missing))
+        raise SystemExit(f"[!] Missing or empty mandatory {label} artifact(s):\n  " + "\n  ".join(missing))
 
 def _curl_download(url: str, dst: str, executable: bool = False) -> None:
     if os.path.isfile(dst) and os.path.getsize(dst) > 0:
@@ -946,6 +951,8 @@ def cmd_prepare(ecid: str, force_overlay: bool = False, board: str = "d111ap") -
     return 0
 
 def _ensure_valid_ramdisk(rd_dmg: str, rd_im4p: str, hfsplus: str, target_ios: str, include_split: bool, env: dict[str, str]) -> None:
+    import build_installer_ramdisk as _bir
+    want_stamp = _bir.current_ramdisk_stamp(include_split=include_split).strip()
     if os.path.isfile(rd_dmg) and os.path.isfile(hfsplus):
         size_ok = (not include_split) or (os.path.getsize(rd_dmg) <= 126 * 1024 * 1024)
         with tempfile.TemporaryDirectory() as td:
@@ -957,15 +964,32 @@ def _ensure_valid_ramdisk(rd_dmg: str, rd_im4p: str, hfsplus: str, target_ios: s
             plist_ok = False
             if r.returncode == 0 and os.path.isfile(chk) and os.path.getsize(chk) > 0:
                 try:
-                    pl = plistlib.load(open(chk, "rb"))
-                    plist_ok = (pl.get("ProgramArguments") == ["/usr/local/bin/ygr_a10_installer"])
+                    with open(chk, "rb") as pf:
+                        pl = plistlib.load(pf)
+                    plist_ok = (
+                        pl.get("ProgramArguments") == ["/usr/local/bin/ygr_a10_installer"]
+                        and "Program" not in pl
+                        and not pl.get("Disabled")
+                        and bool(pl.get("RunAtLoad"))
+                    )
                 except Exception:
                     plist_ok = False
-            if plist_ok and size_ok:
-                req_bins = ["usr/local/bin/ygr_a10_installer", "usr/local/bin/.ygr_rd_v6"] + (
+            stamp_p = os.path.join(td, "stamp")
+            rs = subprocess.run(
+                [hfsplus, rd_dmg, "extract", "usr/local/bin/.ygr_rd_v7", stamp_p],
+                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            stamp_ok = (
+                rs.returncode == 0
+                and os.path.isfile(stamp_p)
+                and open(stamp_p, "r", encoding="utf-8", errors="ignore").read().strip() == want_stamp
+            )
+            if plist_ok and size_ok and stamp_ok:
+                req_bins = ["usr/local/bin/ygr_a10_installer", "usr/local/bin/.ygr_rd_v7"] + (
                     [
                         "usr/local/bin/ygr_apfs_split",
                         "usr/libexec/xpcproxy",
+                        "System/Library/Frameworks/Network.framework/Network",
                         "System/Library/Extensions/IOUSBDeviceFamily.kext/PlugIns/IOUSBDeviceLib.plugin/IOUSBDeviceLib",
                     ]
                     if include_split
@@ -979,8 +1003,10 @@ def _ensure_valid_ramdisk(rd_dmg: str, rd_im4p: str, hfsplus: str, target_ios: s
                         break
                 if bins_ok:
                     return
-    if not (os.path.isfile(rd_im4p) and os.path.isfile(hfsplus)):
-        return
+    if not os.path.isfile(rd_im4p):
+        raise FileNotFoundError(f"Missing source ramdisk IM4P: {rd_im4p}")
+    if not os.path.isfile(hfsplus):
+        raise FileNotFoundError(f"Missing hfsplus tool: {hfsplus}")
     print(f"[*] Rebuilding {os.path.basename(rd_dmg)} (updating installer launch daemon)...", flush=True)
     cmd = [
         sys.executable, os.path.join(SCRIPT_DIR, "build_installer_ramdisk.py"),

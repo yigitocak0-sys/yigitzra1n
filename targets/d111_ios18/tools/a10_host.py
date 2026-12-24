@@ -132,8 +132,16 @@ def apple_kext_cmd() -> list[str]:
     return cmd
 
 def sign_macho(path: str, ident: str, ent_plist: str | None = None, der: bool = False) -> None:
+    import plistlib
     os.chmod(path, os.stat(path).st_mode | 0o200)
-    has_ent = bool(ent_plist and os.path.isfile(ent_plist) and os.path.getsize(ent_plist) > 10)
+    has_ent = False
+    if ent_plist is not None:
+        if not os.path.isfile(ent_plist):
+            raise FileNotFoundError(f"Missing requested entitlement plist: {ent_plist}")
+        with open(ent_plist, "rb") as ef:
+            if not isinstance(plistlib.load(ef), dict):
+                raise ValueError(f"Invalid entitlement plist dictionary: {ent_plist}")
+        has_ent = True
     if IS_MACOS:
         subprocess.call(["/usr/bin/xattr", "-cr", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         cmd = ["codesign", "-f", "-s", "-", "--pagesize", "4096", "-i", ident]
@@ -143,12 +151,16 @@ def sign_macho(path: str, ident: str, ent_plist: str | None = None, der: bool = 
                 cmd.append("--generate-entitlement-der")
         cmd.append(path)
         subprocess.check_call(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return
-    ldid = find_host_bin("ldid")
-    if not ldid:
-        raise RuntimeError("Missing ldid in tools/host_bin/linux-x86_64")
-    cmd = [ldid, "-Cadhoc", f"-I{ident}", f"-S{ent_plist}" if has_ent else "-S", "-Hsha256", path]
-    subprocess.check_call(cmd, env=tool_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        ldid = find_host_bin("ldid")
+        if not ldid:
+            raise RuntimeError("Missing ldid in tools/host_bin/linux-x86_64")
+        cmd = [ldid, "-Cadhoc", f"-I{ident}", f"-S{ent_plist}" if has_ent else "-S", "-Hsha256", path]
+        subprocess.check_call(cmd, env=tool_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if has_ent and der:
+        raw_signed = open(path, "rb").read()
+        if b"\xfa\xde\x71\x72" not in raw_signed:
+            raise RuntimeError(f"Signed Mach-O {path} is missing DER entitlements blob (0xfade7172)")
 
 def _extract_macho_xml_entitlements(bin_path: str) -> bytes:
     import struct

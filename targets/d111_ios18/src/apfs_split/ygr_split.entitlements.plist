@@ -26,9 +26,15 @@
 	<true/>
 	<key>com.apple.private.security.nvram.recovery-boot-mode</key>
 	<true/>
+	<key>com.apple.networking.ionetworkstack.user-client</key>
+	<true/>
+	<key>com.apple.private.iowatchdog.user-access</key>
+	<true/>
 	<key>com.apple.security.iokit-user-client-class</key>
 	<array>
 		<string>AppleAPFSUserClient</string>
+		<string>IOWatchdogUserClient</string>
+		<string>IONetworkStackUserClient</string>
 	</array>
 </dict>
 </plist>

@@ -99,8 +99,17 @@ def load_libusb():
     return lib
 
 def find_irecovery() -> str:
+    sys_name = platform.system()
+    if sys_name == "Darwin":
+        bundled = str(ROOT_DIR / "tools/host_bin/macos-universal/irecovery")
+    elif sys_name == "Linux":
+        arch_cand = ROOT_DIR / f"tools/host_bin/linux-{platform.machine()}/irecovery"
+        fallback_cand = ROOT_DIR / "tools/host_bin/linux-x86_64/irecovery"
+        bundled = str(arch_cand if arch_cand.is_file() else fallback_cand)
+    else:
+        bundled = ""
     cands = (
-        str(ROOT_DIR / "tools/host_bin/macos-universal/irecovery") if platform.system() == "Darwin" else "",
+        bundled,
         shutil.which("irecovery") or "",
         "/opt/homebrew/bin/irecovery",
         "/usr/local/bin/irecovery",

@@ -37,7 +37,6 @@ if a10_host.IS_MACOS and not os.path.isfile(LIBUSB_PATH):
     LIBUSB_PATH = os.path.join(BIN, "libusb-1.0.dylib")
 
 P1_FLAGS = "0x4000001"
-# keep fakefs bit off for ramdisk boot
 P1_RAMDISK_FLAGS = "0x4000000"
 DEFAULT_BOOT_ARGS = "wdt=-1 wlan.factory=1"
 VERBOSE_BOOT_ARGS = "-v wdt=-1 wlan.factory=1"
@@ -510,25 +509,43 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
         time.sleep(1.0)
     else:
         pre_info = query_irecovery()
-        if pre_info.get("MODE") == "DFU" and pre_info.get("SRTG", "N/A") == "N/A":
+        if (
+            pre_info.get("MODE") == "DFU"
+            and pre_info.get("CPID", "").lower() == "0x8010"
+            and pre_info.get("SRTG", "N/A") == "N/A"
+            and pre_info.get("IBFL", "").lower() != "0x3c"
+        ):
             print("  [1/5] Stage-2 DFU detected — skipping LLB upload.", flush=True)
         else:
             for attempt in range(1, 4):
                 dfu_info = wait_for_dfu(expected_ecid=expected_ecid, board=board)
-                if dfu_info.get("SRTG", "N/A") == "N/A":
+                if (
+                    dfu_info.get("CPID", "").lower() == "0x8010"
+                    and dfu_info.get("SRTG", "N/A") == "N/A"
+                    and dfu_info.get("IBFL", "").lower() != "0x3c"
+                ):
                     print("  [1/5] Stage-2 DFU ready.", flush=True)
                     break
                 print(f"  [1/5] Preparing A10 DFU boot chain (attempt {attempt}/3)...", flush=True)
                 _run_quiet([OPENRA1N, PONGO_BIN], timeout=45)
+                time.sleep(1.0)
                 info = {}
-                s1_deadline = time.time() + 4.5
+                s1_deadline = time.time() + 12.0
                 while time.time() < s1_deadline:
                     if is_pongo_connected():
                         break
-                    info = query_irecovery()
-                    if info.get("MODE") in ("DFU", "Recovery"):
+                    cur = query_irecovery()
+                    cur_mode = cur.get("MODE", "")
+                    cur_cpid = cur.get("CPID", "").lower()
+                    if cur_mode == "Recovery":
+                        info = cur
                         break
-                    time.sleep(0.2)
+                    if cur_mode == "DFU" and cur_cpid == "0x8010":
+                        if cur.get("SRTG", "N/A") == "N/A" or cur.get("NONC", "N/A") != "N/A":
+                            info = cur
+                            break
+                        info = cur
+                    time.sleep(0.3)
                 if is_pongo_connected():
                     print("  [2/5] Boot stage USB active.", flush=True)
                     break
@@ -538,24 +555,29 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                     _run_quiet([IRECOVERY, "-c", "reset"], timeout=10)
                     time.sleep(1.0)
                     continue
-                if info.get("MODE") != "DFU":
-                    print(f"  [!] Device exited DFU ({info.get('MODE', '?')}) — retrying...", flush=True)
+                if info.get("MODE") != "DFU" or info.get("CPID", "").lower() != "0x8010":
+                    print(f"  [!] Device did not re-enumerate as A10 DFU ({info.get('MODE', '?')}, {info.get('CPID', '?')}) — retrying...", flush=True)
                     continue
-                if info.get("CPID", "").lower() == "0x8010" and info.get("SRTG", "N/A") == "N/A":
-                    print("  [2/5] Stage-2 DFU already active.", flush=True)
-                    break
+                if info.get("SRTG", "N/A") != "N/A" and info.get("NONC", "N/A") == "N/A":
+                    print("  [!] DFU handle lost nonce after boot chain prep — retrying...", flush=True)
+                    continue
                 print("  [2/5] Uploading patched LLB & waiting for stage-2 DFU...", flush=True)
                 r_llb = None
-                for llb_try in range(1, 5):
+                llb_sent = False
+                for llb_try in range(1, 7):
                     r_llb = _run_quiet([IRECOVERY, "-f", llb_img4], timeout=25)
-                    if r_llb.returncode == 0 or r_llb.returncode == 124:
+                    out_txt = r_llb.stdout or ""
+                    if r_llb.returncode == 0 and ("100.0%" in out_txt or "100%" in out_txt):
+                        llb_sent = True
                         break
-                    _log_raw(f"irecovery -f attempt {llb_try} failed (rc={r_llb.returncode}), retrying...")
-                    time.sleep(0.3)
-                if r_llb is not None and r_llb.returncode == 124:
-                    _log_raw("irecovery -f timed out after 25s")
+                    _log_raw(f"irecovery -f attempt {llb_try} incomplete (rc={r_llb.returncode}, has100={('100' in out_txt)}), retrying...")
+                    time.sleep(0.8)
+                if not llb_sent:
+                    rc_disp = r_llb.returncode if r_llb is not None else -1
+                    print(f"  [!] Patched LLB upload incomplete (rc={rc_disp}) — retrying...", flush=True)
+                    continue
                 print("        (If Apple logo appears, unplug & replug Lightning cable for 1s)", flush=True)
-                time.sleep(0.8)
+                time.sleep(1.5)
                 llb_done_t = time.time()
                 info = {}
                 got_ready = False
@@ -567,7 +589,7 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                         got_ready = True
                         break
                     info = query_irecovery()
-                    if info.get("MODE") == "DFU":
+                    if info.get("MODE") == "DFU" and info.get("CPID", "").lower() == "0x8010":
                         if info.get("SRTG", "N/A") == "N/A":
                             got_ready = True
                             break
@@ -589,9 +611,9 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                         except Exception:
                             pass
                     time.sleep(0.3)
+                _log_raw(f"post-llb: {info}")
                 if got_ready:
                     break
-                _log_raw(f"post-llb: {info}")
                 if need_reset:
                     _run_quiet([IRECOVERY, "-c", "reset"], timeout=10)
                     time.sleep(1.0)

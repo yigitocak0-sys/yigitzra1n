@@ -2856,6 +2856,10 @@ detect_v5_target() {
   local irec=""
   if [[ "$(uname -s)" == "Darwin" && -x "$ROOT_DIR/tools/host_bin/macos-universal/irecovery" ]]; then
     irec="$ROOT_DIR/tools/host_bin/macos-universal/irecovery"
+  elif [[ "$(uname -s)" == "Linux" && -x "$ROOT_DIR/tools/host_bin/linux-$(uname -m)/irecovery" ]]; then
+    irec="$ROOT_DIR/tools/host_bin/linux-$(uname -m)/irecovery"
+  elif [[ "$(uname -s)" == "Linux" && -x "$ROOT_DIR/tools/host_bin/linux-x86_64/irecovery" ]]; then
+    irec="$ROOT_DIR/tools/host_bin/linux-x86_64/irecovery"
   fi
   [[ -n "$irec" ]] || irec="$(command -v irecovery 2>/dev/null || true)"
   if [[ -n "$irec" ]]; then
