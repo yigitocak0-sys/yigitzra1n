@@ -207,7 +207,7 @@ def parse_packages(raw_text: str):
     commit(cur)
     return db, provides_map
 
-def parse_installed_from_bootstrap(bootstrap_tar_zst: Path) -> set:
+def _extract_dpkg_status_text(bootstrap_tar_zst: Path) -> str:
     bundled = Path(__file__).resolve().parent.parent / "tools/host_bin/macos-universal/zstd"
     zstd_bin = str(bundled) if (os.uname().sysname == "Darwin" and bundled.is_file() and os.access(bundled, os.X_OK)) else shutil.which("zstd")
     if not zstd_bin:
@@ -215,25 +215,66 @@ def parse_installed_from_bootstrap(bootstrap_tar_zst: Path) -> set:
             if os.path.isfile(cand) and os.access(cand, os.X_OK):
                 zstd_bin = cand
                 break
-    if not zstd_bin:
-        raise RuntimeError("zstd binary not found in PATH")
-    zstd_proc = subprocess.Popen([zstd_bin, "-dc", str(bootstrap_tar_zst)], stdout=subprocess.PIPE)
-    assert zstd_proc.stdout is not None
-    tar_proc = subprocess.run(
-        ["tar", "-xOf", "-", "./var/jb/Library/dpkg/status"],
-        stdin=zstd_proc.stdout,
-        capture_output=True,
-        text=True,
-        errors="replace",
-    )
-    zstd_proc.stdout.close()
-    zstd_rc = zstd_proc.wait()
-    if zstd_rc != 0 or tar_proc.returncode != 0:
-        err_msg = (tar_proc.stderr or "").strip() or f"zstd rc={zstd_rc}, tar rc={tar_proc.returncode}"
-        raise RuntimeError(f"Failed to read dpkg status from {bootstrap_tar_zst.name}: {err_msg}")
+    cli_err = ""
+    if zstd_bin and shutil.which("tar"):
+        zstd_proc = subprocess.Popen(
+            [zstd_bin, "-dc", str(bootstrap_tar_zst)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        assert zstd_proc.stdout is not None
+        tar_proc = subprocess.run(
+            ["tar", "-xOf", "-", "./var/jb/Library/dpkg/status"],
+            stdin=zstd_proc.stdout,
+            capture_output=True,
+            text=True,
+            errors="replace",
+        )
+        zstd_proc.stdout.close()
+        zstd_err = zstd_proc.stderr.read().decode("utf-8", errors="replace").strip() if zstd_proc.stderr else ""
+        zstd_rc = zstd_proc.wait()
+        if zstd_rc == 0 and tar_proc.returncode == 0:
+            return tar_proc.stdout
+        cli_err = (tar_proc.stderr or "").strip() or zstd_err or f"zstd rc={zstd_rc}, tar rc={tar_proc.returncode}"
+    else:
+        cli_err = "zstd binary not found in PATH"
+
+    import io
+    import tarfile
+
+    tar_bytes = None
+    try:
+        from compression import zstd as py_zstd
+
+        tar_bytes = py_zstd.decompress(bootstrap_tar_zst.read_bytes())
+    except Exception:
+        try:
+            import zstandard
+
+            with bootstrap_tar_zst.open("rb") as fh:
+                dctx = zstandard.ZstdDecompressor()
+                with dctx.stream_reader(fh) as reader:
+                    tar_bytes = reader.read()
+        except Exception:
+            pass
+    if tar_bytes is not None:
+        with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as tf:
+            for member in tf.getmembers():
+                norm = member.name.lstrip("./")
+                if norm == "var/jb/Library/dpkg/status":
+                    fobj = tf.extractfile(member)
+                    if fobj is not None:
+                        return fobj.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Failed to locate var/jb/Library/dpkg/status in {bootstrap_tar_zst.name}")
+
+    raise RuntimeError(f"Failed to read dpkg status from {bootstrap_tar_zst.name}: {cli_err}")
+
+
+def parse_installed_from_bootstrap(bootstrap_tar_zst: Path) -> set:
+    status_text = _extract_dpkg_status_text(bootstrap_tar_zst)
     installed = {}
     cur_pkg = ""
-    for line in tar_proc.stdout.splitlines():
+    for line in status_text.splitlines():
         if line.startswith("Package:"):
             cur_pkg = line.split(":", 1)[1].strip()
             installed.setdefault(cur_pkg, "")

@@ -197,13 +197,26 @@ def main() -> None:
                 sb_in.write_bytes(sb_raw)
                 inject_dylib(str(sb_in), "/usr/lib/libyigitzra1n_sb.dylib", str(sb_out), weak=True)
                 if os.uname().sysname == "Darwin":
-                    ent_r = subprocess.run(
+                    ent_bytes = b""
+                    for ecmd in (
                         ["codesign", "-d", "--entitlements", "-", "--xml", str(sb_in)],
-                        capture_output=True,
-                    )
+                        ["codesign", "-d", "--entitlements", ":-", str(sb_in)],
+                    ):
+                        ent_r = subprocess.run(ecmd, capture_output=True)
+                        if ent_r.returncode == 0 and ent_r.stdout:
+                            out = ent_r.stdout
+                            if out.startswith(b"\xfa\xde\x71\x71") and len(out) > 8:
+                                out = out[8:]
+                            xi = out.find(b"<?xml")
+                            if xi >= 0:
+                                out = out[xi:]
+                            out = out.strip(b"\x00 \t\r\n")
+                            if b"<plist" in out:
+                                ent_bytes = out
+                                break
                     cs_cmd = ["codesign", "-f", "-s", "-", "-i", "com.apple.springboard"]
-                    if ent_r.stdout.strip():
-                        sb_ent.write_bytes(ent_r.stdout)
+                    if ent_bytes:
+                        sb_ent.write_bytes(ent_bytes)
                         cs_cmd += ["--entitlements", str(sb_ent)]
                     cs_cmd.append(str(sb_out))
                     subprocess.run(cs_cmd, check=True)
@@ -242,7 +255,8 @@ def main() -> None:
             "rm -rf /Applications/yigitzra1n.app.new && "
             "chown -R 0:0 /Applications/yigitzra1n.app && "
             "chmod 755 /Applications/yigitzra1n.app /Applications/yigitzra1n.app/yigitzra1n /Applications/yigitzra1n.app/yigitzra1n-helper && "
-            "/var/jb/usr/bin/uicache -p /Applications/yigitzra1n.app >/dev/null 2>&1 || true",
+            "if [ -x /var/jb/usr/bin/uicache ]; then /var/jb/usr/bin/uicache -p /Applications/yigitzra1n.app >/dev/null 2>&1 || true; "
+            "elif [ -x /cores/binpack/usr/bin/uicache ]; then /cores/binpack/usr/bin/uicache -p /Applications/yigitzra1n.app >/dev/null 2>&1 || true; fi",
             stdin_data=app_tar,
         )
 
@@ -256,7 +270,9 @@ def main() -> None:
             )
             print(f"  [+] Synced anonymous ID: {mac_cid}")
 
-        if not args.skip_thermal:
+        _, is_ios18_out, _ = sh("uname -r 2>/dev/null || true")
+        is_ios18 = is_ios18_out.strip().startswith(("24.", "25."))
+        if not args.skip_thermal and not is_ios18:
             for board in ("N71mAP", "N71AP"):
                 p = f"/System/Library/ThermalMonitor/{board}-Info.plist"
                 bak = f"/usr/local/share/backups/{board}-Info.plist.orig"

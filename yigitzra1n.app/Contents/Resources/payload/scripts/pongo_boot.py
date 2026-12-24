@@ -68,6 +68,18 @@ def load_libusb():
     lib.libusb_exit.restype = None
     lib.libusb_open_device_with_vid_pid.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16]
     lib.libusb_open_device_with_vid_pid.restype = ctypes.c_void_p
+    lib.libusb_get_device_list.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))]
+    lib.libusb_get_device_list.restype = ctypes.c_ssize_t
+    lib.libusb_free_device_list.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_int]
+    lib.libusb_get_device_descriptor.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+    lib.libusb_get_device_descriptor.restype = ctypes.c_int
+    lib.libusb_open.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    lib.libusb_open.restype = ctypes.c_int
+    try:
+        lib.libusb_set_auto_detach_kernel_driver.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        lib.libusb_set_auto_detach_kernel_driver.restype = ctypes.c_int
+    except AttributeError:
+        pass
     lib.libusb_claim_interface.argtypes = [ctypes.c_void_p, ctypes.c_int]
     lib.libusb_claim_interface.restype = ctypes.c_int
     lib.libusb_release_interface.argtypes = [ctypes.c_void_p, ctypes.c_int]
@@ -87,8 +99,17 @@ def load_libusb():
     return lib
 
 def find_irecovery() -> str:
+    sys_name = platform.system()
+    if sys_name == "Darwin":
+        bundled = str(ROOT_DIR / "tools/host_bin/macos-universal/irecovery")
+    elif sys_name == "Linux":
+        arch_cand = ROOT_DIR / f"tools/host_bin/linux-{platform.machine()}/irecovery"
+        fallback_cand = ROOT_DIR / "tools/host_bin/linux-x86_64/irecovery"
+        bundled = str(arch_cand if arch_cand.is_file() else fallback_cand)
+    else:
+        bundled = ""
     cands = (
-        str(ROOT_DIR / "tools/host_bin/macos-universal/irecovery") if platform.system() == "Darwin" else "",
+        bundled,
         shutil.which("irecovery") or "",
         "/opt/homebrew/bin/irecovery",
         "/usr/local/bin/irecovery",
@@ -479,21 +500,66 @@ def enter_pongo(ipsw_dir: Path, block_path: Path, ssh_ramdisk: bool = False) -> 
         )
     time.sleep(0.8)
 
+def _open_pongo_vid_pid(libusb, ctx) -> tuple[ctypes.c_void_p | None, int]:
+    devs = ctypes.POINTER(ctypes.c_void_p)()
+    cnt = libusb.libusb_get_device_list(ctx, ctypes.byref(devs))
+    if cnt < 0:
+        return None, int(cnt)
+    last_err = 0
+    handle = ctypes.c_void_p()
+    desc = ctypes.create_string_buffer(18)
+    try:
+        for i in range(cnt):
+            dev = devs[i]
+            if not dev:
+                continue
+            if libusb.libusb_get_device_descriptor(dev, desc) != 0:
+                continue
+            d_vid, d_pid = struct.unpack_from("<HH", desc.raw, 8)
+            if d_vid == 0x05AC and d_pid == 0x4141:
+                rc = libusb.libusb_open(dev, ctypes.byref(handle))
+                if rc == 0 and handle.value:
+                    return handle, 0
+                last_err = rc
+    finally:
+        libusb.libusb_free_device_list(devs, 1)
+    return None, last_err
+
 def open_pongo(libusb, timeout_sec: float = 20.0):
     ctx = ctypes.c_void_p()
     rc = libusb.libusb_init(ctypes.byref(ctx))
     if rc != 0:
         raise RuntimeError(f"libusb_init failed: {rc}")
+    last_err = 0
+    last_claim_err = 0
     deadline = time.time() + timeout_sec
     while time.time() < deadline:
-        dev = libusb.libusb_open_device_with_vid_pid(ctx, 0x05AC, 0x4141)
+        dev, err = _open_pongo_vid_pid(libusb, ctx)
+        if err != 0:
+            last_err = err
+        if err == -3:
+            libusb.libusb_exit(ctx)
+            raise RuntimeError("Permission denied opening PongoOS USB (0x05ac:0x4141). Install /etc/udev/rules.d/70-yigitzra1n.rules or run with sudo.")
         if dev:
-            if libusb.libusb_claim_interface(dev, 0) == 0:
+            try:
+                libusb.libusb_set_auto_detach_kernel_driver(dev, 1)
+            except Exception:
+                pass
+            crc = libusb.libusb_claim_interface(dev, 0)
+            if crc == 0:
                 return ctx, dev
+            last_claim_err = crc
             libusb.libusb_close(dev)
         time.sleep(0.3)
     libusb.libusb_exit(ctx)
-    raise RuntimeError("Could not open PongoOS USB device (0x05ac:0x4141).")
+    detail = ""
+    if last_claim_err == -6:
+        detail = " (interface busy: another process/GUI holds USB interface 0)"
+    elif last_claim_err:
+        detail = f" (claim_interface rc={last_claim_err})"
+    elif last_err:
+        detail = f" (libusb_open rc={last_err})"
+    raise RuntimeError(f"Could not open PongoOS USB device (0x05ac:0x4141){detail}.")
 
 def close_pongo(libusb, ctx, dev) -> None:
     try:

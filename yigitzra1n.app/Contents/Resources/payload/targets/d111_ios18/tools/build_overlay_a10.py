@@ -413,7 +413,7 @@ def main():
                             retarget.retarget_binary(fp, f"com.apple.mobilephone.{rf}", sub_ent if sub_has_ent else None)
                     except Exception:
                         pass
-            macho_lc.resign(mp_dst_dir, "com.apple.mobilephone", mp_ent if has_ent else None)
+            macho_lc.resign(mp_dst_dir if a10_host.IS_MACOS else mp_bin, "com.apple.mobilephone", mp_ent if has_ent else None)
             print("  [+] Retargeted & signed /Applications/MobilePhone.app")
 
             fp_orig_dst = pull18("usr/sbin/fairplayd.A2")
@@ -546,7 +546,7 @@ def main():
             shutil.copy2(ssh_pub, os.path.join(ygr_root, "authorized_keys"))
             os.chmod(os.path.join(ygr_root, "authorized_keys"), 0o644)
             ver_p = os.path.join(V5_ROOT, "VERSION")
-            ygr_ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.1.5"
+            ygr_ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.2.1"
             open(os.path.join(stage, "yigitzra1n", "version"), "w").write(f"yigitzra1n-v{ygr_ver}-{MODEL_DIR.lower()}-18.7.12\n")
             os.makedirs(os.path.join(stage, "usr", "local", "share", "yigitzra1n"), exist_ok=True)
             import json as _json

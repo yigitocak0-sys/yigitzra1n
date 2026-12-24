@@ -35,50 +35,81 @@ def find_free_port(start: int = 2230) -> int:
                 return port
     return start
 
-def detect_target_udid() -> str:
+def detect_target_device() -> tuple[str, str]:
     if not shutil.which("idevice_id") or not shutil.which("ideviceinfo"):
-        return ""
+        return "", ""
     try:
         out = subprocess.check_output(["idevice_id", "-l"], text=True, stderr=subprocess.DEVNULL, timeout=3.0)
     except Exception:
-        return ""
+        return "", ""
     for line in out.splitlines():
         uid = line.strip()
         if not uid or uid.startswith(("SSHRD", "ffffffff")):
             continue
-        try:
-            ptype = subprocess.check_output(
-                ["ideviceinfo", "-u", uid, "-k", "ProductType"],
-                text=True,
-                stderr=subprocess.DEVNULL,
-                timeout=3.0,
-            ).strip()
-            if ptype == "iPhone8,1":
-                return uid
-        except Exception:
-            continue
+        for extra in (["-s"], []):
+            try:
+                ptype = subprocess.check_output(
+                    ["ideviceinfo", "-u", uid, *extra, "-k", "ProductType"],
+                    text=True,
+                    stderr=subprocess.DEVNULL,
+                    timeout=3.0,
+                ).strip()
+                if ptype in ("iPhone8,1", "iPhone9,3", "iPhone9,4"):
+                    return uid, ptype
+            except Exception:
+                continue
+    return "", ""
+
+def detect_target_udid() -> str:
+    uid, _ = detect_target_device()
+    return uid
+
+def _find_a10_ssh_key() -> str:
+    root = Path(__file__).resolve().parent.parent
+    cands = [
+        root / "build/d111_ios18/deps/ssh/ygr_a10_ed25519",
+        Path.home() / ".local/share/yigitzra1n/build/d111_ios18/deps/ssh/ygr_a10_ed25519",
+        Path.home() / "Library/Application Support/yigitzra1n/build/d111_ios18/deps/ssh/ygr_a10_ed25519",
+    ]
+    for c in cands:
+        if c.is_file():
+            try:
+                os.chmod(c, 0o600)
+            except OSError:
+                pass
+            return str(c)
     return ""
 
 @contextmanager
 def open_usb_ssh(host: str = "127.0.0.1", explicit_port: int = 0, password: str = "alpine", wait_tries: int = 12):
-    for req in ("sshpass", "ssh"):
-        if not shutil.which(req):
-            raise RuntimeError(f"Missing required tool: {req}")
+    if not shutil.which("ssh"):
+        raise RuntimeError("Missing required tool: ssh")
 
     is_local = host in ("127.0.0.1", "localhost")
-    port = explicit_port if explicit_port > 0 else (find_free_port() if is_local else 22)
+    udid, ptype = detect_target_device() if is_local else ("", "")
+    is_a10 = ptype in ("iPhone9,3", "iPhone9,4")
+    ssh_key = _find_a10_ssh_key() if is_a10 else ""
+    remote_port = 2222 if is_a10 else 22
+    if not ssh_key and not shutil.which("sshpass"):
+        raise RuntimeError("Missing required tool: sshpass")
+
+    port = explicit_port if explicit_port > 0 else (find_free_port() if is_local else remote_port)
     iproxy_proc = None
     master_proc = None
     cm_dir = tempfile.mkdtemp(prefix="ygssh_", dir="/tmp")
     cm_sock = os.path.join(cm_dir, "s")
+
+    def auth_opts() -> list[str]:
+        if ssh_key:
+            return ["-i", ssh_key, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes"]
+        return ["-o", "PubkeyAuthentication=no", "-o", "PreferredAuthentications=password"]
 
     def base_opts(p: int) -> list[str]:
         return [
             "-o", "StrictHostKeyChecking=no",
             "-o", "UserKnownHostsFile=/dev/null",
             "-o", "LogLevel=ERROR",
-            "-o", "PubkeyAuthentication=no",
-            "-o", "PreferredAuthentications=password",
+            *auth_opts(),
             "-o", "ConnectTimeout=4",
             "-p", str(p),
         ]
@@ -88,8 +119,7 @@ def open_usb_ssh(host: str = "127.0.0.1", explicit_port: int = 0, password: str 
             "-o", "StrictHostKeyChecking=no",
             "-o", "UserKnownHostsFile=/dev/null",
             "-o", "LogLevel=ERROR",
-            "-o", "PubkeyAuthentication=no",
-            "-o", "PreferredAuthentications=password",
+            *auth_opts(),
             "-o", "ControlMaster=no",
             "-o", f"ControlPath={cm_sock}",
             "-o", "ConnectTimeout=4",
@@ -98,15 +128,14 @@ def open_usb_ssh(host: str = "127.0.0.1", explicit_port: int = 0, password: str 
 
     try:
         if is_local and explicit_port == 0 and shutil.which("iproxy"):
-            udid = detect_target_udid()
             cmd = ["iproxy"]
             if udid:
                 cmd += ["-u", udid]
             help_txt = subprocess.run(["iproxy", "--help"], capture_output=True, text=True).stdout
             if "LOCAL_PORT:DEVICE_PORT" in help_txt:
-                cmd.append(f"{port}:22")
+                cmd.append(f"{port}:{remote_port}")
             else:
-                cmd += [str(port), "22"]
+                cmd += [str(port), str(remote_port)]
             iproxy_proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             time.sleep(0.5)
 
@@ -117,15 +146,15 @@ def open_usb_ssh(host: str = "127.0.0.1", explicit_port: int = 0, password: str 
                     os.unlink(cm_sock)
                 except OSError:
                     pass
+            master_cmd = (["ssh"] if ssh_key else ["sshpass", "-p", password, "ssh"]) + [
+                "-M", "-N",
+                "-o", "ControlPersist=no",
+                "-o", f"ControlPath={cm_sock}",
+                *base_opts(port),
+                f"root@{host}",
+            ]
             master_proc = subprocess.Popen(
-                [
-                    "sshpass", "-p", password, "ssh",
-                    "-M", "-N",
-                    "-o", "ControlPersist=no",
-                    "-o", f"ControlPath={cm_sock}",
-                    *base_opts(port),
-                    f"root@{host}",
-                ],
+                master_cmd,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 from __future__ import annotations
+import glob
 import json
 import os
 import platform
@@ -35,10 +36,15 @@ def host_bin_dirs() -> list[str]:
     linux_dir = os.path.join(HOST_BIN_ROOT, f"linux-{HOST_ARCH}")
     if not os.path.isdir(linux_dir):
         linux_dir = os.path.join(HOST_BIN_ROOT, "linux-x86_64")
+    home = os.path.expanduser("~")
+    llvm_dirs = sorted(glob.glob("/usr/lib/llvm-*/bin"), reverse=True)
     return [
         linux_dir,
         boot_bin,
+        os.path.join(home, ".cache", "yigitzra1n", "bin"),
+        os.path.join(home, ".local", "share", "yigitzra1n", "host_bin"),
         HOST_BIN_ROOT,
+        *llvm_dirs,
         "/usr/local/bin",
         "/usr/bin",
         "/usr/sbin",
@@ -49,14 +55,16 @@ def find_host_bin(name: str) -> str:
     def _blocked_snap(path: str) -> bool:
         return name == "ipsw" and (path.startswith("/snap/") or "/snap/" in path or "/var/lib/snapd/" in path)
 
-    for d in host_bin_dirs():
+    seen: set[str] = set()
+    search_dirs = list(host_bin_dirs()) + [d for d in os.environ.get("PATH", "").split(os.pathsep) if d]
+    for d in search_dirs:
+        if d in seen:
+            continue
+        seen.add(d)
         p = os.path.join(d, name)
         if os.path.isfile(p) and os.access(p, os.X_OK) and not _blocked_snap(p):
             return p
-    found = shutil.which(name) or ""
-    if found and _blocked_snap(found):
-        return ""
-    return found
+    return ""
 
 def work_tmp_root() -> str:
     d = os.environ.get("YIGITZRA1N_TMPDIR") or os.path.join(V5_ROOT, "build", ".tmp")
@@ -99,10 +107,10 @@ def apple_clang_cmd(ios_sdk: str, ios_ver: str = "16.0") -> list[str]:
     ]
     if IS_LINUX:
         if shutil.which("ld.lld") or shutil.which("ld64.lld") or shutil.which("lld"):
-            cmd.append("-fuse-ld=lld")
+            cmd.extend(["-fuse-ld=lld", "-Wl,-headerpad_max_install_names"])
         else:
             cmd.extend(_linux_apple_ld_flag())
-            cmd.extend([f"-F{ios_sdk}/System/Library/Frameworks", f"-L{ios_sdk}/usr/lib"])
+            cmd.extend(["-Wl,-headerpad_max_install_names", f"-F{ios_sdk}/System/Library/Frameworks", f"-L{ios_sdk}/usr/lib"])
     return cmd
 
 def apple_kext_cmd() -> list[str]:
@@ -124,9 +132,18 @@ def apple_kext_cmd() -> list[str]:
     return cmd
 
 def sign_macho(path: str, ident: str, ent_plist: str | None = None, der: bool = False) -> None:
+    import plistlib
     os.chmod(path, os.stat(path).st_mode | 0o200)
-    has_ent = bool(ent_plist and os.path.isfile(ent_plist) and os.path.getsize(ent_plist) > 10)
+    has_ent = False
+    if ent_plist is not None:
+        if not os.path.isfile(ent_plist):
+            raise FileNotFoundError(f"Missing requested entitlement plist: {ent_plist}")
+        with open(ent_plist, "rb") as ef:
+            if not isinstance(plistlib.load(ef), dict):
+                raise ValueError(f"Invalid entitlement plist dictionary: {ent_plist}")
+        has_ent = True
     if IS_MACOS:
+        subprocess.call(["/usr/bin/xattr", "-cr", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         cmd = ["codesign", "-f", "-s", "-", "--pagesize", "4096", "-i", ident]
         if has_ent:
             cmd += ["--entitlements", ent_plist]
@@ -134,12 +151,27 @@ def sign_macho(path: str, ident: str, ent_plist: str | None = None, der: bool = 
                 cmd.append("--generate-entitlement-der")
         cmd.append(path)
         subprocess.check_call(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return
-    ldid = find_host_bin("ldid")
-    if not ldid:
-        raise RuntimeError("Missing ldid in tools/host_bin/linux-x86_64")
-    cmd = [ldid, "-Cadhoc", f"-I{ident}", f"-S{ent_plist}" if has_ent else "-S", "-Hsha256", path]
-    subprocess.check_call(cmd, env=tool_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        ldid = find_host_bin("ldid")
+        if not ldid:
+            raise RuntimeError("Missing ldid in tools/host_bin/linux-x86_64")
+        cmd = [ldid, "-Cadhoc", f"-I{ident}", f"-S{ent_plist}" if has_ent else "-S", "-Hsha256", path]
+        subprocess.check_call(cmd, env=tool_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if has_ent and der:
+        check_path = path
+        if os.path.isdir(check_path):
+            stem = os.path.splitext(os.path.basename(check_path.rstrip("/")))[0]
+            for cand in (
+                os.path.join(check_path, stem),
+                os.path.join(check_path, "Contents", "MacOS", stem),
+            ):
+                if os.path.isfile(cand):
+                    check_path = cand
+                    break
+        if os.path.isfile(check_path):
+            raw_signed = open(check_path, "rb").read()
+            if b"\xfa\xde\x71\x72" not in raw_signed:
+                raise RuntimeError(f"Signed Mach-O {check_path} is missing DER entitlements blob (0xfade7172)")
 
 def _extract_macho_xml_entitlements(bin_path: str) -> bytes:
     import struct
@@ -207,11 +239,13 @@ def dump_entitlements_macho(bin_path: str, out_plist: str) -> bool:
         return True
     return False
 
-def tar_create(out_tar: str, src_dir: str, files_from: str | None = None, excludes: list[str] | None = None) -> None:
+def tar_create(out_tar: str, src_dir: str, files_from: str | None = None, excludes: list[str] | None = None, ustar: bool = False) -> None:
     if IS_MACOS:
         cmd = ["tar", "--no-mac-metadata", "--uid", "0", "--gid", "0", "--uname", "root", "--gname", "wheel"]
     else:
         cmd = ["tar", "--numeric-owner", "--owner=0", "--group=0"]
+        if ustar:
+            cmd.append("--format=ustar")
     cmd += ["-cf", out_tar, "-C", src_dir]
     if excludes:
         for ex in excludes:

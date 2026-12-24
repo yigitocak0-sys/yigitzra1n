@@ -18,9 +18,13 @@ os.umask(0o022)
 if platform.system() == "Darwin":
     _DEFAULT_TMP = Path("/tmp")
 else:
-    _DEFAULT_TMP = ROOT_DIR / "build/.tmp"
-    _DEFAULT_TMP.mkdir(parents=True, exist_ok=True)
-    os.environ.setdefault("TMPDIR", str(_DEFAULT_TMP))
+    _env_tmp = os.environ.get("TMPDIR", "").strip()
+    if _env_tmp and os.path.isdir(_env_tmp) and os.access(_env_tmp, os.W_OK):
+        _DEFAULT_TMP = Path(_env_tmp)
+    else:
+        _DEFAULT_TMP = ROOT_DIR / "build/.tmp"
+        _DEFAULT_TMP.mkdir(parents=True, exist_ok=True)
+        os.environ["TMPDIR"] = str(_DEFAULT_TMP)
     tempfile.tempdir = str(_DEFAULT_TMP)
 MACHO_MAGICS = {0xFEEDFACE, 0xCEFAEDFE, 0xFEEDFACF, 0xCFFAEDFE, 0xCAFEBABE, 0xBEBAFECA}
 
@@ -44,8 +48,26 @@ def is_macho(path: Path) -> bool:
 def sign_binary(binary_path: Path, ent_path: Path = None) -> None:
     if platform.system() != "Darwin":
         ident = "org.coolstar.SileoStore" if binary_path.name == "Sileo" else binary_path.name
+        orig_mode = binary_path.stat().st_mode & 0o7777
+        parent_mode = binary_path.parent.stat().st_mode & 0o7777
+        if not (parent_mode & 0o200):
+            os.chmod(binary_path.parent, parent_mode | 0o700)
+        if not (orig_mode & 0o200):
+            os.chmod(binary_path, orig_mode | 0o200)
+        env = os.environ.copy()
+        ld_dir = str(ROOT_DIR / "tools/host_bin/linux-x86_64")
+        if os.path.isdir(ld_dir):
+            prev = env.get("LD_LIBRARY_PATH", "")
+            env["LD_LIBRARY_PATH"] = f"{ld_dir}:{prev}".rstrip(":")
         cmd = [_ldid_bin(), "-Cadhoc", f"-I{ident}", f"-S{ent_path}" if ent_path is not None else "-S", "-Hsha256", str(binary_path)]
-        subprocess.run(cmd, check=True, capture_output=True)
+        res = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        try:
+            os.chmod(binary_path, orig_mode)
+        except OSError:
+            pass
+        if res.returncode != 0:
+            err = (res.stderr or res.stdout or "").strip()
+            raise RuntimeError(f"ldid failed on {binary_path} (rc={res.returncode}): {err}")
         return
 
     subprocess.run(["/usr/bin/xattr", "-c", str(binary_path)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -158,8 +180,26 @@ def load_ramdisk_helpers():
     spec.loader.exec_module(mod)
     return mod
 
+def _pipe_zstd_tar(zstd_bin: str, archive: Path, tar_args: list[str], capture: bool = False) -> str:
+    p1 = subprocess.Popen([zstd_bin, "-dc", str(archive)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    p2 = subprocess.Popen(
+        ["tar", *tar_args],
+        stdin=p1.stdout,
+        stdout=subprocess.PIPE if capture else None,
+        stderr=subprocess.PIPE,
+    )
+    assert p1.stdout is not None
+    p1.stdout.close()
+    out_b, err2_b = p2.communicate()
+    _, err1_b = p1.communicate()
+    if p1.returncode != 0 or p2.returncode != 0:
+        e1 = (err1_b or b"").decode("utf-8", "replace").strip()
+        e2 = (err2_b or b"").decode("utf-8", "replace").strip()
+        raise RuntimeError(f"zstd|tar failed on {archive.name} (zstd={p1.returncode}, tar={p2.returncode}): {e1} {e2}".strip())
+    return (out_b or b"").decode("utf-8", "replace") if capture else ""
+
 def extract_deb_payload(deb_path: Path, stage_jb_parent: Path, zstd_bin: str, meta_out: list) -> None:
-    with tempfile.TemporaryDirectory(prefix="deb_stage_", dir="/tmp") as td_s:
+    with tempfile.TemporaryDirectory(prefix="deb_stage_", dir=str(_DEFAULT_TMP)) as td_s:
         td = Path(td_s)
         subprocess.run(["ar", "x", str(deb_path)], cwd=td, check=True)
 
@@ -167,11 +207,7 @@ def extract_deb_payload(deb_path: Path, stage_jb_parent: Path, zstd_bin: str, me
         if data_tar is None:
             raise RuntimeError(f"Missing data.tar inside {deb_path.name}")
         if data_tar.suffix == ".zst":
-            subprocess.run(
-                f'"{zstd_bin}" -dc "{data_tar}" | tar -C "{stage_jb_parent}" -xf -',
-                shell=True,
-                check=True,
-            )
+            _pipe_zstd_tar(zstd_bin, data_tar, ["-C", str(stage_jb_parent), "-xf", "-"])
         elif data_tar.suffix == ".xz":
             subprocess.run(["tar", "-C", str(stage_jb_parent), "-xJf", str(data_tar)], check=True)
         elif data_tar.suffix == ".gz":
@@ -183,11 +219,7 @@ def extract_deb_payload(deb_path: Path, stage_jb_parent: Path, zstd_bin: str, me
         ctrl_dir = td / "ctrl"
         ctrl_dir.mkdir()
         if ctrl_tar.suffix == ".zst":
-            subprocess.run(
-                f'"{zstd_bin}" -dc "{ctrl_tar}" | tar -C "{ctrl_dir}" -xf -',
-                shell=True,
-                check=True,
-            )
+            _pipe_zstd_tar(zstd_bin, ctrl_tar, ["-C", str(ctrl_dir), "-xf", "-"])
         elif ctrl_tar.suffix == ".xz":
             subprocess.run(["tar", "-C", str(ctrl_dir), "-xJf", str(ctrl_tar)], check=True)
         elif ctrl_tar.suffix == ".gz":
@@ -207,12 +239,7 @@ def extract_deb_payload(deb_path: Path, stage_jb_parent: Path, zstd_bin: str, me
             return
 
         if data_tar.suffix == ".zst":
-            flist_raw = subprocess.check_output(
-                f'"{zstd_bin}" -dc "{data_tar}" | tar -tf -',
-                shell=True,
-                text=True,
-                errors="replace",
-            )
+            flist_raw = _pipe_zstd_tar(zstd_bin, data_tar, ["-tf", "-"], capture=True)
         else:
             flist_raw = subprocess.check_output(["tar", "-tf", str(data_tar)], text=True, errors="replace")
 
@@ -301,14 +328,25 @@ def upsert_dpkg_metadata(jb_root: Path, meta_list: list) -> None:
 
 def read_existing_entitlements(bin_path: Path):
     if platform.system() == "Darwin":
-        proc = subprocess.run(
+        for cmd in (
             ["codesign", "-d", "--entitlements", "-", "--xml", str(bin_path)],
-            capture_output=True,
-        )
+            ["codesign", "-d", "--entitlements", ":-", str(bin_path)],
+        ):
+            proc = subprocess.run(cmd, capture_output=True)
+            if proc.returncode == 0 and proc.stdout:
+                out = proc.stdout
+                if out.startswith(b"\xfa\xde\x71\x71") and len(out) > 8:
+                    out = out[8:]
+                xi = out.find(b"<?xml")
+                if xi >= 0:
+                    out = out[xi:]
+                out = out.strip(b"\x00 \t\r\n")
+                if b"<plist" in out:
+                    return out
     else:
         proc = subprocess.run([_ldid_bin(), "-e", str(bin_path)], capture_output=True)
-    if proc.returncode == 0 and proc.stdout and b"<plist" in proc.stdout:
-        return proc.stdout
+        if proc.returncode == 0 and proc.stdout and b"<plist" in proc.stdout:
+            return proc.stdout
 
     try:
         raw = bin_path.read_bytes()
@@ -391,11 +429,12 @@ def main() -> int:
         cleanup_extract = False
 
     bundled_zstd = Path(__file__).resolve().parent.parent / "tools/host_bin/macos-universal/zstd"
-    zstd_bin = (
-        str(bundled_zstd)
-        if (os.uname().sysname == "Darwin" and bundled_zstd.is_file() and os.access(bundled_zstd, os.X_OK))
-        else (shutil.which("zstd") or "/opt/homebrew/bin/zstd")
-    )
+    if os.uname().sysname == "Darwin" and bundled_zstd.is_file() and os.access(bundled_zstd, os.X_OK):
+        zstd_bin = str(bundled_zstd)
+    else:
+        zstd_bin = shutil.which("zstd") or ("/opt/homebrew/bin/zstd" if os.uname().sysname == "Darwin" else "")
+    if not zstd_bin or not os.path.isfile(zstd_bin):
+        raise RuntimeError("Missing 'zstd' binary in PATH (install zstd package).")
 
     debs = []
     if args.deb_dir:

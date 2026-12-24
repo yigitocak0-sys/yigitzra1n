@@ -3,6 +3,8 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <mach/mach.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
@@ -10,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -21,10 +24,39 @@ extern int reboot(int howto);
 #define YGR_PORT  41818
 #define YGR_LOCKDOWN_PORT 62078
 #define YGR_MAGIC 0x31524759u
+#ifndef SIOCLL_START
+#define SIOCLL_START 0xc0806982UL
+#endif
+
+struct ygr_in6_addrlifetime {
+    time_t ia6t_expire;
+    time_t ia6t_preferred;
+    uint32_t ia6t_vltime;
+    uint32_t ia6t_pltime;
+};
+
+struct ygr_in6_aliasreq {
+    char ifra_name[IFNAMSIZ];
+    struct sockaddr_in6 ifra_addr;
+    struct sockaddr_in6 ifra_dstaddr;
+    struct sockaddr_in6 ifra_prefixmask;
+    int ifra_flags;
+    struct ygr_in6_addrlifetime ifra_lifetime;
+};
+
+_Static_assert(sizeof(struct ygr_in6_aliasreq) == 128, "in6_aliasreq size mismatch");
 
 typedef const void *CFTypeRef;
 typedef const void *CFStringRef;
-typedef int kern_return_t;
+typedef const void *CFNumberRef;
+typedef const void *CFDataRef;
+typedef const void *CFDictionaryRef;
+typedef long CFIndex;
+typedef uint32_t io_object_t;
+typedef io_object_t io_service_t;
+typedef io_object_t io_connect_t;
+typedef io_object_t io_iterator_t;
+typedef io_object_t io_registry_entry_t;
 typedef void *IOUSBDeviceControllerRef;
 typedef void *IOUSBDeviceDescriptionRef;
 
@@ -94,21 +126,28 @@ static void send_reply(int fd, int32_t status, const char *body) {
     send_reply_raw(fd, status, body, body ? strlen(body) : 0);
 }
 
-static void mkdir_p(const char *path, mode_t mode) {
+static int mkdir_p(const char *path, mode_t mode) {
+    if (!path || !path[0]) return -EINVAL;
     char tmp[1024];
-    snprintf(tmp, sizeof(tmp), "%s", path);
+    int n = snprintf(tmp, sizeof(tmp), "%s", path);
+    if (n <= 0 || (size_t)n >= sizeof(tmp)) return -ENAMETOOLONG;
     size_t len = strlen(tmp);
     while (len > 1 && tmp[len - 1] == '/') tmp[--len] = '\0';
     for (char *p = tmp + 1; *p; p++) {
         if (*p == '/') {
             *p = '\0';
             struct stat st;
-            if (lstat(tmp, &st) != 0) mkdir(tmp, 0755);
+            if (lstat(tmp, &st) != 0) {
+                if (mkdir(tmp, 0755) != 0 && errno != EEXIST) return -errno;
+            }
             *p = '/';
         }
     }
     struct stat st;
-    if (lstat(tmp, &st) != 0) mkdir(tmp, mode);
+    if (lstat(tmp, &st) != 0) {
+        if (mkdir(tmp, mode) != 0 && errno != EEXIST) return -errno;
+    }
+    return 0;
 }
 
 static int rm_rf(const char *path) {
@@ -138,19 +177,296 @@ static void *dlopen_any(const char *const *paths) {
     return NULL;
 }
 
+static void *get_cf_handle(void) {
+    static void *h = NULL;
+    if (!h) {
+        const char *cf_paths[] = {
+            "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+            "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+            NULL
+        };
+        h = dlopen_any(cf_paths);
+    }
+    return h;
+}
+
+static void *get_io_handle(void) {
+    static void *h = NULL;
+    if (!h) {
+        const char *io_paths[] = {
+            "/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit",
+            "/System/Library/Frameworks/IOKit.framework/IOKit",
+            NULL
+        };
+        h = dlopen_any(io_paths);
+    }
+    return h;
+}
+
+static void disable_iowatchdog(void) {
+    void *io = get_io_handle();
+    if (!io) return;
+
+    typedef CFDictionaryRef (*fn_Match)(const char *);
+    typedef io_service_t (*fn_GetSvc)(mach_port_t, CFDictionaryRef);
+    typedef kern_return_t (*fn_Open)(io_service_t, task_port_t, uint32_t, io_connect_t *);
+    typedef kern_return_t (*fn_Rel)(io_object_t);
+    typedef kern_return_t (*fn_Close)(io_connect_t);
+    typedef kern_return_t (*fn_CallScalar)(io_connect_t, uint32_t, const uint64_t *, uint32_t, uint64_t *, uint32_t *);
+
+    fn_Match pMatch = (fn_Match)dlsym(io, "IOServiceMatching");
+    fn_GetSvc pGetSvc = (fn_GetSvc)dlsym(io, "IOServiceGetMatchingService");
+    fn_Open pOpen = (fn_Open)dlsym(io, "IOServiceOpen");
+    fn_Rel pRel = (fn_Rel)dlsym(io, "IOObjectRelease");
+    fn_Close pClose = (fn_Close)dlsym(io, "IOServiceClose");
+    fn_CallScalar pCall = (fn_CallScalar)dlsym(io, "IOConnectCallScalarMethod");
+    if (!pMatch || !pGetSvc || !pOpen || !pRel || !pClose || !pCall) return;
+
+    CFDictionaryRef m = pMatch("IOWatchdog");
+    if (!m) return;
+    io_service_t svc = pGetSvc(0, m);
+    if (!svc) return;
+    io_connect_t conn = 0;
+    kern_return_t kr = pOpen(svc, mach_task_self(), 1, &conn);
+    pRel(svc);
+    if (kr == 0 && conn) {
+        kern_return_t ckr = pCall(conn, 3, NULL, 0, NULL, NULL);
+        pClose(conn);
+        if (ckr == 0) {
+            fprintf(stderr, "[ygr_a10_installer] IOWatchdog userspace monitoring disabled\n");
+        } else {
+            fprintf(stderr, "[ygr_a10_installer] IOWatchdog disable selector returned kr=0x%x\n", ckr);
+        }
+    } else {
+        fprintf(stderr, "[ygr_a10_installer] IOWatchdog open returned kr=0x%x\n", kr);
+    }
+}
+
+static int bring_up_ifname(const char *ifname, int is_loopback) {
+    if (!ifname || !ifname[0]) return -1;
+    static char configured_ifs[16][IFNAMSIZ];
+    static int configured_cnt = 0;
+    int already_logged = 0;
+    for (int i = 0; i < configured_cnt; i++) {
+        if (!strcmp(configured_ifs[i], ifname)) {
+            already_logged = 1;
+            break;
+        }
+    }
+
+    int fd6 = socket(AF_INET6, SOCK_DGRAM, 0);
+    int fd4 = socket(AF_INET, SOCK_DGRAM, 0);
+    int ll_rc = -1;
+    int up_rc = -1;
+
+    if (!is_loopback && fd6 >= 0) {
+        struct ygr_in6_aliasreq ifra6;
+        memset(&ifra6, 0, sizeof(ifra6));
+        snprintf(ifra6.ifra_name, sizeof(ifra6.ifra_name), "%s", ifname);
+        ll_rc = ioctl(fd6, SIOCLL_START, &ifra6);
+    }
+
+    int ctl_fd = (fd6 >= 0) ? fd6 : fd4;
+    if (ctl_fd >= 0) {
+        struct ifreq ifr;
+        memset(&ifr, 0, sizeof(ifr));
+        snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", ifname);
+        if (ioctl(ctl_fd, SIOCGIFFLAGS, &ifr) == 0) {
+            if (!(ifr.ifr_flags & IFF_UP)) {
+                ifr.ifr_flags |= IFF_UP;
+                up_rc = ioctl(ctl_fd, SIOCSIFFLAGS, &ifr);
+            } else {
+                up_rc = 0;
+            }
+        }
+    }
+
+    if (is_loopback && fd4 >= 0) {
+        struct ifreq ifr4;
+        memset(&ifr4, 0, sizeof(ifr4));
+        snprintf(ifr4.ifr_name, sizeof(ifr4.ifr_name), "%s", ifname);
+        if (ioctl(fd4, SIOCGIFADDR, &ifr4) != 0) {
+            struct ifaliasreq ifra4;
+            memset(&ifra4, 0, sizeof(ifra4));
+            snprintf(ifra4.ifra_name, sizeof(ifra4.ifra_name), "%s", ifname);
+            struct sockaddr_in *addr = (struct sockaddr_in *)&ifra4.ifra_addr;
+            struct sockaddr_in *mask = (struct sockaddr_in *)&ifra4.ifra_mask;
+            addr->sin_len = sizeof(*addr);
+            addr->sin_family = AF_INET;
+            addr->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            mask->sin_len = sizeof(*mask);
+            mask->sin_family = AF_INET;
+            mask->sin_addr.s_addr = htonl(0xff000000u);
+            (void)ioctl(fd4, SIOCAIFADDR, &ifra4);
+        }
+    }
+
+    if (fd6 >= 0) close(fd6);
+    if (fd4 >= 0) close(fd4);
+
+    if (up_rc == 0 && !already_logged) {
+        if (configured_cnt < 16) {
+            snprintf(configured_ifs[configured_cnt++], IFNAMSIZ, "%s", ifname);
+        }
+        fprintf(stderr, "[ygr_a10_installer] network interface %s ready (ll=%d)\n", ifname, ll_rc);
+    }
+    return up_rc;
+}
+
+static int config_usb_network_interfaces(void) {
+    (void)bring_up_ifname("lo0", 1);
+
+    void *cf = get_cf_handle();
+    void *io = get_io_handle();
+    int ext_ready = 0;
+
+    if (cf && io) {
+        typedef unsigned char CFBool;
+        typedef CFStringRef (*fn_CFStr)(CFTypeRef, const char *, uint32_t);
+        typedef CFBool (*fn_CFStrGet)(CFStringRef, char *, CFIndex, uint32_t);
+        typedef CFNumberRef (*fn_CFNumCreate)(CFTypeRef, CFIndex, const void *);
+        typedef CFBool (*fn_CFNumGet)(CFNumberRef, CFIndex, void *);
+        typedef CFDataRef (*fn_CFDataCreate)(CFTypeRef, const uint8_t *, CFIndex);
+        typedef CFDictionaryRef (*fn_CFDictCreate)(CFTypeRef, const void **, const void **, CFIndex, const void *, const void *);
+        typedef void (*fn_CFRel)(CFTypeRef);
+        typedef CFDictionaryRef (*fn_Match)(const char *);
+        typedef io_service_t (*fn_GetSvc)(mach_port_t, CFDictionaryRef);
+        typedef kern_return_t (*fn_GetSvcs)(mach_port_t, CFDictionaryRef, io_iterator_t *);
+        typedef io_object_t (*fn_IterNext)(io_iterator_t);
+        typedef kern_return_t (*fn_Open)(io_service_t, task_port_t, uint32_t, io_connect_t *);
+        typedef kern_return_t (*fn_Close)(io_connect_t);
+        typedef kern_return_t (*fn_Rel)(io_object_t);
+        typedef kern_return_t (*fn_GetID)(io_registry_entry_t, uint64_t *);
+        typedef CFTypeRef (*fn_GetProp)(io_registry_entry_t, CFStringRef, CFTypeRef, uint32_t);
+        typedef kern_return_t (*fn_SetProps)(io_connect_t, CFTypeRef);
+
+        fn_CFStr pCFStr = (fn_CFStr)dlsym(cf, "CFStringCreateWithCString");
+        fn_CFStrGet pCFStrGet = (fn_CFStrGet)dlsym(cf, "CFStringGetCString");
+        fn_CFNumCreate pCFNum = (fn_CFNumCreate)dlsym(cf, "CFNumberCreate");
+        fn_CFNumGet pCFNumGet = (fn_CFNumGet)dlsym(cf, "CFNumberGetValue");
+        fn_CFDataCreate pCFData = (fn_CFDataCreate)dlsym(cf, "CFDataCreate");
+        fn_CFDictCreate pCFDict = (fn_CFDictCreate)dlsym(cf, "CFDictionaryCreate");
+        fn_CFRel pCFRel = (fn_CFRel)dlsym(cf, "CFRelease");
+        const void *pKeyCb = dlsym(cf, "kCFTypeDictionaryKeyCallBacks");
+        const void *pValCb = dlsym(cf, "kCFTypeDictionaryValueCallBacks");
+
+        fn_Match pMatch = (fn_Match)dlsym(io, "IOServiceMatching");
+        fn_GetSvc pGetSvc = (fn_GetSvc)dlsym(io, "IOServiceGetMatchingService");
+        fn_GetSvcs pGetSvcs = (fn_GetSvcs)dlsym(io, "IOServiceGetMatchingServices");
+        fn_IterNext pNext = (fn_IterNext)dlsym(io, "IOIteratorNext");
+        fn_Open pOpen = (fn_Open)dlsym(io, "IOServiceOpen");
+        fn_Close pClose = (fn_Close)dlsym(io, "IOServiceClose");
+        fn_Rel pRel = (fn_Rel)dlsym(io, "IOObjectRelease");
+        fn_GetID pGetID = (fn_GetID)dlsym(io, "IORegistryEntryGetRegistryEntryID");
+        fn_GetProp pGetProp = (fn_GetProp)dlsym(io, "IORegistryEntryCreateCFProperty");
+        fn_SetProps pSetProps = (fn_SetProps)dlsym(io, "IOConnectSetCFProperties");
+
+        if (pCFStr && pCFStrGet && pCFNum && pCFNumGet && pCFData && pCFDict && pCFRel && pKeyCb && pValCb &&
+            pMatch && pGetSvc && pGetSvcs && pNext && pOpen && pClose && pRel && pGetID && pGetProp && pSetProps) {
+            io_connect_t stack_conn = 0;
+            CFDictionaryRef sm = pMatch("IONetworkStack");
+            if (sm) {
+                io_service_t stack_svc = pGetSvc(0, sm);
+                if (stack_svc) {
+                    (void)pOpen(stack_svc, mach_task_self(), 0, &stack_conn);
+                    pRel(stack_svc);
+                }
+            }
+
+            io_iterator_t iter = 0;
+            CFDictionaryRef im = pMatch("IONetworkInterface");
+            if (im && pGetSvcs(0, im, &iter) == 0 && iter) {
+                CFStringRef kUnit = pCFStr(NULL, "IOInterfaceUnit", 0x08000100u);
+                CFStringRef kPref = pCFStr(NULL, "IOInterfaceNamePrefix", 0x08000100u);
+                CFStringRef kBsd = pCFStr(NULL, "BSD Name", 0x08000100u);
+                CFStringRef kCmd = pCFStr(NULL, "IONetworkStackUserCommand", 0x08000100u);
+                CFStringRef kEntry = pCFStr(NULL, "IORegistryEntryID", 0x08000100u);
+
+                io_object_t iface;
+                while (kUnit && kPref && kBsd && kCmd && kEntry && (iface = pNext(iter)) != 0) {
+                    CFTypeRef unitProp = pGetProp(iface, kUnit, NULL, 0);
+                    if (!unitProp && stack_conn) {
+                        uint64_t entry_id = 0;
+                        if (pGetID(iface, &entry_id) == 0 && entry_id != 0) {
+                            int32_t cmd_val = 1;
+                            int32_t unit_zero = 0;
+                            CFNumberRef nCmd = pCFNum(NULL, 3, &cmd_val);
+                            CFNumberRef nUnit = pCFNum(NULL, 3, &unit_zero);
+                            CFDataRef dEntry = pCFData(NULL, (const uint8_t *)&entry_id, 8);
+                            if (nCmd && nUnit && dEntry) {
+                                const void *keys[3] = { kCmd, kEntry, kUnit };
+                                const void *vals[3] = { nCmd, dEntry, nUnit };
+                                CFDictionaryRef dict = pCFDict(NULL, keys, vals, 3, pKeyCb, pValCb);
+                                if (dict) {
+                                    (void)pSetProps(stack_conn, dict);
+                                    pCFRel(dict);
+                                }
+                            }
+                            if (nCmd) pCFRel(nCmd);
+                            if (nUnit) pCFRel(nUnit);
+                            if (dEntry) pCFRel(dEntry);
+                        }
+                        unitProp = pGetProp(iface, kUnit, NULL, 0);
+                    }
+
+                    char bsd_name[IFNAMSIZ] = {0};
+                    CFTypeRef bsdProp = pGetProp(iface, kBsd, NULL, 0);
+                    if (bsdProp) {
+                        (void)pCFStrGet((CFStringRef)bsdProp, bsd_name, sizeof(bsd_name), 0x08000100u);
+                        pCFRel(bsdProp);
+                    }
+                    if (!bsd_name[0] && unitProp) {
+                        CFTypeRef prefProp = pGetProp(iface, kPref, NULL, 0);
+                        char pref[12] = {0};
+                        long unit_num = -1;
+                        if (prefProp) {
+                            (void)pCFStrGet((CFStringRef)prefProp, pref, sizeof(pref), 0x08000100u);
+                            pCFRel(prefProp);
+                        }
+                        if (pref[0] && pCFNumGet((CFNumberRef)unitProp, 10, &unit_num) && unit_num >= 0) {
+                            snprintf(bsd_name, sizeof(bsd_name), "%s%ld", pref, unit_num);
+                        }
+                    }
+                    if (unitProp) pCFRel(unitProp);
+
+                    if (bsd_name[0] && strcmp(bsd_name, "lo0") != 0) {
+                        if (bring_up_ifname(bsd_name, 0) == 0) {
+                            ext_ready++;
+                        }
+                    }
+                    pRel(iface);
+                }
+                pRel(iter);
+                if (kUnit) pCFRel(kUnit);
+                if (kPref) pCFRel(kPref);
+                if (kBsd) pCFRel(kBsd);
+                if (kCmd) pCFRel(kCmd);
+                if (kEntry) pCFRel(kEntry);
+            }
+            if (stack_conn) pClose(stack_conn);
+        }
+    }
+
+    struct if_nameindex *ifni = if_nameindex();
+    if (ifni) {
+        for (size_t i = 0; ifni[i].if_index != 0 && ifni[i].if_name != NULL; i++) {
+            const char *nm = ifni[i].if_name;
+            if (!strcmp(nm, "lo0")) continue;
+            if (!strncmp(nm, "en", 2) || !strncmp(nm, "usb", 3) || !strncmp(nm, "mux", 3)) {
+                if (bring_up_ifname(nm, 0) == 0) {
+                    ext_ready++;
+                }
+            }
+        }
+        if_freenameindex(ifni);
+    }
+
+    return ext_ready;
+}
+
 static int init_usb_mux(void) {
-    const char *cf_paths[] = {
-        "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
-        "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
-        NULL
-    };
-    const char *io_paths[] = {
-        "/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit",
-        "/System/Library/Frameworks/IOKit.framework/IOKit",
-        NULL
-    };
-    void *cf = dlopen_any(cf_paths);
-    void *io = dlopen_any(io_paths);
+    void *cf = get_cf_handle();
+    void *io = get_io_handle();
     if (!cf || !io) {
         fprintf(stderr, "[ygr_a10_installer] FATAL: dlopen CF/IOKit failed (cf=%p io=%p)\n", cf, io);
         return -1;
@@ -183,8 +499,16 @@ static int init_usb_mux(void) {
         fprintf(stderr, "[ygr_a10_installer] FATAL: IOUSBDeviceControllerCreate failed\n");
         return -1;
     }
+    const char *chosen_mode = "standardMuxOnly";
     CFStringRef mux = pCFStr(NULL, "standardMuxOnly", 0x08000100u);
-    IOUSBDeviceDescriptionRef d = pDesc(NULL, mux);
+    IOUSBDeviceDescriptionRef d = mux ? pDesc(NULL, mux) : NULL;
+    if (pCFRel && mux) pCFRel(mux);
+    if (!d) {
+        chosen_mode = "standardRestore";
+        CFStringRef rst = pCFStr(NULL, "standardRestore", 0x08000100u);
+        d = rst ? pDesc(NULL, rst) : NULL;
+        if (pCFRel && rst) pCFRel(rst);
+    }
     kern_return_t kr = -1;
     if (d) {
         if (pSer) {
@@ -194,12 +518,11 @@ static int init_usb_mux(void) {
         kr = pSet(ctrl, d);
         if (pCFRel) pCFRel(d);
     }
-    if (pCFRel && mux) pCFRel(mux);
     if (kr != 0) {
         fprintf(stderr, "[ygr_a10_installer] FATAL: IOUSBDeviceControllerSetDescription kr=0x%x\n", kr);
         return -1;
     }
-    fprintf(stderr, "[ygr_a10_installer] USB standardMuxOnly initialized cleanly\n");
+    fprintf(stderr, "[ygr_a10_installer] USB %s initialized cleanly\n", chosen_mode);
     return 0;
 }
 
@@ -716,21 +1039,50 @@ static void handle_client(int cfd) {
             if (rfd < 0) {
                 send_reply(cfd, -errno, strerror(errno));
             } else {
-                size_t total = 0;
-                ssize_t r = 0;
-                while (total < sizeof(outbuf)) {
-                    r = read(rfd, outbuf + total, sizeof(outbuf) - total);
-                    if (r < 0) { if (errno == EINTR) continue; break; }
-                    if (r == 0) break;
-                    total += (size_t)r;
+                const size_t max_read = 4u * 1024u * 1024u;
+                size_t cap = 65536;
+                char *rbuf = (char *)malloc(cap);
+                if (!rbuf) {
+                    close(rfd);
+                    send_reply(cfd, -ENOMEM, strerror(ENOMEM));
+                } else {
+                    size_t total = 0;
+                    ssize_t r = 0;
+                    int err_code = 0;
+                    for (;;) {
+                        if (total == cap) {
+                            if (cap >= max_read) {
+                                err_code = EFBIG;
+                                break;
+                            }
+                            size_t ncap = cap * 2;
+                            if (ncap > max_read) ncap = max_read;
+                            char *nb = (char *)realloc(rbuf, ncap);
+                            if (!nb) {
+                                err_code = ENOMEM;
+                                break;
+                            }
+                            rbuf = nb;
+                            cap = ncap;
+                        }
+                        r = read(rfd, rbuf + total, cap - total);
+                        if (r < 0) {
+                            if (errno == EINTR) continue;
+                            err_code = errno;
+                            break;
+                        }
+                        if (r == 0) break;
+                        total += (size_t)r;
+                    }
+                    close(rfd);
+                    if (err_code != 0) send_reply(cfd, -err_code, strerror(err_code));
+                    else send_reply_raw(cfd, 0, rbuf, total);
+                    free(rbuf);
                 }
-                close(rfd);
-                if (r < 0) send_reply(cfd, -errno, strerror(errno));
-                else send_reply_raw(cfd, 0, outbuf, total);
             }
         } else if (h.op == OP_MKDIR) {
-            mkdir_p(argbuf, 0755);
-            send_reply(cfd, 0, "ok");
+            int mrc = mkdir_p(argbuf, 0755);
+            send_reply(cfd, mrc, mrc == 0 ? "ok" : strerror(-mrc));
         } else if (h.op == OP_REBOOT) {
             send_reply(cfd, 0, "rebooting");
             sync();
@@ -753,6 +1105,7 @@ static int open_listen_v4(uint16_t port) {
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
     struct sockaddr_in sin;
     memset(&sin, 0, sizeof(sin));
+    sin.sin_len = sizeof(sin);
     sin.sin_family = AF_INET;
     sin.sin_port = htons(port);
     sin.sin_addr.s_addr = htonl(INADDR_ANY);
@@ -772,6 +1125,7 @@ static int open_listen_v6(uint16_t port) {
     setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &one, sizeof(one));
     struct sockaddr_in6 sin6;
     memset(&sin6, 0, sizeof(sin6));
+    sin6.sin6_len = sizeof(sin6);
     sin6.sin6_family = AF_INET6;
     sin6.sin6_port = htons(port);
     sin6.sin6_addr = in6addr_any;
@@ -827,6 +1181,9 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "noop")) return 0;
     signal(SIGPIPE, SIG_IGN);
 
+    disable_iowatchdog();
+    (void)bring_up_ifname("lo0", 1);
+
     for (int i = 0; i < 120 && access("/dev/disk1s1", F_OK) != 0 && access("/dev/disk0s1s1", F_OK) != 0; i++) {
         sleep(1);
     }
@@ -857,6 +1214,11 @@ int main(int argc, char **argv) {
         return 10;
     }
 
+    for (int nw = 0; nw < 12; nw++) {
+        if (config_usb_network_interfaces() > 0) break;
+        usleep(200000);
+    }
+
     fprintf(stderr, "[ygr_a10_installer] YGR1 native USB installer listening on :%d (v4=%d v6=%d) + preflight :%d (v4=%d v6=%d)\n",
             YGR_PORT, sfd4 >= 0, sfd6 >= 0, YGR_LOCKDOWN_PORT, lfd4 >= 0, lfd6 >= 0);
     struct pollfd pfds[4];
@@ -867,14 +1229,20 @@ int main(int argc, char **argv) {
     if (lfd4 >= 0) { pfds[nfds].fd = lfd4; pfds[nfds].events = POLLIN; is_lockdown[nfds] = 1; nfds++; }
     if (lfd6 >= 0) { pfds[nfds].fd = lfd6; pfds[nfds].events = POLLIN; is_lockdown[nfds] = 1; nfds++; }
 
+    int accepted_ygr = 0;
     for (;;) {
-        int pr = poll(pfds, nfds, 5000);
+        int pr = poll(pfds, nfds, accepted_ygr ? 5000 : 1000);
         if (pr < 0) {
             if (errno == EINTR) continue;
             usleep(100000);
             continue;
         }
-        if (pr == 0) continue;
+        if (pr == 0) {
+            if (!accepted_ygr) {
+                (void)config_usb_network_interfaces();
+            }
+            continue;
+        }
         for (int i = 0; i < nfds; i++) {
             if (!(pfds[i].revents & POLLIN)) continue;
             int cfd = accept(pfds[i].fd, NULL, NULL);
@@ -887,6 +1255,7 @@ int main(int argc, char **argv) {
             if (is_lockdown[i]) {
                 handle_preflight_client(cfd);
             } else {
+                accepted_ygr = 1;
                 handle_client(cfd);
             }
             close(cfd);

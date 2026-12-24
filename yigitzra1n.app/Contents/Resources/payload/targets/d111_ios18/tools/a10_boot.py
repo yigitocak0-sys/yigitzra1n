@@ -4,6 +4,8 @@ import argparse
 import ctypes
 import ctypes.util
 import os
+import select
+import signal
 import struct
 import subprocess
 import sys
@@ -35,7 +37,6 @@ if a10_host.IS_MACOS and not os.path.isfile(LIBUSB_PATH):
     LIBUSB_PATH = os.path.join(BIN, "libusb-1.0.dylib")
 
 P1_FLAGS = "0x4000001"
-# keep fakefs bit off for ramdisk boot
 P1_RAMDISK_FLAGS = "0x4000000"
 DEFAULT_BOOT_ARGS = "wdt=-1 wlan.factory=1"
 VERBOSE_BOOT_ARGS = "-v wdt=-1 wlan.factory=1"
@@ -53,14 +54,40 @@ def _log_raw(text: str) -> None:
     except Exception:
         pass
 
+def _kill_proc_tree(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+def _cleanup_stale_checkra1n() -> None:
+    try:
+        subprocess.run(["pkill", "-9", "-f", "/build/\\.tmp/checkra1n\\."], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2.0)
+    except Exception:
+        pass
+
 def _run_quiet(cmd: list[str], timeout: float | None = None, check: bool = False) -> subprocess.CompletedProcess:
     _log_raw(f"$ {' '.join(cmd)}")
+    proc = subprocess.Popen(
+        cmd,
+        env=_env(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+        start_new_session=True,
+    )
     try:
-        r = subprocess.run(cmd, env=_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=timeout)
-    except subprocess.TimeoutExpired as exc:
-        raw_out = exc.stdout or ""
-        if isinstance(raw_out, bytes):
-            raw_out = raw_out.decode("utf-8", errors="replace")
+        raw_out, _ = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_proc_tree(proc)
+        try:
+            raw_out, _ = proc.communicate(timeout=2.0)
+        except Exception:
+            raw_out = ""
         if raw_out:
             _log_raw(raw_out)
         _log_raw(f"[timeout after {timeout}s]")
@@ -70,12 +97,121 @@ def _run_quiet(cmd: list[str], timeout: float | None = None, check: bool = False
                 f"Step timed out after {int(timeout or 0)}s (replug USB-A cable, check udev permissions, or re-enter DFU). Log: {BOOT_LOG_PATH}\n{tail}"
             )
         return subprocess.CompletedProcess(cmd, 124, stdout=raw_out, stderr="")
-    if r.stdout:
-        _log_raw(r.stdout)
-    if check and r.returncode != 0:
-        tail = "\n".join(r.stdout.splitlines()[-12:]) if r.stdout else ""
-        raise RuntimeError(f"Step failed (rc={r.returncode}). Log: {BOOT_LOG_PATH}\n{tail}")
-    return r
+    if raw_out:
+        _log_raw(raw_out)
+    if check and proc.returncode != 0:
+        tail = "\n".join(raw_out.splitlines()[-12:]) if raw_out else ""
+        raise RuntimeError(f"Step failed (rc={proc.returncode}). Log: {BOOT_LOG_PATH}\n{tail}")
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout=raw_out, stderr="")
+
+def _run_palera1n(cmd: list[str], timeout: float = 90.0, check: bool = False) -> tuple[subprocess.CompletedProcess, bool]:
+    _cleanup_stale_checkra1n()
+    _log_raw(f"$ {' '.join(cmd)}")
+    proc = subprocess.Popen(
+        cmd,
+        env=_env(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        bufsize=0,
+        start_new_session=True,
+    )
+    fd = proc.stdout.fileno() if proc.stdout else -1
+    chunks: list[str] = []
+    pending = ""
+    start_t = time.monotonic()
+    checkmate_t: float | None = None
+    reminded = False
+    early_reason = ""
+    busy_count = 0
+
+    def _inspect_line(ln: str) -> None:
+        nonlocal checkmate_t, early_reason, busy_count
+        _log_raw(ln)
+        if "Checkmate!" in ln and checkmate_t is None:
+            checkmate_t = time.monotonic()
+        if "status_exploit_timeout_error" in ln or "Timed out waiting for download mode" in ln or "Timed out waiting for exploit trigger stage" in ln:
+            early_reason = "timeout"
+        elif "status_exploit_sanity_check_transfer_error" in ln or "Unable to perform checkm8:" in ln:
+            early_reason = "crashed"
+        elif "status_usb_claim_interface_error" in ln:
+            busy_count += 1
+            if busy_count >= 2:
+                early_reason = "busy"
+
+    try:
+        while True:
+            elapsed = time.monotonic() - start_t
+            if elapsed >= timeout:
+                _kill_proc_tree(proc)
+                _log_raw(f"[timeout after {timeout}s]")
+                raw_out = "".join(chunks)
+                if check:
+                    tail = "\n".join(raw_out.splitlines()[-12:]) if raw_out else ""
+                    raise RuntimeError(
+                        f"Step timed out after {int(timeout)}s (unplug & replug USB-A Lightning cable, check udev permissions, or re-enter DFU). Log: {BOOT_LOG_PATH}\n{tail}"
+                    )
+                return subprocess.CompletedProcess(cmd, 124, stdout=raw_out, stderr=""), False
+
+            if checkmate_t is not None and not reminded and (time.monotonic() - checkmate_t) >= 6.0 and not is_pongo_connected():
+                print("        [*] Still waiting for PongoOS — briefly unplug & replug Lightning cable now (use USB-A if on USB-C).", flush=True)
+                reminded = True
+
+            ready, _, _ = select.select([fd], [], [], 0.25) if fd >= 0 else ([], [], [])
+            if ready:
+                data = os.read(fd, 4096)
+                if data:
+                    text = data.decode("utf-8", errors="replace")
+                    chunks.append(text)
+                    pending += text
+                    while "\n" in pending:
+                        ln, pending = pending.split("\n", 1)
+                        _inspect_line(ln)
+                    if early_reason:
+                        _kill_proc_tree(proc)
+                        break
+                elif proc.poll() is not None:
+                    break
+            elif proc.poll() is not None:
+                if fd >= 0:
+                    while True:
+                        r2, _, _ = select.select([fd], [], [], 0)
+                        if not r2:
+                            break
+                        data = os.read(fd, 4096)
+                        if not data:
+                            break
+                        text = data.decode("utf-8", errors="replace")
+                        chunks.append(text)
+                        pending += text
+                break
+        if pending.strip():
+            _inspect_line(pending)
+    finally:
+        _kill_proc_tree(proc)
+        _cleanup_stale_checkra1n()
+        try:
+            proc.wait(timeout=3.0)
+        except Exception:
+            pass
+        if proc.stdout:
+            try:
+                proc.stdout.close()
+            except Exception:
+                pass
+    raw_out = "".join(chunks)
+    rc = proc.returncode if proc.returncode is not None else 1
+    if early_reason:
+        if early_reason == "crashed":
+            print("  [!] DFU exploit state crashed or busy — unplug & replug Lightning cable and re-enter DFU cleanly (force-restart with POWER + VOLUME DOWN).", flush=True)
+        elif early_reason == "busy":
+            print("  [!] USB interface busy — close other iOS tools/windows, unplug & replug Lightning cable (use USB-A) and re-enter DFU.", flush=True)
+        else:
+            print("  [!] Exploit timed out waiting for download mode — unplug & replug Lightning cable (use a USB-A cable/port) and re-enter DFU.", flush=True)
+        return subprocess.CompletedProcess(cmd, 125, stdout=raw_out, stderr=""), True
+    if check and rc != 0:
+        tail = "\n".join(raw_out.splitlines()[-12:]) if raw_out else ""
+        raise RuntimeError(f"Step failed (rc={rc}). Log: {BOOT_LOG_PATH}\n{tail}")
+    return subprocess.CompletedProcess(cmd, rc, stdout=raw_out, stderr=""), False
 
 def _env():
     e = a10_host.tool_env()
@@ -84,7 +220,10 @@ def _env():
     return e
 
 def query_irecovery() -> dict[str, str]:
-    r = subprocess.run([IRECOVERY, "-q"], capture_output=True, text=True, env=_env())
+    try:
+        r = subprocess.run([IRECOVERY, "-q"], capture_output=True, text=True, env=_env(), timeout=5.0)
+    except (subprocess.TimeoutExpired, OSError):
+        return {}
     info = {}
     for line in (r.stdout + "\n" + r.stderr).splitlines():
         if ":" in line:
@@ -211,24 +350,37 @@ class PongoSession:
         if self.lib.libusb_init(ctypes.byref(self.ctx)) != 0:
             raise RuntimeError("libusb_init failed")
         self.dev = None
+        last_err = 0
+        last_claim_err = 0
         deadline = time.time() + timeout_sec
         while time.time() < deadline:
             d, err = _open_usb_vid_pid(self.lib, self.ctx, 0x05AC, 0x4141)
+            if err != 0:
+                last_err = err
             if err == -3:
                 self.lib.libusb_exit(self.ctx)
-                raise RuntimeError("Permission denied opening PongoOS USB (0x05ac:0x4141). Install udev rule 99-yigitzra1n-pongo.rules or run with sudo.")
+                raise RuntimeError("Permission denied opening PongoOS USB (0x05ac:0x4141). Install /etc/udev/rules.d/70-yigitzra1n.rules or run with sudo.")
             if d:
                 try:
                     self.lib.libusb_set_auto_detach_kernel_driver(d, 1)
                 except Exception:
                     pass
-                if self.lib.libusb_claim_interface(d, 0) == 0:
+                crc = self.lib.libusb_claim_interface(d, 0)
+                if crc == 0:
                     self.dev = d
                     return
+                last_claim_err = crc
                 self.lib.libusb_close(d)
             time.sleep(0.25)
         self.lib.libusb_exit(self.ctx)
-        raise RuntimeError("Timed out waiting for PongoOS USB (0x05ac:0x4141)")
+        detail = ""
+        if last_claim_err == -6:
+            detail = " (interface busy: another process/GUI holds USB interface 0)"
+        elif last_claim_err:
+            detail = f" (claim_interface rc={last_claim_err})"
+        elif last_err:
+            detail = f" (libusb_open rc={last_err})"
+        raise RuntimeError(f"Timed out waiting for PongoOS USB (0x05ac:0x4141){detail}")
 
     def close(self):
         if self.dev:
@@ -322,51 +474,149 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
     except Exception:
         pass
 
+    pongo_preloaded_stage1 = False
+    p1_rc = None
+    p1_tail = ""
+    can_linux_llb_fallback = (
+        a10_host.IS_LINUX
+        and os.path.isfile(OPENRA1N)
+        and os.path.isfile(PONGO_BIN)
+        and bool(llb_img4 and os.path.isfile(llb_img4))
+    )
+    run_llb_chain = not direct_pongo
     if is_pongo_connected():
         print("  [1/5] Boot stage USB already active — continuing...", flush=True)
+        run_llb_chain = False
     elif direct_pongo:
-        wait_for_dfu(expected_ecid=expected_ecid, board=board)
         use_rd = rd_dmg or PALERA1N_RD
-        print("  [1/3] Starting stock-15.8.8 PongoOS + native KPF directly from DFU...", flush=True)
-        print("        (If stuck >5s on Apple logo, briefly unplug & replug Lightning cable)", flush=True)
-        _run_quiet([PALERA1N, "-l", "-P", "-r", use_rd], timeout=120, check=True)
-        time.sleep(1.0)
-    else:
+        last_res = None
+        for s1_try in range(1, 4):
+            wait_for_dfu(expected_ecid=expected_ecid, board=board)
+            print(f"  [1/3] Starting stock-15.8.8 PongoOS + native KPF directly from DFU{'' if s1_try == 1 else f' (attempt {s1_try}/3)'}...", flush=True)
+            print("        (If stuck >5s on Apple logo or black screen, briefly unplug & replug Lightning cable; use USB-A)", flush=True)
+            last_res, exp_to = _run_palera1n([PALERA1N, "-l", "-P", "-r", use_rd], timeout=90, check=False)
+            p_deadline = time.time() + 5.0
+            while time.time() < p_deadline:
+                if is_pongo_connected():
+                    break
+                time.sleep(0.25)
+            if is_pongo_connected():
+                pongo_preloaded_stage1 = True
+                break
+            p1_rc = last_res.returncode if last_res is not None else None
+            p1_lines = [ln.strip() for ln in (last_res.stdout or "").splitlines() if ln.strip()] if last_res else []
+            p1_tail = " | ".join(p1_lines[-4:])[-200:]
+            if exp_to:
+                p1_tail = f"{p1_tail} [timeout]" if p1_tail else "[timeout]"
+            if s1_try < 3 and not exp_to:
+                print("  [!] PongoOS USB did not enumerate — retrying...", flush=True)
+            time.sleep(1.5)
+        if pongo_preloaded_stage1:
+            time.sleep(1.0)
+        elif can_linux_llb_fallback:
+            print("  [!] Direct Stage 1 did not enter PongoOS — falling back to LLB boot chain...", flush=True)
+            run_llb_chain = True
+        else:
+            tail = "\n".join((last_res.stdout or "").splitlines()[-10:]) if last_res else ""
+            raise RuntimeError(f"Stage 1 PongoOS boot failed after 3 attempts (try another USB port/cable and re-enter DFU). Log: {BOOT_LOG_PATH}\n{tail}")
+    if run_llb_chain and not is_pongo_connected():
         pre_info = query_irecovery()
-        if pre_info.get("MODE") == "DFU" and pre_info.get("SRTG", "N/A") == "N/A":
+        if (
+            pre_info.get("MODE") == "DFU"
+            and pre_info.get("CPID", "").lower() == "0x8010"
+            and pre_info.get("SRTG", "N/A") == "N/A"
+            and pre_info.get("IBFL", "").lower() != "0x3c"
+        ):
             print("  [1/5] Stage-2 DFU detected — skipping LLB upload.", flush=True)
         else:
+            last_reason = "unknown"
+            last_s1_rc = None
+            last_s1 = {}
+            last_llb = {}
+            last_llb_rc = None
+            last_llb_out = ""
+            def _short_info(d: dict) -> dict:
+                out = {}
+                for k in ("MODE", "CPID", "BDID", "SRTG", "IBFL", "PWND"):
+                    if d.get(k):
+                        out[k] = d[k]
+                if d.get("NONC"):
+                    out["NONC"] = d["NONC"][:12]
+                return out
             for attempt in range(1, 4):
                 dfu_info = wait_for_dfu(expected_ecid=expected_ecid, board=board)
-                if dfu_info.get("SRTG", "N/A") == "N/A":
+                if (
+                    dfu_info.get("CPID", "").lower() == "0x8010"
+                    and dfu_info.get("SRTG", "N/A") == "N/A"
+                    and dfu_info.get("IBFL", "").lower() != "0x3c"
+                ):
                     print("  [1/5] Stage-2 DFU ready.", flush=True)
                     break
                 print(f"  [1/5] Preparing A10 DFU boot chain (attempt {attempt}/3)...", flush=True)
-                _run_quiet([OPENRA1N, PONGO_BIN], timeout=45)
+                r_s1 = _run_quiet([OPENRA1N, PONGO_BIN], timeout=45)
+                last_s1_rc = r_s1.returncode
+                time.sleep(1.0)
                 info = {}
-                s1_deadline = time.time() + 4.5
+                s1_deadline = time.time() + 12.0
                 while time.time() < s1_deadline:
                     if is_pongo_connected():
                         break
-                    info = query_irecovery()
-                    if info.get("MODE") == "DFU":
+                    cur = query_irecovery()
+                    cur_mode = cur.get("MODE", "")
+                    cur_cpid = cur.get("CPID", "").lower()
+                    if cur_mode == "Recovery":
+                        info = cur
                         break
-                    time.sleep(0.35)
+                    if cur_mode == "DFU" and cur_cpid == "0x8010":
+                        if cur.get("SRTG", "N/A") == "N/A" or cur.get("NONC", "N/A") != "N/A":
+                            info = cur
+                            break
+                        info = cur
+                    time.sleep(0.3)
                 if is_pongo_connected():
                     print("  [2/5] Boot stage USB active.", flush=True)
                     break
+                last_s1 = _short_info(info)
                 _log_raw(f"post-stage1: {info}")
-                if info.get("MODE") != "DFU":
-                    print(f"  [!] Device exited DFU ({info.get('MODE', '?')}) — retrying...", flush=True)
+                if info.get("MODE") == "Recovery":
+                    last_reason = "post_stage1_recovery"
+                    print("  [!] Device dropped to Recovery Mode — hold POWER + VOLUME DOWN to re-enter DFU.", flush=True)
+                    _run_quiet([IRECOVERY, "-c", "reset"], timeout=10)
+                    time.sleep(1.0)
+                    continue
+                if info.get("MODE") != "DFU" or info.get("CPID", "").lower() != "0x8010":
+                    last_reason = f"post_stage1_bad_mode:{info.get('MODE', '?')}:{info.get('CPID', '?')}"
+                    print(f"  [!] Device did not re-enumerate as A10 DFU ({info.get('MODE', '?')}, {info.get('CPID', '?')}) — retrying...", flush=True)
+                    continue
+                if info.get("SRTG", "N/A") != "N/A" and info.get("NONC", "N/A") == "N/A":
+                    last_reason = "post_stage1_nonce_lost"
+                    print("  [!] DFU handle lost nonce after boot chain prep — retrying...", flush=True)
                     continue
                 print("  [2/5] Uploading patched LLB & waiting for stage-2 DFU...", flush=True)
-                r_llb = _run_quiet([IRECOVERY, "-f", llb_img4], timeout=25)
-                if r_llb.returncode == 124:
-                    _log_raw("irecovery -f timed out after 25s")
+                r_llb = None
+                llb_sent = False
+                for llb_try in range(1, 7):
+                    r_llb = _run_quiet([IRECOVERY, "-f", llb_img4], timeout=25)
+                    out_txt = r_llb.stdout or ""
+                    last_llb_rc = r_llb.returncode
+                    last_llb_out = " ".join(out_txt.split())[-140:]
+                    if r_llb.returncode == 0 and ("100.0%" in out_txt or "100%" in out_txt):
+                        llb_sent = True
+                        break
+                    _log_raw(f"irecovery -f attempt {llb_try} incomplete (rc={r_llb.returncode}, has100={('100' in out_txt)}), retrying...")
+                    time.sleep(0.8)
+                if not llb_sent:
+                    last_reason = "llb_upload_incomplete"
+                    rc_disp = r_llb.returncode if r_llb is not None else -1
+                    print(f"  [!] Patched LLB upload incomplete (rc={rc_disp}) — retrying...", flush=True)
+                    continue
                 print("        (If Apple logo appears, unplug & replug Lightning cable for 1s)", flush=True)
-                time.sleep(0.6)
+                time.sleep(1.5)
+                llb_done_t = time.time()
                 info = {}
                 got_ready = False
+                need_reset = False
+                saw_normal = False
                 id_bin = a10_host.find_host_bin("idevice_id")
                 deadline = time.time() + 22.0
                 while time.time() < deadline:
@@ -374,51 +624,83 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                         got_ready = True
                         break
                     info = query_irecovery()
-                    if info.get("MODE") == "DFU":
+                    if info.get("MODE") == "DFU" and info.get("CPID", "").lower() == "0x8010":
                         if info.get("SRTG", "N/A") == "N/A":
                             got_ready = True
                             break
-                        print("  [!] Device stayed in SecureROM DFU after LLB — resetting...", flush=True)
+                        if time.time() - llb_done_t < 7.0:
+                            time.sleep(0.35)
+                            continue
+                        last_reason = "post_llb_stayed_securerom"
+                        print("  [!] Device stayed in SecureROM DFU after LLB — retrying...", flush=True)
                         break
                     if info.get("MODE") == "Recovery":
+                        last_reason = "post_llb_recovery"
                         print("  [!] Device entered Recovery after LLB — resetting...", flush=True)
+                        need_reset = True
                         break
                     if id_bin:
                         try:
                             r_id = subprocess.run([id_bin, "-l"], capture_output=True, text=True, timeout=1.0)
                             if r_id.returncode == 0 and r_id.stdout.strip():
+                                last_reason = "post_llb_normal_ios"
+                                saw_normal = True
                                 print("  [!] Device booted to normal iOS after LLB — re-enter DFU to retry.", flush=True)
                                 break
                         except Exception:
                             pass
                     time.sleep(0.3)
+                last_llb = _short_info(info)
+                _log_raw(f"post-llb: {info}")
                 if got_ready:
                     break
-                _log_raw(f"post-llb: {info}")
-                _run_quiet([IRECOVERY, "-c", "reset"], timeout=10)
-                time.sleep(1.0)
+                if not saw_normal and not need_reset and last_reason != "post_llb_stayed_securerom":
+                    last_reason = "post_llb_timeout"
+                if need_reset:
+                    _run_quiet([IRECOVERY, "-c", "reset"], timeout=10)
+                    time.sleep(1.0)
             else:
-                raise RuntimeError(f"Failed to upload patched LLB after 3 attempts (log: {BOOT_LOG_PATH})")
+                p1_ctx = f", p1_rc={p1_rc}, p1_tail={p1_tail!r}" if (p1_rc is not None or p1_tail) else ""
+                raise RuntimeError(
+                    f"Failed to upload patched LLB after 3 attempts "
+                    f"(reason={last_reason}, s1_rc={last_s1_rc}, stage1={last_s1}, llb_rc={last_llb_rc}, "
+                    f"llb_out={last_llb_out!r}, post_llb={last_llb}{p1_ctx}, log: {BOOT_LOG_PATH})"
+                )
 
         if not is_pongo_connected():
             time.sleep(1.0)
-            for p_try in range(1, 3):
-                print(f"  [3/5] Starting yigitzra1n A10 boot stage{'' if p_try == 1 else f' (retry {p_try}/2)'}...", flush=True)
-                print("        (If stuck >5s on Apple logo, briefly unplug & replug Lightning cable)", flush=True)
-                res = _run_quiet([PALERA1N, "-f", "-p", "-k", PONGO_BIN], timeout=90, check=False)
-                p_deadline = time.time() + 6.0
-                while time.time() < p_deadline:
+            if a10_host.IS_LINUX and os.path.isfile(OPENRA1N) and os.path.isfile(PONGO_BIN):
+                for o_try in range(1, 3):
+                    print(f"  [3/5] Starting yigitzra1n A10 PongoOS stage{'' if o_try == 1 else f' (retry {o_try}/2)'}...", flush=True)
+                    print("        (If stuck >5s on Apple logo or black screen, briefly unplug & replug Lightning cable)", flush=True)
+                    _run_quiet([OPENRA1N, PONGO_BIN, "boot"], timeout=35, check=False)
+                    o_deadline = time.time() + 8.0
+                    while time.time() < o_deadline:
+                        if is_pongo_connected():
+                            break
+                        time.sleep(0.25)
                     if is_pongo_connected():
                         break
-                    time.sleep(0.25)
-                if is_pongo_connected():
-                    break
-                if p_try < 2:
-                    print("  [!] Boot stage USB did not enumerate (softboot glitch) — retrying...", flush=True)
-                    time.sleep(1.5)
-                else:
-                    tail = "\n".join((res.stdout or "").splitlines()[-8:])
-                    raise RuntimeError(f"Boot stage failed to enter PongoOS USB (log: {BOOT_LOG_PATH})\n{tail}")
+                    time.sleep(1.0)
+            if not is_pongo_connected():
+                for p_try in range(1, 3):
+                    print(f"  [3/5] Starting yigitzra1n A10 boot stage{'' if p_try == 1 else f' (retry {p_try}/2)'}...", flush=True)
+                    print("        (If stuck >5s on Apple logo or black screen, briefly unplug & replug Lightning cable; use USB-A)", flush=True)
+                    res, exp_to = _run_palera1n([PALERA1N, "-f", "-p", "-k", PONGO_BIN], timeout=90, check=False)
+                    p_deadline = time.time() + 6.0
+                    while time.time() < p_deadline:
+                        if is_pongo_connected():
+                            break
+                        time.sleep(0.25)
+                    if is_pongo_connected():
+                        break
+                    if p_try < 2:
+                        if not exp_to:
+                            print("  [!] Boot stage USB did not enumerate (softboot glitch) — retrying...", flush=True)
+                        time.sleep(1.5)
+                    else:
+                        tail = "\n".join((res.stdout or "").splitlines()[-8:])
+                        raise RuntimeError(f"Boot stage failed to enter PongoOS USB (log: {BOOT_LOG_PATH})\n{tail}")
 
     pongo = PongoSession(timeout_sec=30.0)
     try:
@@ -430,6 +712,13 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
 
         if direct_pongo:
             print("  [2/3] Booting native 15.8.8 Preboot bootstrap ramdisk...", flush=True)
+            if not pongo_preloaded_stage1:
+                use_rd = rd_dmg or PALERA1N_RD
+                pongo.upload_file(KPF_PONGO, "checkra1n-kpf-pongo")
+                pongo.cmd("modload")
+                pongo.cmd(f"palera1n_flags {P1_RAMDISK_FLAGS}")
+                pongo.upload_file(use_rd, os.path.basename(use_rd))
+                pongo.cmd("ramdisk")
             args = boot_args or SPLIT_BOOT_ARGS
             print(f"  [3/3] Handing off to 15.8.8 kernel ({args})...", flush=True)
             pongo.cmd(f"xargs {args}")

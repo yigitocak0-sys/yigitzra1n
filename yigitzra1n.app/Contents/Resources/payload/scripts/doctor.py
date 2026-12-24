@@ -242,29 +242,60 @@ def main() -> int:
         else:
             p_warn("Theos iPhoneOS SDK not cached yet (will auto-download on first prepare)")
 
-        udev_has_pongo = any(
-            "4141" in p.read_text(encoding="utf-8", errors="ignore")
-            for base in ("/etc/udev/rules.d", "/lib/udev/rules.d", "/usr/lib/udev/rules.d")
-            for p in Path(base).glob("*.rules")
-            if Path(base).is_dir() and p.is_file()
+        udev_rule_path = Path("/etc/udev/rules.d/70-yigitzra1n.rules")
+        udev_has_pongo = (
+            udev_rule_path.is_file()
+            and "yigitzra1n-udev-v4" in udev_rule_path.read_text(encoding="utf-8", errors="ignore")
         )
         if not udev_has_pongo and sys.stdin.isatty() and os.geteuid() != 0:
-            p_warn("udev rules: no 05ac:4141 (PongoOS) rule found — needed for non-root DFU/PongoOS")
-            ans = input("  [?] Install udev rules now with sudo? [Y/n]: ").strip().lower()
+            p_warn("udev rules: /etc/udev/rules.d/70-yigitzra1n.rules (v4) missing or outdated")
+            ans = input("  [?] Install/update udev rules now with sudo? [Y/n]: ").strip().lower()
             if ans in ("", "y", "yes"):
-                rule_txt = (
-                    'ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="4141", TAG+="uaccess", MODE="0666"\n'
-                    'ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="122[27]|128[0-3]|1338", TAG+="uaccess", MODE="0666"\n'
+                ub = ', RUN+="/bin/sh -c \'echo -n %k > /sys/bus/usb/drivers/apple-mfi-fastcharge/unbind 2>/dev/null || true\'"'
+                mux_fix = (
+                    'ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="05ac", ATTR{idProduct}=="12a8", '
+                    'ATTR{serial}=="yigitzra1n_*", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0", ENV{GVFS_IGNORE}="1"\n'
                 )
-                r1 = subprocess.run(["sudo", "tee", "/etc/udev/rules.d/99-yigitzra1n-pongo.rules"], input=rule_txt, text=True, stdout=subprocess.DEVNULL)
+                rule_txt = (
+                    "# yigitzra1n-udev-v4\n"
+                    f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="1222", MODE="0666", TAG+="uaccess", ENV{{ID_MM_DEVICE_IGNORE}}="1", ENV{{MTP_NO_PROBE}}="1", ENV{{ID_GPHOTO2}}="0"{ub}\n'
+                    f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="1227", MODE="0666", TAG+="uaccess", ENV{{ID_MM_DEVICE_IGNORE}}="1", ENV{{MTP_NO_PROBE}}="1", ENV{{ID_GPHOTO2}}="0"{ub}\n'
+                    f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="128[0-3]", MODE="0666", TAG+="uaccess", ENV{{ID_MM_DEVICE_IGNORE}}="1", ENV{{MTP_NO_PROBE}}="1", ENV{{ID_GPHOTO2}}="0"{ub}\n'
+                    f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="1338", MODE="0666", TAG+="uaccess", ENV{{ID_MM_DEVICE_IGNORE}}="1", ENV{{MTP_NO_PROBE}}="1", ENV{{ID_GPHOTO2}}="0"{ub}\n'
+                    f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="4141", MODE="0666", TAG+="uaccess", ENV{{ID_MM_DEVICE_IGNORE}}="1", ENV{{MTP_NO_PROBE}}="1", ENV{{ID_GPHOTO2}}="0"{ub}\n'
+                    + mux_fix
+                )
+                subprocess.run(["sudo", "rm", "-f", "/etc/udev/rules.d/99-yigitzra1n.rules", "/etc/udev/rules.d/99-yigitzra1n-pongo.rules"], check=False)
+                r1 = subprocess.run(["sudo", "tee", str(udev_rule_path)], input=rule_txt, text=True, stdout=subprocess.DEVNULL)
                 if r1.returncode == 0:
+                    subprocess.run(["sudo", "tee", "/etc/modprobe.d/yigitzra1n-apple-fastcharge.conf"], input="blacklist apple_mfi_fastcharge\ninstall apple_mfi_fastcharge /bin/true\n", text=True, stdout=subprocess.DEVNULL, check=False)
+                    subprocess.run(["sudo", "modprobe", "-r", "apple_mfi_fastcharge"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
                     subprocess.run(["sudo", "udevadm", "control", "--reload-rules"], check=False)
-                    subprocess.run(["sudo", "udevadm", "trigger"], check=False)
+                    subprocess.run(["sudo", "udevadm", "trigger", "--subsystem-match=usb", "--attr-match=idVendor=05ac"], check=False)
                     udev_has_pongo = True
         if udev_has_pongo:
-            p_ok("udev rules: PongoOS (05ac:4141) USB access configured")
+            p_ok("udev rules: 70-yigitzra1n.rules (v4: DFU/Recovery/Download/Pongo + fastcharge unbind + usbmuxd watchdog) configured")
         else:
-            p_warn("udev rules: no 05ac:4141 (PongoOS) rule found — needed for non-root DFU/PongoOS")
+            p_warn("udev rules: /etc/udev/rules.d/70-yigitzra1n.rules missing or outdated — needed for non-root DFU/PongoOS")
+
+        try:
+            osrel = Path("/proc/sys/kernel/osrelease").read_text(encoding="utf-8", errors="ignore").lower()
+            if "microsoft" in osrel or "wsl" in osrel:
+                p_fail("WSL2 detected — USB DFU re-enumeration cannot run inside WSL2 (use native Linux or macOS)")
+        except OSError:
+            pass
+        rc_v, virt_out, _ = run_cmd(["systemd-detect-virt"], timeout=2.0)
+        if rc_v == 0 and virt_out.strip() in ("oracle", "vmware", "qemu", "kvm"):
+            p_warn(f"VM detected ({virt_out.strip()}) — add USB passthrough filter for Vendor ID 05ac or use bare-metal Linux")
+        rc_fs, fs_out, _ = run_cmd(["stat", "-f", "-c", "%T", str(root)], timeout=2.0)
+        if rc_fs == 0 and fs_out.strip().lower() in ("ntfs", "ntfs3", "fuseblk", "vfat", "exfat", "msdos", "cifs"):
+            p_fail(f"Workspace {root} is on non-POSIX filesystem ({fs_out.strip()}) — move yigitzra1n to ext4/btrfs/xfs (e.g. ~/yigitzra1n)")
+        try:
+            asusp = Path("/sys/module/usbcore/parameters/autosuspend").read_text(encoding="utf-8", errors="ignore").strip()
+            if asusp.isdigit() and int(asusp) > 0:
+                p_warn(f"Linux USB autosuspend={asusp}s (if USB drops during restore, try: echo -1 | sudo tee /sys/module/usbcore/parameters/autosuspend)")
+        except OSError:
+            pass
 
         has_mux = os.path.exists("/var/run/usbmuxd")
         if not has_mux and sys.stdin.isatty():

@@ -1147,13 +1147,19 @@ def main() -> int:
     r16_img.run("verify", check=True)
 
     out_dmg = hybrid_dir / "098-68805-067.dmg"
-    out_dmg.unlink(missing_ok=True)
-    print(f"  [*] Compressing Hybrid RootFS to UDZO DMG (writing to {out_dmg})...")
-    r16_img.run("dmg", str(out_dmg), "-c", "zlib", check=True)
-    r16_raw.unlink(missing_ok=True)
+    out_tmp = hybrid_dir / "098-68805-067.dmg.tmp"
+    out_tmp.unlink(missing_ok=True)
+    print(f"  [*] Compressing Hybrid RootFS to UDZO DMG (writing to {out_tmp})...")
+    r16_img.run("dmg", str(out_tmp), "-c", "zlib", check=True)
 
     print("  [*] Verifying UDIF DMG checksums...")
-    subprocess.run([dmg_tool, "verify", str(out_dmg)], check=True)
+    try:
+        subprocess.run([dmg_tool, "verify", str(out_tmp)], check=True)
+    except Exception:
+        out_tmp.unlink(missing_ok=True)
+        raise
+    os.replace(out_tmp, out_dmg)
+    r16_raw.unlink(missing_ok=True)
     return 0
 
 

@@ -475,6 +475,8 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
         pass
 
     pongo_preloaded_stage1 = False
+    p1_rc = None
+    p1_tail = ""
     can_linux_llb_fallback = (
         a10_host.IS_LINUX
         and os.path.isfile(OPENRA1N)
@@ -501,6 +503,11 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
             if is_pongo_connected():
                 pongo_preloaded_stage1 = True
                 break
+            p1_rc = last_res.returncode if last_res is not None else None
+            p1_lines = [ln.strip() for ln in (last_res.stdout or "").splitlines() if ln.strip()] if last_res else []
+            p1_tail = " | ".join(p1_lines[-4:])[-200:]
+            if exp_to:
+                p1_tail = f"{p1_tail} [timeout]" if p1_tail else "[timeout]"
             if s1_try < 3 and not exp_to:
                 print("  [!] PongoOS USB did not enumerate — retrying...", flush=True)
             time.sleep(1.5)
@@ -653,10 +660,11 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                     _run_quiet([IRECOVERY, "-c", "reset"], timeout=10)
                     time.sleep(1.0)
             else:
+                p1_ctx = f", p1_rc={p1_rc}, p1_tail={p1_tail!r}" if (p1_rc is not None or p1_tail) else ""
                 raise RuntimeError(
                     f"Failed to upload patched LLB after 3 attempts "
                     f"(reason={last_reason}, s1_rc={last_s1_rc}, stage1={last_s1}, llb_rc={last_llb_rc}, "
-                    f"llb_out={last_llb_out!r}, post_llb={last_llb}, log: {BOOT_LOG_PATH})"
+                    f"llb_out={last_llb_out!r}, post_llb={last_llb}{p1_ctx}, log: {BOOT_LOG_PATH})"
                 )
 
         if not is_pongo_connected():

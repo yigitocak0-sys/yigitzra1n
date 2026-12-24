@@ -163,7 +163,7 @@ echo "[*] Using iOS SDK: $IOS_SDK"
 if [[ "$HOST_OS" == "Darwin" ]]; then
   CLANG=(clang -isysroot "$IOS_SDK" -target arm64-apple-ios15.0 -O2 -Wall -Wextra)
 else
-  CLANG=(clang -isysroot "$IOS_SDK" -target arm64-apple-ios15.0 -fuse-ld=lld -O2 -Wall -Wextra)
+  CLANG=(clang -isysroot "$IOS_SDK" -target arm64-apple-ios15.0 -fuse-ld=lld -Wl,-headerpad_max_install_names -O2 -Wall -Wextra)
 fi
 
 CURRENT_STEP="3/20 sn2400_charger_daemon"

@@ -211,15 +211,28 @@ ensure_desktop_gui_installed() {
     if [[ "$ROOT_DIR" != "$share_dir" ]]; then
       mkdir -p "$share_dir/ipsw" "$share_dir/build/engine/block/archive" "$share_dir/build/engine/image4" 2>/dev/null || return 0
       if [[ ! -x "$dst_bin" || "$have_sig" != "$want_sig" ]]; then
-        local it=""
+        local it="" _cp_ok=1
         for it in yigitzra1n.sh VERSION LICENSE README.md config entitlements scripts src tools gui targets yigitzra1n-gui; do
-          [[ -e "$ROOT_DIR/$it" ]] && cp -a "$ROOT_DIR/$it" "$share_dir/" 2>/dev/null || true
+          if [[ -e "$ROOT_DIR/$it" ]]; then
+            cp -a "$ROOT_DIR/$it" "$share_dir/" 2>/dev/null || _cp_ok=0
+          fi
         done
         chmod +x "$dst_bin" "$share_dir/yigitzra1n.sh" 2>/dev/null || true
-        printf '%s\n' "$want_sig" > "$sig_file" 2>/dev/null || true
-        if [[ "${YIGITZRA1N_QUIET_INSTALL:-0}" != "1" ]]; then
-          echo "[+] Desktop app updated in $dst_bin"
+        if [[ "$_cp_ok" -eq 1 && -x "$dst_bin" && -f "$share_dir/yigitzra1n.sh" ]]; then
+          printf '%s\n' "$want_sig" > "$sig_file" 2>/dev/null || true
+          if [[ "${YIGITZRA1N_QUIET_INSTALL:-0}" != "1" ]]; then
+            echo "[+] Desktop app updated in $dst_bin"
+          fi
         fi
+      fi
+      if [[ -d "$ROOT_DIR/build/d111_ios18" && ! -e "$share_dir/build/d111_ios18" ]]; then
+        ln -s "$ROOT_DIR/build/d111_ios18" "$share_dir/build/d111_ios18" 2>/dev/null || true
+      fi
+      if [[ -d "$ROOT_DIR/build/yigitzra1n.app" && ! -e "$share_dir/build/yigitzra1n.app" ]]; then
+        ln -s "$ROOT_DIR/build/yigitzra1n.app" "$share_dir/build/yigitzra1n.app" 2>/dev/null || true
+      fi
+      if [[ -d "$ROOT_DIR/.cache" && ! -e "$share_dir/.cache" ]]; then
+        ln -s "$ROOT_DIR/.cache" "$share_dir/.cache" 2>/dev/null || true
       fi
       local f=""
       for f in "$ROOT_DIR/ipsw"/*.ipsw; do
@@ -573,7 +586,7 @@ is_helper = os.path.basename(cmd[0]) == "engine_helper"
 verbose_engine = os.environ.get("YIGITZRA1N_VERBOSE_ENGINE", "") == "1"
 pat = re.compile(r"turdus(?:_m3rula|_merula|ra1n)?", re.IGNORECASE)
 ansi_re = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-watch_targets = ("Checkmate?", "Sending pongo image")
+watch_targets = ("Checkmate?", "Sending pongo image", "Sending Pongo data")
 watch_rules = (
     (
         "Checkmate?",
@@ -584,6 +597,11 @@ watch_rules = (
         "Sending pongo image",
         5.0,
         "\n[!] Stuck at 'Sending pongo image' for 5s — briefly unplug the Lightning cable for ~1s and plug it back in! (bu aşamada takıldıysan kabloyu çıkar tak yap)\n",
+    ),
+    (
+        "Sending Pongo data",
+        5.0,
+        "\n[!] Stuck at 'Sending Pongo data' for 5s — briefly unplug the Lightning cable for ~1s and plug it back in! (bu aşamada takıldıysan kabloyu çıkar tak yap; harici USB SSD/hub kullanma)\n",
     ),
     (
         "Waiting for device to enter restore mode",
@@ -632,6 +650,12 @@ def is_noise_line(line: str) -> bool:
     if s.startswith("# ") and ("====" in s or "(c)" in s or "argp" in s or "jonseals" in s or "never_released" in s or "psychotea" in s or "Cellebrite" in s or "Alfie CG" in s or "staturnz" in s or "Clarity" in s):
         return True
     return False
+
+rc_path = os.path.join(os.path.dirname(log_path), ".last_engine_rc")
+try:
+    os.remove(rc_path)
+except OSError:
+    pass
 
 master_fd, slave_fd = pty.openpty()
 stdin_src = subprocess.DEVNULL if is_helper else 0
@@ -758,7 +782,15 @@ if aborted_recovery and proc.poll() is None:
 proc.wait()
 os.close(master_fd)
 if aborted_recovery:
+    try:
+        open(rc_path, "w").write("42\n")
+    except OSError:
+        pass
     sys.exit(42)
+try:
+    open(rc_path, "w").write(f"{proc.returncode}\n")
+except OSError:
+    pass
 if proc.returncode != 0 and is_helper and not verbose_engine and recent_lines:
     sys.stderr.write("[!] Engine helper failed; last lines from engine_session.log:\n")
     for ln in recent_lines[-6:]:
@@ -788,15 +820,56 @@ enter_pwndfu_clean() {
       return 1
     fi
   fi
-  local attempt rc=0
+  local attempt rc=0 log_file="$BUILD_DIR/engine_session.log" log_off=0 stop_reason=""
   for attempt in 1 2; do
     sleep 0.4
+    log_off="$(wc -c < "$log_file" 2>/dev/null | tr -d '[:space:]' || echo 0)"
+    [[ "$log_off" =~ ^[0-9]+$ ]] || log_off=0
     rc=0
     run_engine_clean ./bin/engine_helper -D || rc=$?
     if [[ "$rc" -eq 0 ]]; then
       echo "[+] pwnDFU ready."
       sleep 0.6
       return 0
+    fi
+    stop_reason="$(python3 - "$log_file" "$log_off" "$rc" <<'PY' 2>/dev/null || true
+import sys
+logp, off_s, rc_s = sys.argv[1], sys.argv[2], sys.argv[3]
+rc = int(rc_s) if rc_s.lstrip("-").isdigit() else 1
+off = int(off_s) if off_s.isdigit() else 0
+txt = ""
+try:
+    with open(logp, "rb") as f:
+        f.seek(off)
+        txt = f.read().decode("utf-8", errors="replace")
+except OSError:
+    pass
+if rc == 42:
+    print("recovery")
+elif "ERROR_CODE: 26" in txt or "STAGE_RESET" in txt or "PWN_STAGE_RESET" in txt:
+    print("stage_reset")
+elif "ERROR_CODE: 24" in txt or "SOFTDFU" in txt or "soft-DFU" in txt:
+    print("soft_dfu")
+elif rc == 245:
+    print("rc245")
+PY
+)"
+    if [[ -n "$stop_reason" ]]; then
+      case "$stop_reason" in
+        soft_dfu)
+          echo "[!] Device entered soft-DFU (rc=$rc) — skipping blind retry." >&2
+          echo "    Hold Power+Home for 10s to force-reboot, re-enter clean DFU, and retry." >&2
+          ;;
+        recovery)
+          echo "[!] Device dropped into Recovery instead of PongoOS (rc=$rc) — skipping blind retry." >&2
+          echo "    Hold Power+Home for 10s to re-enter clean DFU, and retry." >&2
+          ;;
+        stage_reset|rc245)
+          echo "[!] DFU state reset failed (rc=$rc, reason=$stop_reason) — skipping blind retry." >&2
+          echo "    Hold Power+Home for 10s to force-reboot into clean DFU, use a direct USB-A port (no hub / external USB SSD OS), and retry." >&2
+          ;;
+      esac
+      return "$rc"
     fi
     if [[ "$attempt" -eq 1 ]]; then
       echo "[!] pwnDFU attempt 1 exited (rc=$rc); retrying after brief USB settle..." >&2
@@ -1401,14 +1474,20 @@ ensure_n71ap_devicetree() {
 collect_engine_failure_detail() {
   local dev_info=""
   local irec=""
+  local last_rc=""
+  if [[ -f "$BUILD_DIR/.last_engine_rc" ]]; then
+    last_rc="$(tr -d '[:space:]' < "$BUILD_DIR/.last_engine_rc" 2>/dev/null || true)"
+    [[ "$last_rc" =~ ^-?[0-9]+$ && "$last_rc" != "0" ]] || last_rc=""
+  fi
   irec="$(find_irecovery_bin 2>/dev/null || command -v irecovery || true)"
   if [[ -n "$irec" && -x "$irec" ]]; then
     dev_info="$("$irec" -q 2>/dev/null | grep -E "^(CPID|BDID|MODE|PWND|SRTG):" | tr '\n' ' ' || true)"
   fi
-  python3 - "$BUILD_DIR/engine_session.log" "$dev_info" <<'PY' 2>/dev/null || printf '%s' "${dev_info:-engine failed}"
+  python3 - "$BUILD_DIR/engine_session.log" "$dev_info" "$last_rc" <<'PY' 2>/dev/null || printf '%s' "${last_rc:+rc=${last_rc} }${dev_info:-engine failed}"
 import pathlib, re, sys
 logp = pathlib.Path(sys.argv[1])
 dev = sys.argv[2].strip()
+rc = sys.argv[3].strip()
 tail = []
 if logp.is_file():
     raw = logp.read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
@@ -1416,8 +1495,14 @@ if logp.is_file():
     lines = [l for l in lines if l and not l.startswith("Downloading ") and not l.endswith("%")]
     tail = lines[-14:]
 msg = " | ".join(tail)
+prefix_parts = []
+if rc:
+    prefix_parts.append(f"rc={rc}")
 if dev:
-    msg = f"[{dev}] {msg}" if msg else f"[{dev}]"
+    prefix_parts.append(dev)
+prefix = " ".join(prefix_parts)
+if prefix:
+    msg = f"[{prefix}] {msg}" if msg else f"[{prefix}]"
 print(msg[-1150:])
 PY
 }
@@ -1532,9 +1617,9 @@ cmd_install() {
         step1_err="$(collect_engine_failure_detail)"
         telemetry_send "install_fail" "install" "STEP1_SHC" "yigitzra1n.sh" "$LINENO" 1 "shc_capture_attempt_fail" "${step1_err:-SHC boot block capture failed}" 1
         echo "[!] STEP 1/3 did not produce a boot block." >&2
-        if [[ "${step1_err:-}" == *"STAGE_SETUP"* || "${step1_err:-}" == *"STAGE_RESET"* || "${step1_err:-}" == *"PWN_STAGE"* || "${step1_err:-}" == *"pwned DFU"* || "${step1_err:-}" == *"Pongo"* || "${step1_err:-}" == *"reconnect"* ]]; then
-          echo "    Hint: Use a direct USB-A to Lightning cable (avoid USB-C cables, hubs, and VMs)." >&2
-          echo "    If stuck in pwned DFU, hold Power+Home to reset into clean DFU before retrying." >&2
+        if [[ "${step1_err:-}" == *"STAGE_SETUP"* || "${step1_err:-}" == *"STAGE_RESET"* || "${step1_err:-}" == *"PWN_STAGE"* || "${step1_err:-}" == *"pwned DFU"* || "${step1_err:-}" == *"Pongo"* || "${step1_err:-}" == *"reconnect"* || "${step1_err:-}" == *"rc=245"* || "${step1_err:-}" == *"SOFTDFU"* || "${step1_err:-}" == *"131590"* ]]; then
+          echo "    Hint: Use a direct USB-A to Lightning cable (avoid USB-C cables, hubs, VMs, and running Linux from an external USB SSD)." >&2
+          echo "    If stuck on 'Sending Pongo data', replug Lightning for ~1s. On reset/soft-DFU/rc=245 errors, hold Power+Home for 10s into clean DFU (or try another PC)." >&2
         fi
         printf "    Retry STEP 1/3? [Y/n]: "
         read -r retry_ans
@@ -1634,8 +1719,9 @@ PY
       step2_err="$(collect_engine_failure_detail)"
       telemetry_send "install_fail" "install" "STEP2_RESTORE" "yigitzra1n.sh" "$LINENO" 1 "nand_restore_attempt_fail" "${step2_err:-Hybrid NAND restore failed}" 1
       echo "[!] STEP 2/3 (NAND restore) failed." >&2
-      if [[ "${step2_err:-}" == *"Pongo"* || "${step2_err:-}" == *"reconnect"* || "${step2_err:-}" == *"ASR"* || "${step2_err:-}" == *"STAGE_"* ]]; then
-        echo "    Hint: Use a direct USB-A to Lightning cable (avoid USB-C cables, hubs, and VMs). If Pongo upload hangs, replug for 1s." >&2
+      if [[ "${step2_err:-}" == *"Pongo"* || "${step2_err:-}" == *"reconnect"* || "${step2_err:-}" == *"ASR"* || "${step2_err:-}" == *"STAGE_"* || "${step2_err:-}" == *"rc=245"* || "${step2_err:-}" == *"SOFTDFU"* || "${step2_err:-}" == *"131590"* ]]; then
+        echo "    Hint: Use a direct USB-A to Lightning cable (avoid USB-C cables, hubs, VMs, and running Linux from an external USB SSD)." >&2
+        echo "    If stuck on 'Sending Pongo data', replug Lightning for ~1s. On reset/soft-DFU/rc=245 errors, hold Power+Home for 10s into clean DFU (or try another PC)." >&2
       fi
       printf "    Retry STEP 2/3? [Y/n]: "
       read -r retry_ans
@@ -2520,7 +2606,7 @@ cmd_sideload() {
   if [[ "$LIST_MODE" -eq 1 ]]; then args+=(--list); fi
   if [[ -n "$UNINSTALL_TARGET" ]]; then args+=(--uninstall "$UNINSTALL_TARGET"); fi
   if [[ -n "$POS_ARG" ]]; then args+=("$POS_ARG"); fi
-  python3 "$ROOT_DIR/scripts/sideload_ipa.py" "${args[@]}"
+  VENV_PY="$(command -v python3)" telemetry_run_py "sideload_ipa.py" "${args[@]}"
 }
 
 ensure_local_sshd_launcher() {
@@ -2829,7 +2915,7 @@ cmd_install_app() {
   ensure_python_venv
   local p_port=0
   if [[ "$PORT_EXPLICIT" -eq 1 ]]; then p_port="$DEVICE_PORT"; fi
-  "$VENV_PY" "$ROOT_DIR/scripts/install_yigitzra1n_app.py" \
+  telemetry_run_py "install_yigitzra1n_app.py" \
     --root-dir "$ROOT_DIR" \
     --host "$DEVICE_HOST" \
     --port "$p_port"
@@ -2843,6 +2929,10 @@ detect_v5_target() {
   local irec=""
   if [[ "$(uname -s)" == "Darwin" && -x "$ROOT_DIR/tools/host_bin/macos-universal/irecovery" ]]; then
     irec="$ROOT_DIR/tools/host_bin/macos-universal/irecovery"
+  elif [[ "$(uname -s)" == "Linux" && -x "$ROOT_DIR/tools/host_bin/linux-$(uname -m)/irecovery" ]]; then
+    irec="$ROOT_DIR/tools/host_bin/linux-$(uname -m)/irecovery"
+  elif [[ "$(uname -s)" == "Linux" && -x "$ROOT_DIR/tools/host_bin/linux-x86_64/irecovery" ]]; then
+    irec="$ROOT_DIR/tools/host_bin/linux-x86_64/irecovery"
   fi
   [[ -n "$irec" ]] || irec="$(command -v irecovery 2>/dev/null || true)"
   if [[ -n "$irec" ]]; then
@@ -2911,6 +3001,18 @@ for extra in (["-s"], []):
     echo "d101_ios18"
     return 0
   fi
+  if [[ -d "$ROOT_DIR/build/d111_ios18/deps" && ! -f "$ROOT_DIR/build/hybrid_ipsw/098-68805-067.dmg" ]]; then
+    local _pb_b=""
+    for _pb_f in "$ROOT_DIR"/build/d111_ios18/boot/*/.board; do
+      [[ -f "$_pb_f" ]] && _pb_b="$(tr -d '[:space:]' < "$_pb_f" 2>/dev/null || true)"
+    done
+    if [[ "$_pb_b" == "d101ap" ]]; then
+      echo "d101_ios18"
+    else
+      echo "d111_ios18"
+    fi
+    return 0
+  fi
   echo "n71_ios16"
 }
 
@@ -2932,23 +3034,16 @@ if [[ "$RESOLVED_TARGET" == "d111_ios18" || "$RESOLVED_TARGET" == "d101_ios18" ]
   case "$CMD" in
     doctor|prepare|install|boot)
       if [[ "$CMD" == "prepare" || "$CMD" == "install" || "$CMD" == "boot" ]]; then
+        check_macos_host
+        check_cli_tools
         ensure_python_venv
       fi
       local_py="$VENV_PY"
       [[ -x "$local_py" ]] || local_py="python3"
       if [[ "$(uname -s)" == "Linux" && ( "$CMD" == "install" || "$CMD" == "boot" ) ]]; then
         if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
-          if ! grep -qs "4141" /etc/udev/rules.d/*.rules /lib/udev/rules.d/*.rules /usr/lib/udev/rules.d/*.rules 2>/dev/null; then
-            echo "[!] Linux udev rule for Apple DFU/PongoOS USB (05ac:4141) is missing." >&2
-            if [[ -t 0 ]]; then
-              printf "    Install udev rule now with sudo? [Y/n]: "
-              read -r _udev_ans
-              if [[ -z "$_udev_ans" || "$_udev_ans" =~ ^[Yy] ]]; then
-                printf 'ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="4141", TAG+="uaccess", MODE="0666"\nACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="122[27]|128[0-3]|1338", TAG+="uaccess", MODE="0666"\n' | sudo tee /etc/udev/rules.d/99-yigitzra1n-pongo.rules >/dev/null && sudo udevadm control --reload-rules && sudo udevadm trigger || true
-              fi
-            else
-              echo "    Install it once: sudo tee /etc/udev/rules.d/99-yigitzra1n-pongo.rules ... && sudo udevadm control --reload-rules && sudo udevadm trigger" >&2
-            fi
+          if ! _has_linux_pongo_udev; then
+            _ensure_linux_udev_rules || true
           fi
         fi
         if [[ "$CMD" == "install" && ! -S /var/run/usbmuxd ]] && ! pgrep -x usbmuxd >/dev/null 2>&1; then

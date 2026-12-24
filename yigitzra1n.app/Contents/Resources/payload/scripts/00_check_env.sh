@@ -37,6 +37,14 @@ find_irecovery_bin() {
     printf '%s' "$ROOT_DIR/tools/host_bin/macos-universal/irecovery"
     return 0
   fi
+  if [[ "$HOST_OS" == "Linux" ]]; then
+    for cand in "$ROOT_DIR/tools/host_bin/linux-$HOST_ARCH/irecovery" "$ROOT_DIR/tools/host_bin/linux-x86_64/irecovery"; do
+      if [[ -x "$cand" ]]; then
+        printf '%s' "$cand"
+        return 0
+      fi
+    done
+  fi
   cand="$(command -v irecovery 2>/dev/null || true)"
   if [[ -n "$cand" && -x "$cand" ]]; then
     printf '%s' "$cand"
@@ -173,32 +181,51 @@ _collect_linux_missing() {
 _print_linux_manual_install_hint() {
   if command -v apt-get >/dev/null 2>&1; then
     echo "        Install Ubuntu/Debian/Mint packages:" >&2
-    echo "          sudo apt update && sudo apt install -y curl tar unzip binutils python3 python3-venv clang lld llvm zstd libimobiledevice-utils libusbmuxd-tools usbmuxd libirecovery-1.0-dev irecovery sshpass hfsprogs libusb-1.0-0-dev libssl-dev zlib1g-dev libjson-c5 libplist-2.0-4 zenity" >&2
+    echo "          sudo apt update && sudo apt install -y curl tar unzip binutils python3 python3-venv clang lld llvm zstd libimobiledevice-utils libusbmuxd-tools usbmuxd libirecovery-1.0-dev irecovery sshpass libusb-1.0-0-dev libssl-dev zlib1g-dev libuuid1 libjson-c5 libplist-2.0-4 zenity" >&2
+    echo "          sudo apt install -y hfsprogs || true   # On Debian 13 enable non-free for hfsprogs" >&2
     echo "          sudo apt install -y 7zip || sudo apt install -y p7zip-full" >&2
   elif command -v pacman >/dev/null 2>&1; then
     echo "        Install Arch Linux packages:" >&2
-    echo "          sudo pacman -Sy --needed curl tar unzip binutils python clang lld llvm zstd libimobiledevice usbmuxd libirecovery sshpass p7zip libusb openssl zlib json-c libplist" >&2
+    echo "          sudo pacman -S --needed curl tar unzip binutils python clang lld llvm zstd libimobiledevice usbmuxd libirecovery sshpass 7zip libusb openssl zlib util-linux-libs json-c libplist" >&2
     echo "          # For fsck.hfsplus (AUR): yay -S hfsprogs   (or: paru -S hfsprogs)" >&2
   elif command -v dnf >/dev/null 2>&1; then
     echo "        Install Fedora/RHEL packages:" >&2
-    echo "          sudo dnf install -y curl tar unzip binutils python3 clang lld llvm zstd libimobiledevice-utils usbmuxd libirecovery-utils sshpass p7zip p7zip-plugins libusb1-devel openssl-devel zlib-devel json-c libplist hfsplus-tools" >&2
+    echo "          sudo dnf install -y curl tar unzip binutils python3 clang lld llvm zstd libimobiledevice-utils usbmuxd libirecovery-utils sshpass 7zip libusb1-devel openssl-devel zlib-devel libuuid json-c libplist hfsplus-tools" >&2
   else
-    echo "        Install required Linux packages (clang, lld, llvm, zstd, libimobiledevice, usbmuxd, libirecovery, sshpass, 7z/p7zip, hfsprogs, libusb, openssl-dev, zlib-dev, python3-venv)." >&2
+    echo "        Install required Linux packages (clang, lld, llvm, zstd, libimobiledevice, usbmuxd, libirecovery, sshpass, 7z/7zip, hfsprogs, libusb, openssl-dev, zlib-dev, python3-venv)." >&2
   fi
 }
 
 _has_linux_pongo_udev() {
-  local d f
-  for d in /etc/udev/rules.d /lib/udev/rules.d /usr/lib/udev/rules.d; do
-    [[ -d "$d" ]] || continue
-    for f in "$d"/*.rules; do
-      [[ -f "$f" ]] || continue
-      if grep -q '4141' "$f" 2>/dev/null; then
-        return 0
-      fi
-    done
-  done
+  if [[ -f /etc/udev/rules.d/70-yigitzra1n.rules ]] && grep -q 'yigitzra1n-udev-v4' /etc/udev/rules.d/70-yigitzra1n.rules 2>/dev/null; then
+    return 0
+  fi
   return 1
+}
+
+_linux_udev_install_snippet() {
+  cat <<'YGR_UDEV_SNIP'
+set -e
+rm -f /etc/udev/rules.d/99-yigitzra1n.rules /etc/udev/rules.d/99-yigitzra1n-pongo.rules
+cat > /etc/udev/rules.d/70-yigitzra1n.rules <<'YIGITZ_UDEV'
+# yigitzra1n-udev-v4
+ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1222", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0", RUN+="/bin/sh -c 'echo -n %k > /sys/bus/usb/drivers/apple-mfi-fastcharge/unbind 2>/dev/null || true'"
+ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1227", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0", RUN+="/bin/sh -c 'echo -n %k > /sys/bus/usb/drivers/apple-mfi-fastcharge/unbind 2>/dev/null || true'"
+ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="128[0-3]", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0", RUN+="/bin/sh -c 'echo -n %k > /sys/bus/usb/drivers/apple-mfi-fastcharge/unbind 2>/dev/null || true'"
+ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1338", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0", RUN+="/bin/sh -c 'echo -n %k > /sys/bus/usb/drivers/apple-mfi-fastcharge/unbind 2>/dev/null || true'"
+ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="4141", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0", RUN+="/bin/sh -c 'echo -n %k > /sys/bus/usb/drivers/apple-mfi-fastcharge/unbind 2>/dev/null || true'"
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="05ac", ATTR{idProduct}=="12a8", ATTR{serial}=="yigitzra1n_*", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0", ENV{GVFS_IGNORE}="1"
+YIGITZ_UDEV
+chmod 644 /etc/udev/rules.d/70-yigitzra1n.rules || true
+if [[ -d /etc/modprobe.d ]]; then
+  printf 'blacklist apple_mfi_fastcharge\ninstall apple_mfi_fastcharge /bin/true\n' > /etc/modprobe.d/yigitzra1n-apple-fastcharge.conf 2>/dev/null || true
+fi
+modprobe -r apple_mfi_fastcharge >/dev/null 2>&1 || true
+if command -v udevadm >/dev/null 2>&1; then
+  udevadm control --reload-rules >/dev/null 2>&1 || true
+  udevadm trigger --subsystem-match=usb --attr-match=idVendor=05ac >/dev/null 2>&1 || udevadm trigger >/dev/null 2>&1 || true
+fi
+YGR_UDEV_SNIP
 }
 
 _ensure_linux_udev_rules() {
@@ -207,7 +234,7 @@ _ensure_linux_udev_rules() {
   _has_linux_pongo_udev && return 0
 
   if [[ "${YIGITZRA1N_NO_AUTO_INSTALL:-0}" == "1" ]]; then
-    echo "[WARN] Linux USB udev rules (05ac:4141) not installed; non-root DFU/PongoOS access may require sudo." >&2
+    echo "[WARN] Linux USB udev rules (/etc/udev/rules.d/70-yigitzra1n.rules) not installed; non-root DFU/PongoOS access may require sudo." >&2
     return 0
   fi
 
@@ -222,7 +249,7 @@ _ensure_linux_udev_rules() {
     elif command -v pkexec >/dev/null 2>&1; then
       elev=(pkexec)
     else
-      echo "[WARN] Linux USB udev rules (05ac:4141) not installed; run with sudo or add /etc/udev/rules.d/99-yigitzra1n.rules." >&2
+      echo "[WARN] Linux USB udev rules not installed; run with sudo or install /etc/udev/rules.d/70-yigitzra1n.rules." >&2
       return 0
     fi
   else
@@ -230,7 +257,7 @@ _ensure_linux_udev_rules() {
       elev=(sudo)
     elif command -v sudo >/dev/null 2>&1 && [[ -t 0 ]]; then
       local ans=""
-      read -r -p "[?] Install Linux USB udev rules (/etc/udev/rules.d/99-yigitzra1n.rules) for non-root DFU/PongoOS access? [Y/n]: " ans || true
+      read -r -p "[?] Install Linux USB udev rules (/etc/udev/rules.d/70-yigitzra1n.rules) for non-root DFU/PongoOS access? [Y/n]: " ans || true
       case "${ans:-Y}" in
         [Nn]*)
           echo "[WARN] Skipped udev rules; DFU/PongoOS USB operations may require sudo." >&2
@@ -239,25 +266,14 @@ _ensure_linux_udev_rules() {
       esac
       elev=(sudo)
     else
-      echo "[WARN] Linux USB udev rules (05ac:4141) not installed; non-root DFU/PongoOS access may require sudo." >&2
+      echo "[WARN] Linux USB udev rules not installed; non-root DFU/PongoOS access may require sudo." >&2
       return 0
     fi
   fi
 
-  local udev_script='
-set -e
-cat > /etc/udev/rules.d/99-yigitzra1n.rules <<'"'"'YIGITZ_UDEV'"'"'
-SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1227", MODE="0666", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1281", MODE="0666", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="4141", MODE="0666", TAG+="uaccess"
-YIGITZ_UDEV
-chmod 644 /etc/udev/rules.d/99-yigitzra1n.rules || true
-if command -v udevadm >/dev/null 2>&1; then
-  udevadm control --reload-rules >/dev/null 2>&1 || true
-  udevadm trigger >/dev/null 2>&1 || true
-fi
-'
-  echo "[*] Installing Linux USB udev rules (/etc/udev/rules.d/99-yigitzra1n.rules)..."
+  local udev_script=""
+  udev_script="$(_linux_udev_install_snippet)"
+  echo "[*] Installing Linux USB udev rules (/etc/udev/rules.d/70-yigitzra1n.rules)..."
   local rc=0
   if (( ${#elev[@]} > 0 )); then
     "${elev[@]}" sh -c "$udev_script" || rc=$?
@@ -265,11 +281,78 @@ fi
     sh -c "$udev_script" || rc=$?
   fi
   if (( rc == 0 )) && _has_linux_pongo_udev; then
-    echo "[+] Linux USB udev rules installed (/etc/udev/rules.d/99-yigitzra1n.rules)."
+    echo "[+] Linux USB udev rules installed (/etc/udev/rules.d/70-yigitzra1n.rules)."
   else
     echo "[WARN] Could not install udev rules automatically; DFU/PongoOS USB access may require sudo." >&2
   fi
   return 0
+}
+
+_ensure_linux_host_tools_compat() {
+  [[ "$HOST_OS" == "Linux" ]] || return 0
+  local arch_dir="$ROOT_DIR/tools/host_bin/linux-$(uname -m)"
+  [[ -d "$arch_dir" ]] || return 0
+  local cc_bin=""
+  cc_bin="$(command -v cc 2>/dev/null || command -v gcc 2>/dev/null || command -v clang 2>/dev/null || true)"
+  [[ -n "$cc_bin" ]] || return 0
+  if [[ -x "$arch_dir/Kernel64Patcher" ]] && ! "$arch_dir/Kernel64Patcher" >/dev/null 2>&1; then
+    local k64_out=""
+    k64_out="$("$arch_dir/Kernel64Patcher" 2>&1 || true)"
+    if echo "$k64_out" | grep -qiE "GLIBC_|GLIBCXX_|not found|Exec format"; then
+      if [[ -f "$ROOT_DIR/src/host_tools/Kernel64Patcher/Kernel64Patcher.c" ]]; then
+        echo "[*] Rebuilding Kernel64Patcher for host glibc..."
+        "$cc_bin" -O2 "$ROOT_DIR/src/host_tools/Kernel64Patcher/Kernel64Patcher.c" -o "$arch_dir/Kernel64Patcher.local" 2>/dev/null && mv -f "$arch_dir/Kernel64Patcher.local" "$arch_dir/Kernel64Patcher" && chmod +x "$arch_dir/Kernel64Patcher" || true
+      fi
+    fi
+  fi
+  if [[ -x "$arch_dir/iBootpatch2" ]]; then
+    local ib_out=""
+    ib_out="$("$arch_dir/iBootpatch2" 2>&1 || true)"
+    if echo "$ib_out" | grep -qiE "GLIBC_|GLIBCXX_|not found|Exec format"; then
+      if [[ -f "$ROOT_DIR/src/host_tools/iBootpatch2/iBootpatch2.c" ]]; then
+        echo "[*] Rebuilding iBootpatch2 for host glibc..."
+        "$cc_bin" -O2 "$ROOT_DIR/src/host_tools/iBootpatch2/iBootpatch2.c" -o "$arch_dir/iBootpatch2.local" 2>/dev/null && mv -f "$arch_dir/iBootpatch2.local" "$arch_dir/iBootpatch2" && chmod +x "$arch_dir/iBootpatch2" || true
+      fi
+    fi
+  fi
+}
+
+_linux_preflight_checks() {
+  [[ "$HOST_OS" == "Linux" ]] || return 0
+  if grep -qiE 'microsoft|wsl' /proc/sys/kernel/osrelease 2>/dev/null; then
+    echo "[ERROR] WSL2 detected. USB DFU re-enumeration cannot run inside WSL2 — use native Linux (or a Live USB) or macOS." >&2
+    exit 1
+  fi
+  if command -v systemd-detect-virt >/dev/null 2>&1; then
+    local virt=""
+    virt="$(systemd-detect-virt 2>/dev/null || true)"
+    case "$virt" in
+      oracle|vmware|qemu|kvm)
+        echo "[WARN] Virtual machine detected ($virt). For DFU/PongoOS USB re-enumeration, add a Vendor ID 05ac wildcard USB passthrough filter or run bare-metal Linux." >&2
+        ;;
+    esac
+  fi
+  if command -v stat >/dev/null 2>&1; then
+    local fs_type=""
+    fs_type="$(stat -f -c '%T' "$ROOT_DIR" 2>/dev/null || true)"
+    case "$fs_type" in
+      ntfs|ntfs3|fuseblk|vfat|exfat|msdos|cifs|smb*)
+        echo "[ERROR] Project directory ($ROOT_DIR) is on a non-POSIX filesystem ($fs_type)." >&2
+        echo "        Symlinks, executable permissions and sparse DMG writes fail on NTFS/FAT." >&2
+        echo "        Move yigitzra1n to a native Linux filesystem (e.g. ~/yigitzra1n on ext4/btrfs/xfs) and retry." >&2
+        exit 1
+        ;;
+    esac
+  fi
+  local probe_d="$ROOT_DIR/.ygr_posix_probe_$$"
+  if mkdir -p "$probe_d" 2>/dev/null; then
+    if ! ln -s "a" "$probe_d/l" 2>/dev/null; then
+      rm -rf "$probe_d" 2>/dev/null || true
+      echo "[ERROR] Filesystem at $ROOT_DIR does not support POSIX symlinks. Move yigitzra1n to ~/yigitzra1n (ext4/btrfs/xfs)." >&2
+      exit 1
+    fi
+    rm -rf "$probe_d" 2>/dev/null || true
+  fi
 }
 
 _auto_install_linux_deps() {
@@ -322,11 +405,13 @@ _auto_install_linux_deps() {
     install_script='
 set -e
 apt-get update
-pkgs="curl tar unzip binutils python3 python3-venv clang lld llvm zstd libimobiledevice-utils libusbmuxd-tools usbmuxd libirecovery-1.0-dev sshpass hfsprogs libusb-1.0-0-dev libssl-dev zlib1g-dev"
+pkgs="curl tar unzip binutils python3 python3-venv clang lld llvm zstd libimobiledevice-utils libusbmuxd-tools usbmuxd libirecovery-1.0-dev sshpass libusb-1.0-0-dev libssl-dev zlib1g-dev"
 has_pkg() {
   cand="$(apt-cache policy "$1" 2>/dev/null | awk "/Candidate:/ {print \$2; exit}")"
   [ -n "$cand" ] && [ "$cand" != "(none)" ]
 }
+if has_pkg hfsprogs; then pkgs="$pkgs hfsprogs"; fi
+if has_pkg libuuid1; then pkgs="$pkgs libuuid1"; fi
 if has_pkg irecovery; then pkgs="$pkgs irecovery"
 elif has_pkg libirecovery-1.0-tools; then pkgs="$pkgs libirecovery-1.0-tools"; fi
 if has_pkg 7zip; then pkgs="$pkgs 7zip"
@@ -345,7 +430,10 @@ fi
   elif [[ "$pm" == "dnf" ]]; then
     install_script='
 set -e
-dnf install -y curl tar unzip binutils python3 clang lld llvm zstd libimobiledevice-utils usbmuxd libirecovery-utils sshpass p7zip p7zip-plugins libusb1-devel openssl-devel zlib-devel json-c libplist
+pkgs="curl tar unzip binutils python3 clang lld llvm zstd libimobiledevice-utils usbmuxd libirecovery-utils sshpass libusb1-devel openssl-devel zlib-devel libuuid json-c libplist"
+if dnf info 7zip >/dev/null 2>&1; then pkgs="$pkgs 7zip"
+else pkgs="$pkgs p7zip p7zip-plugins"; fi
+dnf install -y $pkgs
 dnf install -y hfsplus-tools >/dev/null 2>&1 || true
 if command -v systemctl >/dev/null 2>&1; then
   systemctl start usbmuxd >/dev/null 2>&1 || true
@@ -354,7 +442,9 @@ fi
   elif [[ "$pm" == "pacman" ]]; then
     install_script='
 set -e
-pacman -Sy --needed --noconfirm curl tar unzip binutils python clang lld llvm zstd libimobiledevice usbmuxd libirecovery sshpass p7zip libusb openssl zlib json-c libplist
+zip_pkg="7zip"
+pacman -Si 7zip >/dev/null 2>&1 || zip_pkg="p7zip"
+pacman -S --needed --noconfirm curl tar unzip binutils python clang lld llvm zstd libimobiledevice usbmuxd libirecovery sshpass "$zip_pkg" libusb openssl zlib util-linux-libs json-c libplist
 if command -v systemctl >/dev/null 2>&1; then
   systemctl start usbmuxd >/dev/null 2>&1 || true
 fi
@@ -362,18 +452,8 @@ fi
   fi
 
   if [[ -d /etc/udev/rules.d ]] && ! _has_linux_pongo_udev; then
-    install_script="${install_script}"'
-cat > /etc/udev/rules.d/99-yigitzra1n.rules <<'"'"'YIGITZ_UDEV'"'"'
-SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1227", MODE="0666", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1281", MODE="0666", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="4141", MODE="0666", TAG+="uaccess"
-YIGITZ_UDEV
-chmod 644 /etc/udev/rules.d/99-yigitzra1n.rules || true
-if command -v udevadm >/dev/null 2>&1; then
-  udevadm control --reload-rules >/dev/null 2>&1 || true
-  udevadm trigger >/dev/null 2>&1 || true
-fi
-'
+    install_script="${install_script}
+$(_linux_udev_install_snippet)"
   fi
 
   if (( ${#elev[@]} > 0 )); then
@@ -397,6 +477,8 @@ fi
 }
 
 check_linux_cli_tools() {
+  _linux_preflight_checks
+  _ensure_linux_host_tools_compat
   local LINUX_MISSING=()
   _collect_linux_missing
 

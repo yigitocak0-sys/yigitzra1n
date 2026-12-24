@@ -7,6 +7,7 @@ import re
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -174,34 +175,36 @@ class YgrStreamClient:
         if rem <= 0:
             return False, "deadline expired"
         devs = _usbmux_list_usb_devices(timeout=min(2.0, rem))
-        candidates: list[tuple[int, str]] = list(devs)
-        seen_ids = {did for did, _ in candidates}
-        has_ygr_serial = any("yigitzra" in ser.lower() or "a10_installer" in ser.lower() for _, ser in candidates)
-        if not has_ygr_serial:
-            for probe_id in range(1, 33):
-                if probe_id not in seen_ids:
-                    candidates.append((probe_id, ""))
-        last_detail = "usbmuxd sees no USB devices yet"
+        candidates: list[tuple[int, str]] = [
+            (did, ser) for did, ser in devs
+            if ("yigitzra" in ser.lower() or "a10_installer" in ser.lower())
+        ]
+        if not candidates:
+            candidates = list(devs)
+        if not candidates:
+            return False, "usbmuxd sees no USB devices yet"
+        last_detail = "usbmuxd sees no matching installer device yet"
         for did, serial in candidates:
             rem = deadline - time.monotonic()
             if rem <= 0:
                 break
-            op_to = min(2.0 if serial else 0.4, rem)
+            op_to = min(2.0, rem)
             try:
                 sock, rc = _usbmux_connect_port(did, YGR_PORT, timeout=op_to)
+            except (BlockingIOError, socket.timeout, TimeoutError):
+                raise
             except Exception as exc:
                 last_detail = f"usbmuxd Connect(dev={did}) error: {type(exc).__name__}: {exc}"
                 continue
             if rc != 0 or sock is None:
-                if serial or rc != 2:
-                    last_detail = f"usbmuxd Connect(dev={did}, serial={serial!r}, port={YGR_PORT}) returned {rc}"
+                last_detail = f"usbmuxd Connect(dev={did}, serial={serial!r}, port={YGR_PORT}) returned {rc}"
                 continue
             try:
                 ping_to = min(8.0, max(1.0, deadline - time.monotonic()))
                 sock.settimeout(ping_to)
                 self.sock = sock
                 prc, body = self._rpc(OP_PING, b"", timeout=ping_to)
-                if prc == 0 and "yigitzra1n" in body:
+                if prc == 0 and body.strip() == "yigitzra1n-v5-a10-installer-native":
                     print(f"[+] Connected to installer over direct usbmuxd ({serial or f'dev#{did}'}): {body}", flush=True)
                     return True, ""
                 last_detail = f"unexpected ping rc={prc} body={body[:80]!r}"
@@ -215,45 +218,172 @@ class YgrStreamClient:
                 self.sock = None
         return False, last_detail
 
-    def connect(self, timeout_sec: float = 120.0) -> None:
-        use_direct = os.path.exists(USBMUXD_SOCK)
+    @staticmethod
+    def _linux_apple_usb_pids() -> list[str]:
+        if not sys.platform.startswith("linux"):
+            return []
+        pids: list[str] = []
+        base = "/sys/bus/usb/devices"
+        try:
+            for d in os.listdir(base):
+                vp = os.path.join(base, d, "idVendor")
+                pp = os.path.join(base, d, "idProduct")
+                if os.path.isfile(vp) and os.path.isfile(pp):
+                    vid = open(vp, errors="ignore").read().strip().lower()
+                    if vid == "05ac":
+                        pid = open(pp, errors="ignore").read().strip().lower()
+                        pids.append(f"05ac:{pid}")
+        except OSError:
+            pass
+        return sorted(set(pids))
+
+    @classmethod
+    def _linux_has_mux_usb_device(cls) -> bool:
+        for vp in cls._linux_apple_usb_pids():
+            pid = vp.split(":", 1)[1] if ":" in vp else ""
+            if pid == "8600" or (len(pid) == 4 and pid[:3] in ("129", "12a")):
+                return True
+        return False
+
+    @staticmethod
+    def _recover_linux_usbmuxd(mode: str) -> bool:
+        if not sys.platform.startswith("linux"):
+            return False
+        pfx = [] if os.geteuid() == 0 else ["sudo", "-n"]
+        if mode == "wedged":
+            r_k = subprocess.run(
+                [*pfx, "systemctl", "stop", "usbmuxd"],
+                capture_output=True, text=True, timeout=6.0, check=False,
+            )
+            if r_k.returncode != 0:
+                return False
+            time.sleep(0.25)
+        r_s = subprocess.run(
+            [*pfx, "systemctl", "start", "usbmuxd"],
+            capture_output=True, text=True, timeout=6.0, check=False,
+        )
+        return r_s.returncode == 0
+
+    @staticmethod
+    def _probe_linux_usbmuxd() -> str:
+        if not os.path.exists(USBMUXD_SOCK):
+            return "stopped"
+        try:
+            _usbmux_list_usb_devices(timeout=1.5)
+            return "ok"
+        except (BlockingIOError, socket.timeout, TimeoutError):
+            return "wedged"
+        except (ConnectionRefusedError, FileNotFoundError):
+            return "stopped"
+        except PermissionError:
+            return "perm"
+        except OSError as exc:
+            if exc.errno in (11, 110):
+                return "wedged"
+            if exc.errno in (2, 111):
+                return "stopped"
+            return "error"
+
+    def connect(self, timeout_sec: float = 150.0) -> None:
+        use_direct = True if sys.platform.startswith("linux") else os.path.exists(USBMUXD_SOCK)
         direct_failures = 0
+        last_nudge = 0.0
+        mux_usb_seen_at = 0.0
+        warned_sudo = False
         legacy_syntax = False
         port_retries = 0
         cmd: list[str] = []
         last_err = ""
+        first_err = ""
         deadline = time.monotonic() + timeout_sec
+        if sys.platform.startswith("linux"):
+            st0 = self._probe_linux_usbmuxd()
+            has_mux_usb0 = self._linux_has_mux_usb_device()
+            if has_mux_usb0:
+                mux_usb_seen_at = time.monotonic()
+            if st0 == "wedged" or (st0 == "stopped" and has_mux_usb0):
+                if self._recover_linux_usbmuxd(st0):
+                    time.sleep(0.6)
+                elif not warned_sudo and st0 == "wedged":
+                    warned_sudo = True
+                    print(
+                        "  [!] Linux usbmuxd socket is unresponsive; if USB fails to connect, restart usbmuxd (`sudo systemctl restart usbmuxd`).",
+                        flush=True,
+                    )
+                last_nudge = time.monotonic()
         try:
             while time.monotonic() < deadline:
+                if sys.platform.startswith("linux"):
+                    if self._linux_has_mux_usb_device():
+                        if mux_usb_seen_at == 0.0:
+                            mux_usb_seen_at = time.monotonic()
+                    else:
+                        mux_usb_seen_at = 0.0
+                if not use_direct and os.path.exists(USBMUXD_SOCK) and self.proxy is None:
+                    use_direct = True
                 if use_direct:
+                    self._close_proxy()
+                    mux_state = "ok"
                     try:
                         ok, detail = self._try_direct_usbmux(deadline)
                         if ok:
                             return
+                        if detail == "usbmuxd socket missing":
+                            mux_state = "stopped"
                         last_err = detail
+                        if not first_err and "sees no USB" not in detail and detail != "usbmuxd socket missing":
+                            first_err = detail
+                        direct_failures += 1
+                    except (BlockingIOError, socket.timeout, TimeoutError) as exc:
+                        last_err = f"direct usbmuxd hung: {type(exc).__name__}: {exc}"
+                        if not first_err:
+                            first_err = last_err
+                        mux_state = "wedged"
+                        direct_failures += 1
+                    except (ConnectionRefusedError, FileNotFoundError) as exc:
+                        last_err = f"direct usbmuxd idle/stopped: {exc}"
+                        mux_state = "stopped"
                         direct_failures += 1
                     except OSError as exc:
                         last_err = f"direct usbmuxd error: {exc}"
+                        if not first_err:
+                            first_err = last_err
                         use_direct = False
                     except Exception as exc:
                         last_err = f"direct usbmuxd error: {type(exc).__name__}: {exc}"
                         direct_failures += 1
-                    if use_direct and direct_failures >= 60 and self.iproxy_bin:
-                        use_direct = False
-                    if use_direct:
+                    now_m = time.monotonic()
+                    need_recover = mux_state == "wedged" or (
+                        mux_state == "stopped" and mux_usb_seen_at > 0.0 and (now_m - mux_usb_seen_at) >= 4.0
+                    )
+                    if sys.platform.startswith("linux") and need_recover and (now_m - last_nudge) >= 5.0:
+                        last_nudge = now_m
+                        if self._recover_linux_usbmuxd(mux_state):
+                            time.sleep(0.6)
+                            use_direct = True
+                            continue
+                        if not warned_sudo:
+                            warned_sudo = True
+                            print(
+                                f"  [!] Linux usbmuxd is {mux_state} while iPhone USB is attached; run: sudo systemctl restart usbmuxd",
+                                flush=True,
+                            )
+                    if use_direct and (sys.platform.startswith("linux") or direct_failures < 90):
                         sleep_s = min(0.8, max(0.0, deadline - time.monotonic()))
                         if sleep_s > 0:
                             time.sleep(sleep_s)
                         continue
+                    use_direct = False
+                    direct_failures = 0
 
-                if self.proxy is None:
+                if self.proxy is None and self.iproxy_bin:
                     cmd = self._iproxy_cmd(legacy=legacy_syntax)
                     self.proxy_log = tempfile.TemporaryFile()
                     self.proxy = subprocess.Popen(
                         cmd,
                         stdout=self.proxy_log, stderr=subprocess.STDOUT,
                     )
-                if self.proxy.poll() is not None:
+                if self.proxy is not None and self.proxy.poll() is not None:
                     rc_p = self.proxy.returncode
                     out = self._read_proxy_log()
                     self._close_proxy()
@@ -270,31 +400,35 @@ class YgrStreamClient:
                 rem = deadline - time.monotonic()
                 if rem <= 0:
                     break
-                try:
-                    s = socket.create_connection(("127.0.0.1", self.local_port), timeout=min(5.0, rem))
-                    ping_to = min(10.0, max(1.0, deadline - time.monotonic()))
-                    s.settimeout(ping_to)
-                    self.sock = s
-                    rc, body = self._rpc(OP_PING, b"", timeout=ping_to)
-                    if rc == 0 and "yigitzra1n" in body:
-                        print(f"[+] Connected to installer: {body}", flush=True)
-                        return
-                    last_err = f"unexpected ping rc={rc} body={body[:80]!r}"
-                    s.close()
-                    self.sock = None
-                except Exception as exc:
-                    last_err = f"{type(exc).__name__}: {exc}"
-                    if self.sock:
-                        try:
-                            self.sock.close()
-                        except Exception:
-                            pass
+                if self.proxy is not None:
+                    try:
+                        s = socket.create_connection(("127.0.0.1", self.local_port), timeout=min(5.0, rem))
+                        ping_to = min(10.0, max(1.0, deadline - time.monotonic()))
+                        s.settimeout(ping_to)
+                        self.sock = s
+                        rc, body = self._rpc(OP_PING, b"", timeout=ping_to)
+                        if rc == 0 and body.strip() == "yigitzra1n-v5-a10-installer-native":
+                            print(f"[+] Connected to installer: {body}", flush=True)
+                            return
+                        last_err = f"unexpected ping rc={rc} body={body[:80]!r}"
+                        s.close()
                         self.sock = None
-                    sleep_s = min(1.0, max(0.0, deadline - time.monotonic()))
-                    if sleep_s > 0:
-                        time.sleep(sleep_s)
+                    except Exception as exc:
+                        last_err = f"{type(exc).__name__}: {exc}"
+                        if self.sock:
+                            try:
+                                self.sock.close()
+                            except Exception:
+                                pass
+                            self.sock = None
+                sleep_s = min(1.0, max(0.0, deadline - time.monotonic()))
+                if sleep_s > 0:
+                    time.sleep(sleep_s)
+            pids = self._linux_apple_usb_pids()
+            pid_hint = f"; visible Apple USB PIDs={pids}" if pids else ""
+            first_hint = f"; first error: {first_err}" if (first_err and first_err != last_err) else ""
             raise TimeoutError(
-                f"Timed out waiting for ygr_a10_installer USB stream (port {YGR_PORT}; last error: {last_err or 'no response'})"
+                f"Timed out waiting for ygr_a10_installer USB stream (port {YGR_PORT}; last error: {last_err or 'no response'}{first_hint}{pid_hint})"
             )
         except Exception:
             self.close()
@@ -423,22 +557,28 @@ class YgrStreamClient:
 
 def discover_apfs_volumes(cli: YgrStreamClient) -> tuple[str, str, dict[str, list[str]]]:
     devs = cli.listdir("/dev")
-    dev_prefix = "disk1s" if any(d.startswith("disk1s") for d in devs) else "disk0s1s"
-    c_dev = f"/dev/{dev_prefix[:-1]}"
-    vol_re = re.compile(rf"^{re.escape(dev_prefix)}(\d+)$")
-    slices = sorted((d for d in devs if vol_re.match(d)), key=lambda s: int(vol_re.match(s).group(1)))
-    if not slices:
-        raise RuntimeError(f"No APFS slices found in /dev (devs={devs[:20]})")
-
-    by_name: dict[str, list[str]] = {}
-    for sl in slices:
-        rc, out = cli.exec(["/System/Library/Filesystems/apfs.fs/apfs.util", "-p", f"/dev/{sl}"], check=False, timeout=30.0)
-        name = out.strip().splitlines()[0].strip() if (rc in (0, 255) and out.strip()) else ""
-        if name.startswith("Usage") or name.startswith("apfs.util") or len(name) > 40:
-            name = ""
-        by_name.setdefault(name, []).append(sl)
-        print(f"  [apfs] /dev/{sl} -> {name or '(unnamed)'} (rc={rc})", flush=True)
-    return dev_prefix, c_dev, by_name
+    best: tuple[str, str, dict[str, list[str]]] | None = None
+    for cand_prefix in ("disk1s", "disk0s1s"):
+        vol_re = re.compile(rf"^{re.escape(cand_prefix)}(\d+)$")
+        slices = sorted((d for d in devs if vol_re.match(d)), key=lambda s: int(vol_re.match(s).group(1)))
+        if not slices:
+            continue
+        c_dev = f"/dev/{cand_prefix[:-1]}"
+        by_name: dict[str, list[str]] = {}
+        for sl in slices:
+            rc, out = cli.exec(["/System/Library/Filesystems/apfs.fs/apfs.util", "-p", f"/dev/{sl}"], check=False, timeout=30.0)
+            name = out.strip().splitlines()[0].strip() if (rc in (0, 255) and out.strip()) else ""
+            if name.startswith("Usage") or name.startswith("apfs.util") or len(name) > 40:
+                name = ""
+            by_name.setdefault(name, []).append(sl)
+            print(f"  [apfs] /dev/{sl} -> {name or '(unnamed)'} (rc={rc})", flush=True)
+        if "Preboot" in by_name:
+            return cand_prefix, c_dev, by_name
+        if best is None:
+            best = (cand_prefix, c_dev, by_name)
+    if best is not None:
+        return best
+    raise RuntimeError(f"No APFS slices found in /dev (devs={devs[:20]})")
 
 def install_stage1_preboot(build_dir: str, boot_dir: str, ecid: str, iproxy_bin: str, board: str = "d111ap") -> None:
     import sys
@@ -642,18 +782,14 @@ def install_a10(build_dir: str, boot_dir: str, overlay_tar: str, iproxy_bin: str
             raise RuntimeError(f"Built-in APFS split failed (rc={rc}); stock iOS 15 boot config was NOT modified!")
 
         print("[7/7] APFS split verified — committing iOS 18 boot config & rebooting...", flush=True)
-        cli.exec(["/sbin/mount_apfs", preboot_dev, "/mnt6"])
-        try:
-            for stale_kc in (
-                f"/mnt6/{preboot_folder}/System/Library/Caches/com.apple.kernelcaches/kernelcache",
-                f"/mnt6/{preboot_folder}/System/Library/Caches/com.apple.kernelcaches/kernelcache.bak",
-            ):
-                cli.rm(stale_kc, check=False)
-        finally:
-            cli.exec(["/sbin/umount", "/mnt6"], check=False)
-
         cli.exec(["/usr/sbin/nvram", f"p1-fakefs-rootdev=disk1s{vol_num}"])
         cli.exec(["/usr/sbin/nvram", "auto-boot=true"])
+        cli.exec(["/sbin/mount_apfs", preboot_dev, "/mnt6"])
+        try:
+            kc_base = f"/mnt6/{preboot_folder}/System/Library/Caches/com.apple.kernelcaches"
+            cli.rename(f"{kc_base}/kernelcache", f"{kc_base}/kernelcache.ios15.bak")
+        finally:
+            cli.exec(["/sbin/umount", "/mnt6"], check=True)
         try:
             s1_mark = os.path.join(boot_dir, ".stage1_done")
             if os.path.exists(s1_mark):

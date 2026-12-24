@@ -59,7 +59,7 @@ def parse_zip_cd(url: str) -> dict:
     while p < len(cd):
         if cd[p:p+4] != b"PK\x01\x02":
             break
-        _, _, _, _, method, _, _, _, csize, usize, nlen, xlen, clen, _, _, _, lhoff = struct.unpack_from("<IHHHHHHIIIHHHHHII", cd, p)
+        _, _, _, _, method, _, _, crc32_exp, csize, usize, nlen, xlen, clen, _, _, _, lhoff = struct.unpack_from("<IHHHHHHIIIHHHHHII", cd, p)
         name = cd[p+46:p+46+nlen].decode("utf-8", "replace")
         extra = cd[p+46+nlen:p+46+nlen+xlen]
         if csize == 0xFFFFFFFF or usize == 0xFFFFFFFF or lhoff == 0xFFFFFFFF:
@@ -76,12 +76,12 @@ def parse_zip_cd(url: str) -> dict:
                         lhoff = struct.unpack_from("<Q", extra, off)[0]; off += 8
                     break
                 ep += 4 + esz
-        entries[name] = (method, csize, usize, lhoff)
+        entries[name] = (method, csize, usize, lhoff, crc32_exp)
         p += 46 + nlen + xlen + clen
     return entries
 
 def fetch_member(url: str, entries: dict, name: str, dst: str) -> None:
-    method, csize, usize, lhoff = entries[name]
+    method, csize, usize, lhoff, crc32_exp = entries[name]
     if os.path.exists(dst) and os.path.getsize(dst) == usize:
         print(f"SKIP {os.path.relpath(dst, BASE)} ({usize/1048576:.2f} MB)", flush=True)
         return
@@ -122,26 +122,36 @@ def fetch_member(url: str, entries: dict, name: str, dst: str) -> None:
                 for attempt in range(10):
                     cmd = [
                         "curl", "-fsSL", "--speed-limit", "10000", "--speed-time", "30",
-                        "--connect-timeout", "20", "-r", f"{data_off + rel_s}-{data_off + rel_e}",
+                        "--connect-timeout", "20", "--retry-connrefused",
+                        "-r", f"{data_off + rel_s}-{data_off + rel_e}",
                         "-o", part_file, url,
                     ]
                     if attempt % 2 == 1:
                         cmd.insert(1, "--http1.1")
+                    if attempt >= 2:
+                        cmd.insert(1, "-4")
                     rc = subprocess.call(cmd, stderr=subprocess.DEVNULL)
                     if rc == 0 and os.path.exists(part_file) and os.path.getsize(part_file) == expected:
                         break
                     time.sleep(min(8, 1 + attempt))
                 else:
                     raise RuntimeError(f"Chunk {idx} failed after retries")
-            with open(part_file, "rb") as pf, open(tmp, "r+b") as out:
-                out.seek(rel_s)
-                while True:
-                    b = pf.read(4 * 1024 * 1024)
-                    if not b:
-                        break
-                    out.write(b)
-            os.remove(part_file)
             with lock:
+                try:
+                    with open(part_file, "rb") as pf, open(tmp, "r+b") as out:
+                        out.seek(rel_s)
+                        while True:
+                            b = pf.read(4 * 1024 * 1024)
+                            if not b:
+                                break
+                            out.write(b)
+                        out.flush()
+                except OSError as exc:
+                    raise RuntimeError(
+                        f"Local disk I/O error writing {tmp} (errno={exc.errno}: {exc.strerror}). "
+                        "Check free space and avoid NTFS/FAT or unstable external drives."
+                    ) from exc
+                os.remove(part_file)
                 with open(done_log, "a") as df:
                     df.write(f"{idx}\n")
                 done[0] += 1
@@ -154,23 +164,64 @@ def fetch_member(url: str, entries: dict, name: str, dst: str) -> None:
         if os.path.exists(done_log):
             os.remove(done_log)
     else:
-        subprocess.check_call(
-            ["curl", "--http1.1", "-fsSL", "--retry", "5", "--retry-delay", "1", "--retry-all-errors", "-r", f"{data_off}-{data_off + csize - 1}", "-o", tmp, url],
-            stderr=subprocess.DEVNULL,
-        )
+        for attempt in range(3):
+            cmd = ["curl", "--http1.1", "-fsSL", "--retry", "5", "--retry-delay", "1", "--retry-all-errors", "--retry-connrefused", "-r", f"{data_off}-{data_off + csize - 1}", "-o", tmp, url]
+            if attempt >= 1:
+                cmd.insert(1, "-4")
+            if subprocess.call(cmd, stderr=subprocess.DEVNULL) == 0 and os.path.exists(tmp) and os.path.getsize(tmp) == csize:
+                break
+            time.sleep(1 + attempt)
+        else:
+            raise RuntimeError(f"Download failed for {name}")
     if method == 0:
-        os.replace(tmp, dst)
-    elif method == 8:
-        with open(tmp, "rb") as fin, open(dst + ".dec", "wb") as fout:
-            dec = zlib.decompressobj(-15)
+        calc_crc = 0
+        calc_sz = 0
+        with open(tmp, "rb") as fin:
             while True:
                 chunk = fin.read(4 * 1024 * 1024)
                 if not chunk:
                     break
-                fout.write(dec.decompress(chunk))
-            fout.write(dec.flush())
+                calc_crc = zlib.crc32(chunk, calc_crc)
+                calc_sz += len(chunk)
+        if calc_sz != usize or (crc32_exp and (calc_crc & 0xFFFFFFFF) != crc32_exp):
+            os.remove(tmp)
+            raise RuntimeError(f"Integrity check failed for {name} (size {calc_sz}/{usize}, crc {calc_crc & 0xFFFFFFFF:#x}/{crc32_exp:#x})")
+        os.replace(tmp, dst)
+    elif method == 8:
+        dec_tmp = dst + ".dec"
+        calc_crc = 0
+        calc_sz = 0
+        try:
+            with open(tmp, "rb") as fin, open(dec_tmp, "wb") as fout:
+                dec = zlib.decompressobj(-15)
+                while True:
+                    chunk = fin.read(4 * 1024 * 1024)
+                    if not chunk:
+                        break
+                    out_b = dec.decompress(chunk)
+                    if out_b:
+                        fout.write(out_b)
+                        calc_crc = zlib.crc32(out_b, calc_crc)
+                        calc_sz += len(out_b)
+                tail_b = dec.flush()
+                if tail_b:
+                    fout.write(tail_b)
+                    calc_crc = zlib.crc32(tail_b, calc_crc)
+                    calc_sz += len(tail_b)
+                if not dec.eof:
+                    raise RuntimeError(f"Truncated deflate stream for {name}")
+        except Exception:
+            for p_rm in (tmp, dec_tmp):
+                if os.path.exists(p_rm):
+                    os.remove(p_rm)
+            raise
+        if calc_sz != usize or (crc32_exp and (calc_crc & 0xFFFFFFFF) != crc32_exp):
+            for p_rm in (tmp, dec_tmp):
+                if os.path.exists(p_rm):
+                    os.remove(p_rm)
+            raise RuntimeError(f"Integrity check failed for {name} (size {calc_sz}/{usize}, crc {calc_crc & 0xFFFFFFFF:#x}/{crc32_exp:#x})")
         os.remove(tmp)
-        os.replace(dst + ".dec", dst)
+        os.replace(dec_tmp, dst)
     else:
         raise RuntimeError(f"Unsupported zip method {method}")
     print(f"OK   {os.path.relpath(dst, BASE)} ({os.path.getsize(dst)/1048576:.2f} MB)", flush=True)
