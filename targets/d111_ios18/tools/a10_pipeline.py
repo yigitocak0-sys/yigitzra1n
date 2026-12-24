@@ -1012,10 +1012,14 @@ def cmd_install(ecid: str, stage: int = 2, board: str = "d111ap") -> int:
         _ensure_valid_ramdisk(rd1_dmg, os.path.join(deps_dir, "raw", "ramdisk15_update.im4p"), hfsplus, "15.0", False, env)
         verify_manifest([rd1_dmg, os.path.join(boot_dir, "preboot.tar")], "A10 install stage 1")
         print("[*] Booting Step 1 ramdisk...", flush=True)
-        subprocess.check_call([
+        llb_s1 = os.path.join(boot_dir, "llb.img4")
+        s1_cmd = [
             sys.executable, os.path.join(SCRIPT_DIR, "a10_boot.py"),
             "--direct-pongo", "--ramdisk", rd1_dmg, "--ecid", ecid, "--board", board, "--no-overlay",
-        ], env=env)
+        ]
+        if os.path.isfile(llb_s1):
+            s1_cmd += ["--llb", llb_s1]
+        subprocess.check_call(s1_cmd, env=env)
         subprocess.check_call([
             sys.executable, os.path.join(SCRIPT_DIR, "ygr_a10_install.py"),
             "--build-dir", deps_dir,

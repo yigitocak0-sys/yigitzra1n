@@ -476,44 +476,37 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
         pass
 
     pongo_preloaded_stage1 = False
+    use_linux_yolo_stage1 = (
+        direct_pongo
+        and a10_host.IS_LINUX
+        and os.path.isfile(OPENRA1N)
+        and os.path.isfile(PONGO_BIN)
+        and bool(llb_img4 and os.path.isfile(llb_img4))
+    )
     if is_pongo_connected():
         print("  [1/5] Boot stage USB already active — continuing...", flush=True)
-    elif direct_pongo:
+    elif direct_pongo and not use_linux_yolo_stage1:
         use_rd = rd_dmg or PALERA1N_RD
         last_res = None
-        for s1_try in range(1, 5):
+        for s1_try in range(1, 4):
             wait_for_dfu(expected_ecid=expected_ecid, board=board)
-            use_openra1n_fb = a10_host.IS_LINUX and os.path.isfile(OPENRA1N) and os.path.isfile(PONGO_BIN) and (s1_try % 2 == 0)
-            if use_openra1n_fb:
-                print(f"  [1/3] Starting stock-15.8.8 PongoOS via direct USB driver (attempt {s1_try}/4)...", flush=True)
-                print("        (If stuck >5s on Apple logo or black screen, briefly unplug & replug Lightning cable)", flush=True)
-                last_res = _run_quiet([OPENRA1N, PONGO_BIN, "boot"], timeout=45, check=False)
-                p_deadline = time.time() + 10.0
-                while time.time() < p_deadline:
-                    if is_pongo_connected():
-                        break
-                    time.sleep(0.25)
+            print(f"  [1/3] Starting stock-15.8.8 PongoOS + native KPF directly from DFU{'' if s1_try == 1 else f' (attempt {s1_try}/3)'}...", flush=True)
+            print("        (If stuck >5s on Apple logo or black screen, briefly unplug & replug Lightning cable; use USB-A)", flush=True)
+            last_res, exp_to = _run_palera1n([PALERA1N, "-l", "-P", "-r", use_rd], timeout=90, check=False)
+            p_deadline = time.time() + 5.0
+            while time.time() < p_deadline:
                 if is_pongo_connected():
-                    pongo_preloaded_stage1 = False
                     break
-            else:
-                print(f"  [1/3] Starting stock-15.8.8 PongoOS + native KPF directly from DFU{'' if s1_try == 1 else f' (attempt {s1_try}/4)'}...", flush=True)
-                print("        (If stuck >5s on Apple logo or black screen, briefly unplug & replug Lightning cable; use USB-A)", flush=True)
-                last_res, exp_to = _run_palera1n([PALERA1N, "-l", "-P", "-r", use_rd], timeout=90, check=False)
-                p_deadline = time.time() + 5.0
-                while time.time() < p_deadline:
-                    if is_pongo_connected():
-                        break
-                    time.sleep(0.25)
-                if is_pongo_connected():
-                    pongo_preloaded_stage1 = True
-                    break
-                if s1_try < 4 and not exp_to:
-                    print("  [!] PongoOS USB did not enumerate — retrying...", flush=True)
+                time.sleep(0.25)
+            if is_pongo_connected():
+                pongo_preloaded_stage1 = True
+                break
+            if s1_try < 3 and not exp_to:
+                print("  [!] PongoOS USB did not enumerate — retrying...", flush=True)
             time.sleep(1.5)
         else:
             tail = "\n".join((last_res.stdout or "").splitlines()[-10:]) if last_res else ""
-            raise RuntimeError(f"Stage 1 PongoOS boot failed after 4 attempts (try another USB port/cable and re-enter DFU). Log: {BOOT_LOG_PATH}\n{tail}")
+            raise RuntimeError(f"Stage 1 PongoOS boot failed after 3 attempts (try another USB port/cable and re-enter DFU). Log: {BOOT_LOG_PATH}\n{tail}")
         time.sleep(1.0)
     else:
         pre_info = query_irecovery()
@@ -607,24 +600,38 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
 
         if not is_pongo_connected():
             time.sleep(1.0)
-            for p_try in range(1, 3):
-                print(f"  [3/5] Starting yigitzra1n A10 boot stage{'' if p_try == 1 else f' (retry {p_try}/2)'}...", flush=True)
-                print("        (If stuck >5s on Apple logo or black screen, briefly unplug & replug Lightning cable; use USB-A)", flush=True)
-                res, exp_to = _run_palera1n([PALERA1N, "-f", "-p", "-k", PONGO_BIN], timeout=90, check=False)
-                p_deadline = time.time() + 6.0
-                while time.time() < p_deadline:
+            if a10_host.IS_LINUX and os.path.isfile(OPENRA1N) and os.path.isfile(PONGO_BIN):
+                for o_try in range(1, 3):
+                    print(f"  [3/5] Starting yigitzra1n A10 PongoOS stage{'' if o_try == 1 else f' (retry {o_try}/2)'}...", flush=True)
+                    print("        (If stuck >5s on Apple logo or black screen, briefly unplug & replug Lightning cable)", flush=True)
+                    _run_quiet([OPENRA1N, PONGO_BIN, "boot"], timeout=35, check=False)
+                    o_deadline = time.time() + 8.0
+                    while time.time() < o_deadline:
+                        if is_pongo_connected():
+                            break
+                        time.sleep(0.25)
                     if is_pongo_connected():
                         break
-                    time.sleep(0.25)
-                if is_pongo_connected():
-                    break
-                if p_try < 2:
-                    if not exp_to:
-                        print("  [!] Boot stage USB did not enumerate (softboot glitch) — retrying...", flush=True)
-                    time.sleep(1.5)
-                else:
-                    tail = "\n".join((res.stdout or "").splitlines()[-8:])
-                    raise RuntimeError(f"Boot stage failed to enter PongoOS USB (log: {BOOT_LOG_PATH})\n{tail}")
+                    time.sleep(1.0)
+            if not is_pongo_connected():
+                for p_try in range(1, 3):
+                    print(f"  [3/5] Starting yigitzra1n A10 boot stage{'' if p_try == 1 else f' (retry {p_try}/2)'}...", flush=True)
+                    print("        (If stuck >5s on Apple logo or black screen, briefly unplug & replug Lightning cable; use USB-A)", flush=True)
+                    res, exp_to = _run_palera1n([PALERA1N, "-f", "-p", "-k", PONGO_BIN], timeout=90, check=False)
+                    p_deadline = time.time() + 6.0
+                    while time.time() < p_deadline:
+                        if is_pongo_connected():
+                            break
+                        time.sleep(0.25)
+                    if is_pongo_connected():
+                        break
+                    if p_try < 2:
+                        if not exp_to:
+                            print("  [!] Boot stage USB did not enumerate (softboot glitch) — retrying...", flush=True)
+                        time.sleep(1.5)
+                    else:
+                        tail = "\n".join((res.stdout or "").splitlines()[-8:])
+                        raise RuntimeError(f"Boot stage failed to enter PongoOS USB (log: {BOOT_LOG_PATH})\n{tail}")
 
     pongo = PongoSession(timeout_sec=30.0)
     try:
