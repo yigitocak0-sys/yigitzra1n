@@ -242,17 +242,8 @@ BOARD_BDIDS = {
     "d101ap": ({"0x0c"}, "iPhone 7 (D101 · Experimental)"),
 }
 
-def wait_for_dfu(expected_ecid: str | None = None, board: str = "d111ap", require_reconnect: bool = False) -> dict[str, str]:
+def wait_for_dfu(expected_ecid: str | None = None, board: str = "d111ap") -> dict[str, str]:
     allowed_bdids, dev_label = BOARD_BDIDS.get(board, BOARD_BDIDS["d111ap"])
-    if require_reconnect:
-        cur = query_irecovery()
-        if cur.get("MODE") == "DFU":
-            print("  [*] Waiting for device to leave current DFU state (unplug/replug or force-restart into fresh DFU)...", flush=True)
-            while True:
-                q = query_irecovery()
-                if q.get("MODE") != "DFU":
-                    break
-                time.sleep(0.4)
     print(f"[*] Waiting for {dev_label} in DFU mode...", flush=True)
     want_ecid = expected_ecid.lower().removeprefix("0x").lstrip("0") if expected_ecid else ""
     while True:
@@ -484,30 +475,45 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
     except Exception:
         pass
 
+    pongo_preloaded_stage1 = False
     if is_pongo_connected():
         print("  [1/5] Boot stage USB already active — continuing...", flush=True)
     elif direct_pongo:
         use_rd = rd_dmg or PALERA1N_RD
         last_res = None
-        for s1_try in range(1, 4):
-            wait_for_dfu(expected_ecid=expected_ecid, board=board, require_reconnect=(s1_try > 1))
-            print(f"  [1/3] Starting stock-15.8.8 PongoOS + native KPF directly from DFU{'' if s1_try == 1 else f' (attempt {s1_try}/3)'}...", flush=True)
-            print("        (If stuck >5s on Apple logo or black screen, briefly unplug & replug Lightning cable; use USB-A)", flush=True)
-            last_res, exp_to = _run_palera1n([PALERA1N, "-l", "-P", "-r", use_rd], timeout=90, check=False)
-            p_deadline = time.time() + 5.0
-            while time.time() < p_deadline:
+        for s1_try in range(1, 5):
+            wait_for_dfu(expected_ecid=expected_ecid, board=board)
+            use_openra1n_fb = a10_host.IS_LINUX and os.path.isfile(OPENRA1N) and os.path.isfile(PONGO_BIN) and (s1_try % 2 == 0)
+            if use_openra1n_fb:
+                print(f"  [1/3] Starting stock-15.8.8 PongoOS via direct USB driver (attempt {s1_try}/4)...", flush=True)
+                print("        (If stuck >5s on Apple logo or black screen, briefly unplug & replug Lightning cable)", flush=True)
+                last_res = _run_quiet([OPENRA1N, PONGO_BIN, "boot"], timeout=45, check=False)
+                p_deadline = time.time() + 10.0
+                while time.time() < p_deadline:
+                    if is_pongo_connected():
+                        break
+                    time.sleep(0.25)
                 if is_pongo_connected():
+                    pongo_preloaded_stage1 = False
                     break
-                time.sleep(0.25)
-            if is_pongo_connected():
-                break
-            if s1_try < 3:
-                if not exp_to:
-                    print("  [!] PongoOS USB did not enumerate — unplug & replug Lightning cable (use USB-A) and re-enter DFU...", flush=True)
-                time.sleep(1.0)
+            else:
+                print(f"  [1/3] Starting stock-15.8.8 PongoOS + native KPF directly from DFU{'' if s1_try == 1 else f' (attempt {s1_try}/4)'}...", flush=True)
+                print("        (If stuck >5s on Apple logo or black screen, briefly unplug & replug Lightning cable; use USB-A)", flush=True)
+                last_res, exp_to = _run_palera1n([PALERA1N, "-l", "-P", "-r", use_rd], timeout=90, check=False)
+                p_deadline = time.time() + 5.0
+                while time.time() < p_deadline:
+                    if is_pongo_connected():
+                        break
+                    time.sleep(0.25)
+                if is_pongo_connected():
+                    pongo_preloaded_stage1 = True
+                    break
+                if s1_try < 4 and not exp_to:
+                    print("  [!] PongoOS USB did not enumerate — retrying...", flush=True)
+            time.sleep(1.5)
         else:
             tail = "\n".join((last_res.stdout or "").splitlines()[-10:]) if last_res else ""
-            raise RuntimeError(f"Stage 1 PongoOS boot failed after 3 attempts (use a USB-A cable/port and re-enter DFU). Log: {BOOT_LOG_PATH}\n{tail}")
+            raise RuntimeError(f"Stage 1 PongoOS boot failed after 4 attempts (try another USB port/cable and re-enter DFU). Log: {BOOT_LOG_PATH}\n{tail}")
         time.sleep(1.0)
     else:
         pre_info = query_irecovery()
@@ -630,6 +636,13 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
 
         if direct_pongo:
             print("  [2/3] Booting native 15.8.8 Preboot bootstrap ramdisk...", flush=True)
+            if not pongo_preloaded_stage1:
+                use_rd = rd_dmg or PALERA1N_RD
+                pongo.upload_file(KPF_PONGO, "checkra1n-kpf-pongo")
+                pongo.cmd("modload")
+                pongo.cmd(f"palera1n_flags {P1_RAMDISK_FLAGS}")
+                pongo.upload_file(use_rd, os.path.basename(use_rd))
+                pongo.cmd("ramdisk")
             args = boot_args or SPLIT_BOOT_ARGS
             print(f"  [3/3] Handing off to 15.8.8 kernel ({args})...", flush=True)
             pongo.cmd(f"xargs {args}")

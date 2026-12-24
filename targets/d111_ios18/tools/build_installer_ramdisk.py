@@ -172,6 +172,12 @@ def _prune_stage2_linux(stage: str) -> None:
 
     keep_prefixes = ("private/etc/", "etc/", "cores/", "usr/local/bin/", "System/Library/LaunchDaemons/", "System/Library/xpc/")
     keep_exts = (".plist", ".strings", ".cfg")
+    kept_bundles: set[str] = set()
+    for krel in keep:
+        parts = krel.split("/")
+        for idx, seg in enumerate(parts[:-1]):
+            if seg.endswith((".xpc", ".plugin", ".bundle", ".appex")):
+                kept_bundles.add("/".join(parts[: idx + 1]))
     drop_ld = {
         "System/Library/LaunchDaemons/com.apple.diskimagesiod.plist",
         "System/Library/LaunchDaemons/com.apple.diskimagesiod.ram.plist",
@@ -187,9 +193,20 @@ def _prune_stage2_linux(stage: str) -> None:
                 except OSError:
                     pass
                 continue
-            if rel in keep or rel.startswith(keep_prefixes) or rel.endswith(keep_exts):
+            if rel in keep or rel.startswith(keep_prefixes):
                 continue
             if os.path.islink(fp):
+                continue
+            in_dead_bundle = False
+            parts = rel.split("/")
+            for idx, seg in enumerate(parts[:-1]):
+                if seg.endswith(".lproj"):
+                    in_dead_bundle = True
+                    break
+                if seg.endswith((".xpc", ".plugin", ".bundle", ".appex")) and "/".join(parts[: idx + 1]) not in kept_bundles:
+                    in_dead_bundle = True
+                    break
+            if not in_dead_bundle and rel.endswith(keep_exts):
                 continue
             try:
                 sz = os.path.getsize(fp)
@@ -235,12 +252,13 @@ def _build_installer_ramdisk_linux(apple_dmg: str, hfsplus_bin: str, bins_to_sta
             hfs("add", src, dst)
             hfs("chmod", "0755", dst)
             hfs("chown", "0:0", dst)
-        v5_mark = os.path.join(td, ".ygr_rd_v5")
-        open(v5_mark, "w", encoding="utf-8").write("v5\n")
+        v6_mark = os.path.join(td, ".ygr_rd_v6")
+        open(v6_mark, "w", encoding="utf-8").write("v6\n")
         hfs("rm", "usr/local/bin/.ygr_rd_v5", check=False)
-        hfs("add", v5_mark, "usr/local/bin/.ygr_rd_v5")
-        hfs("chmod", "0644", "usr/local/bin/.ygr_rd_v5")
-        hfs("chown", "0:0", "usr/local/bin/.ygr_rd_v5")
+        hfs("rm", "usr/local/bin/.ygr_rd_v6", check=False)
+        hfs("add", v6_mark, "usr/local/bin/.ygr_rd_v6")
+        hfs("chmod", "0644", "usr/local/bin/.ygr_rd_v6")
+        hfs("chown", "0:0", "usr/local/bin/.ygr_rd_v6")
 
         for d in ("cores", "cores/usr", "cores/usr/lib", "mnt1", "mnt2", "mnt5", "mnt6", "mnt7", "mnt8", "mnt9"):
             hfs("mkdir", d, check=False)
@@ -286,8 +304,8 @@ def _build_installer_ramdisk_linux(apple_dmg: str, hfsplus_bin: str, bins_to_sta
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copy2(src, dst)
             os.chmod(dst, 0o755)
-        with open(os.path.join(stage, "usr", "local", "bin", ".ygr_rd_v5"), "w", encoding="utf-8") as mf:
-            mf.write("v5\n")
+        with open(os.path.join(stage, "usr", "local", "bin", ".ygr_rd_v6"), "w", encoding="utf-8") as mf:
+            mf.write("v6\n")
 
         os.makedirs(os.path.join(stage, "cores", "usr", "lib"), exist_ok=True)
         for lp, target in [
@@ -299,31 +317,50 @@ def _build_installer_ramdisk_linux(apple_dmg: str, hfsplus_bin: str, bins_to_sta
             if os.path.lexists(lp):
                 os.remove(lp)
             os.symlink(target, lp)
-        for mdir in ("mnt1", "mnt2", "mnt5", "mnt6", "mnt7", "mnt8", "mnt9"):
+        for mdir in ("mnt1", "mnt2", "mnt5", "mnt6", "mnt7", "mnt8", "mnt9", "dev", "private/var/run", "private/var/tmp", "private/var/db"):
             os.makedirs(os.path.join(stage, mdir), exist_ok=True)
 
         ru_plist = os.path.join(stage, "System", "Library", "LaunchDaemons", "com.apple.restored_update.plist")
         _write_restored_update_plist(ru_plist, ru_plist if os.path.isfile(ru_plist) else None)
         os.chmod(ru_plist, 0o644)
 
-        mp_dst = os.path.join(stage, "private", "etc", "master.passwd")
-        if os.path.isfile(mp_dst):
-            os.chmod(mp_dst, 0o600)
-
         _prune_stage2_linux(stage)
 
-        for root, _, files in os.walk(stage):
+        os.chmod(stage, 0o755)
+        exec_files: set[str] = set()
+        for root, dirs, files in os.walk(stage):
+            for dn in dirs:
+                dp = os.path.join(root, dn)
+                if os.path.islink(dp):
+                    continue
+                drel = os.path.relpath(dp, stage).replace("\\", "/")
+                if drel in ("tmp", "private/var/tmp"):
+                    os.chmod(dp, 0o1777)
+                elif drel == "dev":
+                    os.chmod(dp, 0o555)
+                else:
+                    os.chmod(dp, 0o755)
             for fn in files:
                 fp = os.path.join(root, fn)
                 if os.path.islink(fp):
                     continue
+                frel = os.path.relpath(fp, stage).replace("\\", "/")
+                if frel == "private/etc/master.passwd":
+                    os.chmod(fp, 0o600)
+                    continue
+                is_exec = False
                 try:
                     with open(fp, "rb") as bf:
                         mag = bf.read(4)
                     if mag in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"#!\x20/", b"#!/b", b"#!/u"):
-                        os.chmod(fp, 0o755)
+                        is_exec = True
                 except OSError:
                     pass
+                if is_exec:
+                    os.chmod(fp, 0o755)
+                    exec_files.add(frel)
+                else:
+                    os.chmod(fp, 0o644)
 
         total_blocks = 0
         for root, dirs, files in os.walk(stage):
@@ -338,6 +375,43 @@ def _build_installer_ramdisk_linux(apple_dmg: str, hfsplus_bin: str, bins_to_sta
                     total_blocks += ((sz + 4095) // 4096) * 4096
                 except OSError:
                     pass
+
+        long_hold = os.path.join(td, "long_hold")
+        os.makedirs(long_hold, exist_ok=True)
+        deferred_dirs: list[str] = []
+        deferred_links: list[tuple[str, str]] = []
+        deferred_files: list[tuple[str, str, str]] = []
+        for root, dirs, files in os.walk(stage, topdown=False):
+            for fn in files:
+                fp = os.path.join(root, fn)
+                rel = os.path.relpath(fp, stage).replace("\\", "/")
+                tar_rel = "./" + rel
+                if os.path.islink(fp):
+                    lt = os.readlink(fp)
+                    if len(tar_rel.encode("utf-8")) > 99 or len(lt.encode("utf-8")) > 99:
+                        deferred_links.append((rel, lt))
+                        os.remove(fp)
+                elif len(tar_rel.encode("utf-8")) > 99:
+                    hold_p = os.path.join(long_hold, f"f_{len(deferred_files)}")
+                    shutil.move(fp, hold_p)
+                    m_str = "0755" if rel in exec_files else ("0600" if rel == "private/etc/master.passwd" else "0644")
+                    deferred_files.append((rel, hold_p, m_str))
+            for dn in dirs:
+                dp = os.path.join(root, dn)
+                rel = os.path.relpath(dp, stage).replace("\\", "/")
+                tar_rel = "./" + rel
+                if os.path.islink(dp):
+                    lt = os.readlink(dp)
+                    if len(tar_rel.encode("utf-8")) > 99 or len(lt.encode("utf-8")) > 99:
+                        deferred_links.append((rel, lt))
+                        os.remove(dp)
+                elif len(tar_rel.encode("utf-8")) > 99:
+                    deferred_dirs.append(rel)
+                    try:
+                        os.rmdir(dp)
+                    except OSError:
+                        pass
+
         stage_tar = os.path.join(td, "stage.tar")
         a10_host.tar_create(stage_tar, stage, ustar=True)
         size_mb = min(125, int(total_blocks / 1048576) + 8)
@@ -347,7 +421,41 @@ def _build_installer_ramdisk_linux(apple_dmg: str, hfsplus_bin: str, bins_to_sta
         r_ut = subprocess.run([hfsplus_bin, work_dmg, "untar", stage_tar], env=env, capture_output=True, text=True)
         if r_ut.returncode != 0:
             raise RuntimeError(f"hfsplus untar failed (rc={r_ut.returncode}):\n{r_ut.stdout[-600:]}\n{r_ut.stderr[-600:]}")
+
+        def _ensure_hfs_parents(rel_p: str) -> None:
+            parts = rel_p.strip("/").split("/")[:-1]
+            cur = ""
+            for seg in parts:
+                cur = f"{cur}/{seg}" if cur else seg
+                hfs("mkdir", cur, check=False)
+                hfs("chmod", "0755", cur, check=False)
+                hfs("chown", "0:0", cur, check=False)
+
+        for drel in sorted(deferred_dirs, key=lambda x: x.count("/")):
+            _ensure_hfs_parents(drel + "/_")
+        for frel, hold_p, m_str in deferred_files:
+            _ensure_hfs_parents(frel)
+            hfs("rm", frel, check=False)
+            hfs("add", hold_p, frel)
+            hfs("chmod", m_str, frel)
+            hfs("chown", "0:0", frel)
+        for lrel, lt in deferred_links:
+            _ensure_hfs_parents(lrel)
+            hfs("rm", lrel, check=False)
+            hfs("symlink", lrel, lt)
+            hfs("chown", "0:0", lrel, check=False)
+
+        for fix_d in (
+            "/", "System", "System/Library", "System/Library/LaunchDaemons", "System/Library/xpc",
+            "bin", "cores", "cores/usr", "cores/usr/lib", "private", "private/etc", "private/var",
+            "private/var/run", "private/var/db", "sbin", "usr", "usr/bin", "usr/sbin", "usr/lib",
+            "usr/libexec", "usr/local", "usr/local/bin", "mnt1", "mnt2", "mnt5", "mnt6", "mnt7", "mnt8", "mnt9",
+        ):
+            hfs("chmod", "0755", fix_d, check=False)
+            hfs("chown", "0:0", fix_d, check=False)
+        hfs("chmod", "0555", "dev", check=False)
         hfs("chown", "0:80", "var", check=False)
+        hfs("chown", "0:80", "private/var", check=False)
         hfs("mkdir", "tmp", check=False)
         hfs("chmod", "1777", "tmp", check=False)
         hfs("mkdir", "private/var/tmp", check=False)
@@ -371,6 +479,18 @@ def _build_installer_ramdisk_linux(apple_dmg: str, hfsplus_bin: str, bins_to_sta
         raise RuntimeError(
             f"Stage 2 ramdisk exceeds 126 MiB upload budget ({os.path.getsize(work_dmg)} bytes)"
         )
+
+    if not is_hfs:
+        root_ls = subprocess.run([hfsplus_bin, work_dmg, "ls", "/"], env=env, capture_output=True, text=True)
+        for ln in root_ls.stdout.splitlines():
+            s = ln.strip()
+            if not s or s.startswith(("/:", "Total ")):
+                continue
+            cols = s.split()
+            if cols and cols[0] == "040775":
+                raise RuntimeError(f"Ramdisk verification failed: group-writable root entry: {s}")
+            if cols and cols[-1].endswith((".plist", ".strings", ".lproj", ".xpc")):
+                raise RuntimeError(f"Ramdisk verification failed: truncated tar entry spilled into root: {s}")
 
     ru_verify = os.path.join(td, "verify_ru.plist")
     if hfs("extract", "System/Library/LaunchDaemons/com.apple.restored_update.plist", ru_verify, check=False).returncode != 0 or not os.path.isfile(ru_verify):
@@ -477,8 +597,8 @@ def build_installer_ramdisk(rd_im4p: str, img4_bin: str, hfsplus_bin: str, out_d
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copy2(src, dst)
             os.chmod(dst, 0o755)
-        with open(os.path.join(stage, "usr", "local", "bin", ".ygr_rd_v5"), "w", encoding="utf-8") as mf:
-            mf.write("v5\n")
+        with open(os.path.join(stage, "usr", "local", "bin", ".ygr_rd_v6"), "w", encoding="utf-8") as mf:
+            mf.write("v6\n")
 
         os.makedirs(os.path.join(stage, "cores", "usr", "lib"), exist_ok=True)
         for lp, target in [

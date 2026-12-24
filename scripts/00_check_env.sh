@@ -189,7 +189,7 @@ _print_linux_manual_install_hint() {
 }
 
 _has_linux_pongo_udev() {
-  if [[ -f /etc/udev/rules.d/70-yigitzra1n.rules ]] && grep -q 'yigitzra1n-udev-v2' /etc/udev/rules.d/70-yigitzra1n.rules 2>/dev/null; then
+  if [[ -f /etc/udev/rules.d/70-yigitzra1n.rules ]] && grep -q 'yigitzra1n-udev-v3' /etc/udev/rules.d/70-yigitzra1n.rules 2>/dev/null; then
     return 0
   fi
   return 1
@@ -200,14 +200,18 @@ _linux_udev_install_snippet() {
 set -e
 rm -f /etc/udev/rules.d/99-yigitzra1n.rules /etc/udev/rules.d/99-yigitzra1n-pongo.rules
 cat > /etc/udev/rules.d/70-yigitzra1n.rules <<'YIGITZ_UDEV'
-# yigitzra1n-udev-v2
-ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1222", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0"
-ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1227", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0"
-ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="128[0-3]", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0"
-ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1338", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0"
-ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="4141", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0"
+# yigitzra1n-udev-v3
+ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1222", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0", RUN+="/bin/sh -c 'echo -n %k > /sys/bus/usb/drivers/apple-mfi-fastcharge/unbind 2>/dev/null || true'"
+ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1227", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0", RUN+="/bin/sh -c 'echo -n %k > /sys/bus/usb/drivers/apple-mfi-fastcharge/unbind 2>/dev/null || true'"
+ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="128[0-3]", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0", RUN+="/bin/sh -c 'echo -n %k > /sys/bus/usb/drivers/apple-mfi-fastcharge/unbind 2>/dev/null || true'"
+ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1338", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0", RUN+="/bin/sh -c 'echo -n %k > /sys/bus/usb/drivers/apple-mfi-fastcharge/unbind 2>/dev/null || true'"
+ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="4141", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0", RUN+="/bin/sh -c 'echo -n %k > /sys/bus/usb/drivers/apple-mfi-fastcharge/unbind 2>/dev/null || true'"
 YIGITZ_UDEV
 chmod 644 /etc/udev/rules.d/70-yigitzra1n.rules || true
+if [[ -d /etc/modprobe.d ]]; then
+  printf 'blacklist apple_mfi_fastcharge\ninstall apple_mfi_fastcharge /bin/true\n' > /etc/modprobe.d/yigitzra1n-apple-fastcharge.conf 2>/dev/null || true
+fi
+modprobe -r apple_mfi_fastcharge >/dev/null 2>&1 || true
 if command -v udevadm >/dev/null 2>&1; then
   udevadm control --reload-rules >/dev/null 2>&1 || true
   udevadm trigger --subsystem-match=usb --attr-match=idVendor=05ac >/dev/null 2>&1 || udevadm trigger >/dev/null 2>&1 || true

@@ -245,28 +245,31 @@ def main() -> int:
         udev_rule_path = Path("/etc/udev/rules.d/70-yigitzra1n.rules")
         udev_has_pongo = (
             udev_rule_path.is_file()
-            and "yigitzra1n-udev-v2" in udev_rule_path.read_text(encoding="utf-8", errors="ignore")
+            and "yigitzra1n-udev-v3" in udev_rule_path.read_text(encoding="utf-8", errors="ignore")
         )
         if not udev_has_pongo and sys.stdin.isatty() and os.geteuid() != 0:
-            p_warn("udev rules: /etc/udev/rules.d/70-yigitzra1n.rules (v2) missing or outdated")
+            p_warn("udev rules: /etc/udev/rules.d/70-yigitzra1n.rules (v3) missing or outdated")
             ans = input("  [?] Install/update udev rules now with sudo? [Y/n]: ").strip().lower()
             if ans in ("", "y", "yes"):
+                ub = ', RUN+="/bin/sh -c \'echo -n %k > /sys/bus/usb/drivers/apple-mfi-fastcharge/unbind 2>/dev/null || true\'"'
                 rule_txt = (
-                    "# yigitzra1n-udev-v2\n"
-                    'ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1222", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0"\n'
-                    'ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1227", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0"\n'
-                    'ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="128[0-3]", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0"\n'
-                    'ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1338", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0"\n'
-                    'ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="4141", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0"\n'
+                    "# yigitzra1n-udev-v3\n"
+                    f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="1222", MODE="0666", TAG+="uaccess", ENV{{ID_MM_DEVICE_IGNORE}}="1", ENV{{MTP_NO_PROBE}}="1", ENV{{ID_GPHOTO2}}="0"{ub}\n'
+                    f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="1227", MODE="0666", TAG+="uaccess", ENV{{ID_MM_DEVICE_IGNORE}}="1", ENV{{MTP_NO_PROBE}}="1", ENV{{ID_GPHOTO2}}="0"{ub}\n'
+                    f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="128[0-3]", MODE="0666", TAG+="uaccess", ENV{{ID_MM_DEVICE_IGNORE}}="1", ENV{{MTP_NO_PROBE}}="1", ENV{{ID_GPHOTO2}}="0"{ub}\n'
+                    f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="1338", MODE="0666", TAG+="uaccess", ENV{{ID_MM_DEVICE_IGNORE}}="1", ENV{{MTP_NO_PROBE}}="1", ENV{{ID_GPHOTO2}}="0"{ub}\n'
+                    f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="4141", MODE="0666", TAG+="uaccess", ENV{{ID_MM_DEVICE_IGNORE}}="1", ENV{{MTP_NO_PROBE}}="1", ENV{{ID_GPHOTO2}}="0"{ub}\n'
                 )
                 subprocess.run(["sudo", "rm", "-f", "/etc/udev/rules.d/99-yigitzra1n.rules", "/etc/udev/rules.d/99-yigitzra1n-pongo.rules"], check=False)
                 r1 = subprocess.run(["sudo", "tee", str(udev_rule_path)], input=rule_txt, text=True, stdout=subprocess.DEVNULL)
                 if r1.returncode == 0:
+                    subprocess.run(["sudo", "tee", "/etc/modprobe.d/yigitzra1n-apple-fastcharge.conf"], input="blacklist apple_mfi_fastcharge\ninstall apple_mfi_fastcharge /bin/true\n", text=True, stdout=subprocess.DEVNULL, check=False)
+                    subprocess.run(["sudo", "modprobe", "-r", "apple_mfi_fastcharge"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
                     subprocess.run(["sudo", "udevadm", "control", "--reload-rules"], check=False)
                     subprocess.run(["sudo", "udevadm", "trigger", "--subsystem-match=usb", "--attr-match=idVendor=05ac"], check=False)
                     udev_has_pongo = True
         if udev_has_pongo:
-            p_ok("udev rules: 70-yigitzra1n.rules (v2: DFU/Recovery/Download/Pongo) configured")
+            p_ok("udev rules: 70-yigitzra1n.rules (v3: DFU/Recovery/Download/Pongo + fastcharge unbind) configured")
         else:
             p_warn("udev rules: /etc/udev/rules.d/70-yigitzra1n.rules missing or outdated — needed for non-root DFU/PongoOS")
 
