@@ -530,7 +530,7 @@ def _file_min_size(p: Path, min_bytes: int) -> bool:
     except OSError:
         return False
 
-def compute_workspace_status(root_dir: Path) -> dict:
+def compute_workspace_status(root_dir: Path, dev_override: dict | None = None) -> dict:
     build_dir = root_dir / "build"
     ipsw_dir = root_dir / "ipsw"
     ipsws = [p.name for p in ipsw_dir.glob("*.ipsw") if not p.name.endswith(".part") and _file_min_size(p, 100 * 1024 * 1024)] if ipsw_dir.is_dir() else []
@@ -551,7 +551,7 @@ def compute_workspace_status(root_dir: Path) -> dict:
     blocks = sorted([p.name for p in block_dir.glob("*.bin")]) if block_dir.is_dir() else []
     state_file = build_dir / ".install_state"
     install_state = state_file.read_text(encoding="utf-8", errors="ignore").strip() if state_file.is_file() else ""
-    dev = probe_usb_device(root_dir)
+    dev = dev_override if dev_override is not None else probe_usb_device(root_dir)
     a10_boot_dir = a10_dir / "boot"
     install_state_a10 = ""
     has_a10_bundle_d111 = False
@@ -608,6 +608,11 @@ def compute_workspace_status(root_dir: Path) -> dict:
         "install_state_a10": install_state_a10,
     }
 
+USB_EXCLUSIVE_CMDS = {
+    "install", "boot", "ssh-ramdisk", "uninstall", "fetch-preboot",
+    "patch", "install-app", "sideload", "panic-check", "panic-send",
+}
+
 class BridgeState:
     def __init__(self, root_dir: Path, token: str, port: int) -> None:
         self.root_dir = root_dir
@@ -619,6 +624,7 @@ class BridgeState:
         self.running_cmd: str = ""
         self.run_id: int = 0
         self.stopped_by_user: bool = False
+        self.last_dev_cache: dict = {"connected": False, "mode": "No device"}
         self.log_lines: list[dict] = []
         self.live_line: dict | None = None
         self.sse_clients: list[queue.Queue] = []
@@ -630,6 +636,22 @@ class BridgeState:
         self.shim_dir = Path(tempfile.mkdtemp(prefix="yigitz_gui_shim_"))
         self.crash_cache_dir = Path(tempfile.mkdtemp(prefix="yigitz_gui_crash_"))
         self._setup_sudo_shim()
+
+    def probe_device_safe(self) -> dict:
+        with self.lock:
+            is_busy = (
+                self.proc is not None
+                and self.proc.poll() is None
+                and self.running_cmd in USB_EXCLUSIVE_CMDS
+            )
+            cached = dict(self.last_dev_cache)
+        if is_busy:
+            cached["busy"] = True
+            return cached
+        dev = probe_usb_device(self.root_dir)
+        with self.lock:
+            self.last_dev_cache = dict(dev)
+        return dev
 
     def _setup_sudo_shim(self) -> None:
         askpass = self.shim_dir / "askpass.sh"
@@ -979,7 +1001,7 @@ def make_handler(state: BridgeState, ui_dir: Path):
                 return
 
             if path == "/api/status":
-                st = compute_workspace_status(state.root_dir)
+                st = compute_workspace_status(state.root_dir, dev_override=state.probe_device_safe())
                 with state.lock:
                     st["running_cmd"] = state.running_cmd
                     st["run_id"] = state.run_id
@@ -988,7 +1010,7 @@ def make_handler(state: BridgeState, ui_dir: Path):
                 return
 
             if path == "/api/device":
-                self._send_json(200, probe_usb_device(state.root_dir))
+                self._send_json(200, state.probe_device_safe())
                 return
 
             if path == "/api/crash_logs":

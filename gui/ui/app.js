@@ -783,6 +783,7 @@
   };
 
   const refreshDevice = async () => {
+    if (runningCmd) return;
     const r = await api("/api/device");
     if (!r.ok) return;
     devStatus = r.data;

@@ -117,7 +117,7 @@ def sync_preboot_tar(boot_dir: str) -> None:
 
 def print_banner(title: str) -> None:
     ver_p = os.path.join(V5_ROOT, "VERSION")
-    ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.1.6"
+    ver = open(ver_p).read().strip() if os.path.isfile(ver_p) else "5.2.0"
     print("")
     print("======================================================================")
     print(f"  yigitzra1n v{ver} :: {title}")
@@ -167,9 +167,19 @@ def cmd_doctor(board: str = "d111ap") -> int:
             "mkfs.hfsplus", "fsck.hfsplus",
         )
     )
+    deps_dir_doc = os.environ.get("YIGITZRA1N_A10_DEPS") or os.path.join(BUILD_DIR, "deps")
+    ipsw_bin_dir = os.path.join(deps_dir_doc, "boot_tools", "bin")
+    if not find_host_bin("ipsw"):
+        try:
+            ensure_ipsw_cli(ipsw_bin_dir)
+        except Exception:
+            pass
     for t in tools:
         p = find_host_bin(t)
         if not p:
+            if t == "ipsw":
+                print(f"  [{'WARN':7s}] {t:22s} -> not cached yet (auto-downloads during prepare)")
+                continue
             missing_tools.append(t)
         print(f"  [{'OK' if p else 'MISSING':7s}] {t:22s} -> {p or 'not found'}")
     if a10_host.IS_LINUX:
@@ -193,33 +203,27 @@ def cmd_doctor(board: str = "d111ap") -> int:
                         break
                     _t.sleep(0.3)
         print(f"  [{'OK' if has_mux else 'WARN':7s}] {'usbmuxd':22s} -> {'/var/run/usbmuxd' if has_mux else 'not running (sudo systemctl start usbmuxd)'}")
-        has_udev = False
-        for d in ("/etc/udev/rules.d", "/lib/udev/rules.d", "/usr/lib/udev/rules.d"):
-            if os.path.isdir(d):
-                for fn in os.listdir(d):
-                    if fn.endswith(".rules"):
-                        try:
-                            if "4141" in open(os.path.join(d, fn), errors="ignore").read():
-                                has_udev = True
-                                break
-                        except OSError:
-                            pass
-            if has_udev:
-                break
+        udev_p = "/etc/udev/rules.d/70-yigitzra1n.rules"
+        has_udev = os.path.isfile(udev_p) and ("yigitzra1n-udev-v2" in open(udev_p, errors="ignore").read())
         if not has_udev and sys.stdin.isatty() and os.geteuid() != 0:
-            print("  [WARN   ] udev 05ac:4141         -> missing (required for non-root DFU/PongoOS)")
+            print("  [WARN   ] udev 70-yigitzra1n     -> missing or outdated (required for non-root DFU/PongoOS)")
             ans = input("  [?] Install udev rules now with sudo? [Y/n]: ").strip().lower()
             if ans in ("", "y", "yes"):
                 rule_txt = (
-                    'ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="4141", TAG+="uaccess", MODE="0666"\n'
-                    'ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="122[27]|128[0-3]|1338", TAG+="uaccess", MODE="0666"\n'
+                    "# yigitzra1n-udev-v2\n"
+                    'ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1222", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0"\n'
+                    'ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1227", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0"\n'
+                    'ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="128[0-3]", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0"\n'
+                    'ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1338", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0"\n'
+                    'ACTION!="remove", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="4141", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0"\n'
                 )
-                r1 = subprocess.run(["sudo", "tee", "/etc/udev/rules.d/99-yigitzra1n-pongo.rules"], input=rule_txt, text=True, stdout=subprocess.DEVNULL)
+                subprocess.run(["sudo", "rm", "-f", "/etc/udev/rules.d/99-yigitzra1n.rules", "/etc/udev/rules.d/99-yigitzra1n-pongo.rules"], check=False)
+                r1 = subprocess.run(["sudo", "tee", udev_p], input=rule_txt, text=True, stdout=subprocess.DEVNULL)
                 if r1.returncode == 0:
                     subprocess.run(["sudo", "udevadm", "control", "--reload-rules"], check=False)
-                    subprocess.run(["sudo", "udevadm", "trigger"], check=False)
+                    subprocess.run(["sudo", "udevadm", "trigger", "--subsystem-match=usb", "--attr-match=idVendor=05ac"], check=False)
                     has_udev = True
-        print(f"  [{'OK' if has_udev else 'WARN':7s}] {'udev 05ac:4141':22s} -> {'configured' if has_udev else 'missing (needed for non-root DFU/PongoOS)'}")
+        print(f"  [{'OK' if has_udev else 'WARN':7s}] {'udev 70-yigitzra1n':22s} -> {'configured (v2)' if has_udev else 'missing/outdated (needed for non-root DFU/PongoOS)'}")
     if missing_tools:
         sys.stderr.write(f"[!] Doctor missing tools: {', '.join(missing_tools)}\n")
         return 1
@@ -781,6 +785,11 @@ def cmd_prepare(ecid: str, force_overlay: bool = False, board: str = "d111ap") -
     ecid_label = f"ECID {ecid}" if ecid else "device-agnostic"
     print_banner(f"Prepare — {bm['name']} ({bm['board_upper']} · iOS 18.7.12 · {ecid_label})")
     os.makedirs(BUILD_DIR, exist_ok=True)
+    free_gb = shutil.disk_usage(BUILD_DIR).free / (1024 ** 3)
+    if free_gb < 15:
+        raise SystemExit(f"[!] Not enough free disk space in {BUILD_DIR}: {free_gb:.1f} GB free (need at least 15-25 GB for A10 prepare).")
+    elif free_gb < 25:
+        print(f"[WARN] Low free disk space in {BUILD_DIR}: {free_gb:.1f} GB (25+ GB recommended for a fresh prepare).", flush=True)
     deps_dir, boot_dir = ensure_v5_a10_workspace(ecid or "_pending")
 
     env = a10_host.tool_env({"YIGITZRA1N_A10_DEPS": deps_dir})
@@ -970,10 +979,15 @@ def _ensure_valid_ramdisk(rd_dmg: str, rd_im4p: str, hfsplus: str, target_ios: s
     if not include_split:
         cmd.append("--no-split")
     subprocess.check_call(cmd, env=env)
+    if include_split and os.path.isfile(rd_dmg) and os.path.getsize(rd_dmg) > 126 * 1024 * 1024:
+        raise RuntimeError(
+            f"Rebuilt {os.path.basename(rd_dmg)} is {os.path.getsize(rd_dmg)/1048576:.1f} MiB (exceeds 126 MiB PongoOS upload budget)."
+        )
 
 def cmd_install(ecid: str, stage: int = 2, board: str = "d111ap") -> int:
     bm = board_meta(board)
     deps_dir, boot_dir = ensure_v5_a10_workspace(ecid)
+    ensure_a10_boot_tools(deps_dir)
     ensure_a10_boot_bundle(deps_dir, boot_dir, ecid, board=board)
     iproxy = find_host_bin("iproxy")
     if not iproxy:
@@ -1035,6 +1049,7 @@ def cmd_boot(ecid: str, boot_args: str | None, board: str = "d111ap") -> int:
     bm = board_meta(board)
     print_banner(f"Tethered Boot — {bm['name']} (iOS 18.7.12)")
     deps_dir, boot_dir = ensure_v5_a10_workspace(ecid)
+    ensure_a10_boot_tools(deps_dir)
     ensure_a10_boot_bundle(deps_dir, boot_dir, ecid, board=board)
     llb = os.path.join(boot_dir, "llb.img4")
     sep = os.path.join(deps_dir, "built", "custom_sep.im4p")

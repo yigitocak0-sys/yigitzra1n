@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 import argparse
+import glob
 import json
 import os
 import platform
@@ -18,9 +19,13 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 IS_LINUX = platform.system() != "Darwin"
 os.umask(0o022)
 if IS_LINUX:
-    _DEFAULT_TMP = ROOT_DIR / "build/.tmp"
-    _DEFAULT_TMP.mkdir(parents=True, exist_ok=True)
-    os.environ.setdefault("TMPDIR", str(_DEFAULT_TMP))
+    _env_tmp = os.environ.get("TMPDIR", "").strip()
+    if _env_tmp and os.path.isdir(_env_tmp) and os.access(_env_tmp, os.W_OK):
+        _DEFAULT_TMP = Path(_env_tmp)
+    else:
+        _DEFAULT_TMP = ROOT_DIR / "build/.tmp"
+        _DEFAULT_TMP.mkdir(parents=True, exist_ok=True)
+        os.environ["TMPDIR"] = str(_DEFAULT_TMP)
     tempfile.tempdir = str(_DEFAULT_TMP)
 else:
     _DEFAULT_TMP = Path("/tmp")
@@ -62,6 +67,7 @@ def find_tool(name: str) -> str:
         [
             str(ROOT_DIR / f"tools/host_bin/linux-{platform.machine()}"),
             str(ROOT_DIR / "tools/host_bin/linux-x86_64"),
+            *sorted(glob.glob("/usr/lib/llvm-*/bin"), reverse=True),
             "/usr/local/bin",
             "/usr/bin",
         ]

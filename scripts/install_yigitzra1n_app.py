@@ -242,7 +242,8 @@ def main() -> None:
             "rm -rf /Applications/yigitzra1n.app.new && "
             "chown -R 0:0 /Applications/yigitzra1n.app && "
             "chmod 755 /Applications/yigitzra1n.app /Applications/yigitzra1n.app/yigitzra1n /Applications/yigitzra1n.app/yigitzra1n-helper && "
-            "/var/jb/usr/bin/uicache -p /Applications/yigitzra1n.app >/dev/null 2>&1 || true",
+            "if [ -x /var/jb/usr/bin/uicache ]; then /var/jb/usr/bin/uicache -p /Applications/yigitzra1n.app >/dev/null 2>&1 || true; "
+            "elif [ -x /cores/binpack/usr/bin/uicache ]; then /cores/binpack/usr/bin/uicache -p /Applications/yigitzra1n.app >/dev/null 2>&1 || true; fi",
             stdin_data=app_tar,
         )
 
@@ -256,7 +257,9 @@ def main() -> None:
             )
             print(f"  [+] Synced anonymous ID: {mac_cid}")
 
-        if not args.skip_thermal:
+        _, is_ios18_out, _ = sh("uname -r 2>/dev/null || true")
+        is_ios18 = is_ios18_out.strip().startswith(("24.", "25."))
+        if not args.skip_thermal and not is_ios18:
             for board in ("N71mAP", "N71AP"):
                 p = f"/System/Library/ThermalMonitor/{board}-Info.plist"
                 bak = f"/usr/local/share/backups/{board}-Info.plist.orig"

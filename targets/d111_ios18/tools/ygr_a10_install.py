@@ -215,9 +215,38 @@ class YgrStreamClient:
                 self.sock = None
         return False, last_detail
 
-    def connect(self, timeout_sec: float = 120.0) -> None:
+    @staticmethod
+    def _linux_apple_usb_pids() -> list[str]:
+        if not sys.platform.startswith("linux"):
+            return []
+        pids: list[str] = []
+        base = "/sys/bus/usb/devices"
+        try:
+            for d in os.listdir(base):
+                vp = os.path.join(base, d, "idVendor")
+                pp = os.path.join(base, d, "idProduct")
+                if os.path.isfile(vp) and os.path.isfile(pp):
+                    vid = open(vp, errors="ignore").read().strip().lower()
+                    if vid == "05ac":
+                        pid = open(pp, errors="ignore").read().strip().lower()
+                        pids.append(f"05ac:{pid}")
+        except OSError:
+            pass
+        return sorted(set(pids))
+
+    @staticmethod
+    def _nudge_linux_usbmuxd() -> None:
+        if not sys.platform.startswith("linux"):
+            return
+        if os.geteuid() == 0:
+            subprocess.run(["systemctl", "start", "usbmuxd"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        else:
+            subprocess.run(["sudo", "-n", "systemctl", "start", "usbmuxd"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+    def connect(self, timeout_sec: float = 150.0) -> None:
         use_direct = os.path.exists(USBMUXD_SOCK)
         direct_failures = 0
+        last_nudge = 0.0
         legacy_syntax = False
         port_retries = 0
         cmd: list[str] = []
@@ -225,6 +254,8 @@ class YgrStreamClient:
         deadline = time.monotonic() + timeout_sec
         try:
             while time.monotonic() < deadline:
+                if not use_direct and os.path.exists(USBMUXD_SOCK):
+                    use_direct = True
                 if use_direct:
                     try:
                         ok, detail = self._try_direct_usbmux(deadline)
@@ -238,22 +269,27 @@ class YgrStreamClient:
                     except Exception as exc:
                         last_err = f"direct usbmuxd error: {type(exc).__name__}: {exc}"
                         direct_failures += 1
-                    if use_direct and direct_failures >= 60 and self.iproxy_bin:
-                        use_direct = False
-                    if use_direct:
+                    now_m = time.monotonic()
+                    if sys.platform.startswith("linux") and (now_m - last_nudge) >= 15.0 and "no USB devices" in last_err:
+                        pids = self._linux_apple_usb_pids()
+                        if any(p in ("05ac:1281", "05ac:12a8") for p in pids):
+                            self._nudge_linux_usbmuxd()
+                            last_nudge = now_m
+                    if use_direct and direct_failures < 80:
                         sleep_s = min(0.8, max(0.0, deadline - time.monotonic()))
                         if sleep_s > 0:
                             time.sleep(sleep_s)
                         continue
+                    direct_failures = 0
 
-                if self.proxy is None:
+                if self.proxy is None and self.iproxy_bin:
                     cmd = self._iproxy_cmd(legacy=legacy_syntax)
                     self.proxy_log = tempfile.TemporaryFile()
                     self.proxy = subprocess.Popen(
                         cmd,
                         stdout=self.proxy_log, stderr=subprocess.STDOUT,
                     )
-                if self.proxy.poll() is not None:
+                if self.proxy is not None and self.proxy.poll() is not None:
                     rc_p = self.proxy.returncode
                     out = self._read_proxy_log()
                     self._close_proxy()
@@ -270,31 +306,34 @@ class YgrStreamClient:
                 rem = deadline - time.monotonic()
                 if rem <= 0:
                     break
-                try:
-                    s = socket.create_connection(("127.0.0.1", self.local_port), timeout=min(5.0, rem))
-                    ping_to = min(10.0, max(1.0, deadline - time.monotonic()))
-                    s.settimeout(ping_to)
-                    self.sock = s
-                    rc, body = self._rpc(OP_PING, b"", timeout=ping_to)
-                    if rc == 0 and "yigitzra1n" in body:
-                        print(f"[+] Connected to installer: {body}", flush=True)
-                        return
-                    last_err = f"unexpected ping rc={rc} body={body[:80]!r}"
-                    s.close()
-                    self.sock = None
-                except Exception as exc:
-                    last_err = f"{type(exc).__name__}: {exc}"
-                    if self.sock:
-                        try:
-                            self.sock.close()
-                        except Exception:
-                            pass
+                if self.proxy is not None:
+                    try:
+                        s = socket.create_connection(("127.0.0.1", self.local_port), timeout=min(5.0, rem))
+                        ping_to = min(10.0, max(1.0, deadline - time.monotonic()))
+                        s.settimeout(ping_to)
+                        self.sock = s
+                        rc, body = self._rpc(OP_PING, b"", timeout=ping_to)
+                        if rc == 0 and "yigitzra1n" in body:
+                            print(f"[+] Connected to installer: {body}", flush=True)
+                            return
+                        last_err = f"unexpected ping rc={rc} body={body[:80]!r}"
+                        s.close()
                         self.sock = None
-                    sleep_s = min(1.0, max(0.0, deadline - time.monotonic()))
-                    if sleep_s > 0:
-                        time.sleep(sleep_s)
+                    except Exception as exc:
+                        last_err = f"{type(exc).__name__}: {exc}"
+                        if self.sock:
+                            try:
+                                self.sock.close()
+                            except Exception:
+                                pass
+                            self.sock = None
+                sleep_s = min(1.0, max(0.0, deadline - time.monotonic()))
+                if sleep_s > 0:
+                    time.sleep(sleep_s)
+            pids = self._linux_apple_usb_pids()
+            pid_hint = f"; visible Apple USB PIDs={pids}" if pids else ""
             raise TimeoutError(
-                f"Timed out waiting for ygr_a10_installer USB stream (port {YGR_PORT}; last error: {last_err or 'no response'})"
+                f"Timed out waiting for ygr_a10_installer USB stream (port {YGR_PORT}; last error: {last_err or 'no response'}{pid_hint})"
             )
         except Exception:
             self.close()

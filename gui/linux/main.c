@@ -135,6 +135,8 @@ static void prepare_linux_workspace(char *out_root, size_t out_sz) {
         mkdir_p(ipsw_d);
         migrate_data_dir_if_empty(exe_path, share_dir, "ipsw");
         migrate_data_dir_if_empty(exe_path, share_dir, "build");
+        migrate_data_dir_if_empty(exe_path, share_dir, "build/d111_ios18");
+        migrate_data_dir_if_empty(exe_path, share_dir, "build/yigitzra1n.app");
         migrate_data_dir_if_empty(exe_path, share_dir, ".cache");
     }
 

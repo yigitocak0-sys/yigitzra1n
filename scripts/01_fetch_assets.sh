@@ -34,8 +34,12 @@ fetch_with_resume() {
   local rc=0
 
   while (( attempt <= 3 )); do
+    local -a extra_flags=()
+    if (( attempt >= 2 )); then
+      extra_flags=(-4 --http1.1)
+    fi
     set +e
-    curl -fL -C - --connect-timeout 15 --retry 5 --retry-delay 3 --progress-bar -o "$part" "$url"
+    curl -fL -C - "${extra_flags[@]}" --connect-timeout 15 --retry 5 --retry-delay 3 --retry-connrefused --progress-bar -o "$part" "$url"
     rc=$?
     set -e
     if [[ "$rc" -eq 0 ]]; then

@@ -84,7 +84,10 @@ def _env():
     return e
 
 def query_irecovery() -> dict[str, str]:
-    r = subprocess.run([IRECOVERY, "-q"], capture_output=True, text=True, env=_env())
+    try:
+        r = subprocess.run([IRECOVERY, "-q"], capture_output=True, text=True, env=_env(), timeout=5.0)
+    except (subprocess.TimeoutExpired, OSError):
+        return {}
     info = {}
     for line in (r.stdout + "\n" + r.stderr).splitlines():
         if ":" in line:
@@ -211,24 +214,37 @@ class PongoSession:
         if self.lib.libusb_init(ctypes.byref(self.ctx)) != 0:
             raise RuntimeError("libusb_init failed")
         self.dev = None
+        last_err = 0
+        last_claim_err = 0
         deadline = time.time() + timeout_sec
         while time.time() < deadline:
             d, err = _open_usb_vid_pid(self.lib, self.ctx, 0x05AC, 0x4141)
+            if err != 0:
+                last_err = err
             if err == -3:
                 self.lib.libusb_exit(self.ctx)
-                raise RuntimeError("Permission denied opening PongoOS USB (0x05ac:0x4141). Install udev rule 99-yigitzra1n-pongo.rules or run with sudo.")
+                raise RuntimeError("Permission denied opening PongoOS USB (0x05ac:0x4141). Install /etc/udev/rules.d/70-yigitzra1n.rules or run with sudo.")
             if d:
                 try:
                     self.lib.libusb_set_auto_detach_kernel_driver(d, 1)
                 except Exception:
                     pass
-                if self.lib.libusb_claim_interface(d, 0) == 0:
+                crc = self.lib.libusb_claim_interface(d, 0)
+                if crc == 0:
                     self.dev = d
                     return
+                last_claim_err = crc
                 self.lib.libusb_close(d)
             time.sleep(0.25)
         self.lib.libusb_exit(self.ctx)
-        raise RuntimeError("Timed out waiting for PongoOS USB (0x05ac:0x4141)")
+        detail = ""
+        if last_claim_err == -6:
+            detail = " (interface busy: another process/GUI holds USB interface 0)"
+        elif last_claim_err:
+            detail = f" (claim_interface rc={last_claim_err})"
+        elif last_err:
+            detail = f" (libusb_open rc={last_err})"
+        raise RuntimeError(f"Timed out waiting for PongoOS USB (0x05ac:0x4141){detail}")
 
     def close(self):
         if self.dev:
@@ -349,16 +365,24 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                     if is_pongo_connected():
                         break
                     info = query_irecovery()
-                    if info.get("MODE") == "DFU":
+                    if info.get("MODE") in ("DFU", "Recovery"):
                         break
-                    time.sleep(0.25)
+                    time.sleep(0.2)
                 if is_pongo_connected():
                     print("  [2/5] Boot stage USB active.", flush=True)
                     break
                 _log_raw(f"post-stage1: {info}")
+                if info.get("MODE") == "Recovery":
+                    print("  [!] Device dropped to Recovery Mode — hold POWER + VOLUME DOWN to re-enter DFU.", flush=True)
+                    _run_quiet([IRECOVERY, "-c", "reset"], timeout=10)
+                    time.sleep(1.0)
+                    continue
                 if info.get("MODE") != "DFU":
                     print(f"  [!] Device exited DFU ({info.get('MODE', '?')}) — retrying...", flush=True)
                     continue
+                if info.get("CPID", "").lower() == "0x8010" and info.get("SRTG", "N/A") == "N/A":
+                    print("  [2/5] Stage-2 DFU already active.", flush=True)
+                    break
                 print("  [2/5] Uploading patched LLB & waiting for stage-2 DFU...", flush=True)
                 r_llb = None
                 for llb_try in range(1, 5):

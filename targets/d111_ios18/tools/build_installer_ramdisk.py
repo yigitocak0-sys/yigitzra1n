@@ -157,6 +157,9 @@ def _prune_stage2_linux(stage: str) -> None:
                 queue.append(nxt)
             continue
         for dep in _macho_load_dylibs(fp):
+            if dep.startswith(("@loader_path/", "@executable_path/")):
+                suffix = dep.split("/", 1)[1]
+                dep = os.path.normpath(os.path.join(os.path.dirname(rel), suffix)).lstrip("/")
             if dep not in keep and os.path.lexists(os.path.join(stage, dep)):
                 queue.append(dep)
 
@@ -315,18 +318,22 @@ def _build_installer_ramdisk_linux(apple_dmg: str, hfsplus_bin: str, bins_to_sta
                 except OSError:
                     pass
 
-        total_bytes = 0
-        for root, _, files in os.walk(stage):
+        total_blocks = 0
+        for root, dirs, files in os.walk(stage):
+            total_blocks += (len(dirs) + 1) * 4096
             for fn in files:
                 fp = os.path.join(root, fn)
-                if not os.path.islink(fp):
-                    try:
-                        total_bytes += os.path.getsize(fp)
-                    except OSError:
-                        pass
+                if os.path.islink(fp):
+                    total_blocks += 4096
+                    continue
+                try:
+                    sz = os.path.getsize(fp)
+                    total_blocks += ((sz + 4095) // 4096) * 4096
+                except OSError:
+                    pass
         stage_tar = os.path.join(td, "stage.tar")
-        a10_host.tar_create(stage_tar, stage)
-        size_mb = int(total_bytes / 1048576 * 1.04) + 6
+        a10_host.tar_create(stage_tar, stage, ustar=True)
+        size_mb = min(125, int(total_blocks / 1048576) + 8)
         subprocess.check_call(["dd", "if=/dev/zero", f"of={work_dmg}", "bs=1M", f"count={size_mb}"], stderr=subprocess.DEVNULL)
         mkfs = a10_host.find_host_bin("mkfs.hfsplus") or "mkfs.hfsplus"
         subprocess.check_call([mkfs, "-s", "-v", "ygrinst18", work_dmg], env=env, stdout=subprocess.DEVNULL)
@@ -334,6 +341,10 @@ def _build_installer_ramdisk_linux(apple_dmg: str, hfsplus_bin: str, bins_to_sta
         if r_ut.returncode != 0:
             raise RuntimeError(f"hfsplus untar failed (rc={r_ut.returncode}):\n{r_ut.stdout[-600:]}\n{r_ut.stderr[-600:]}")
         hfs("chown", "0:80", "var", check=False)
+        hfs("mkdir", "tmp", check=False)
+        hfs("chmod", "1777", "tmp", check=False)
+        hfs("mkdir", "private/var/tmp", check=False)
+        hfs("chmod", "1777", "private/var/tmp", check=False)
         for name, _ in bins_to_stage:
             hfs("chmod", "0755", f"usr/local/bin/{name}")
 
@@ -347,7 +358,12 @@ def _build_installer_ramdisk_linux(apple_dmg: str, hfsplus_bin: str, bins_to_sta
         raise RuntimeError(f"fsck.hfsplus failed on installer ramdisk (rc={chk.returncode}):\n{chk.stdout}\n{chk.stderr}")
 
     with open(work_dmg, "rb") as f:
-        assert f.read(4) == b"\x00\x00\x00\x00", "HFSX boot block non-zero!"
+        if f.read(4) != b"\x00\x00\x00\x00":
+            raise RuntimeError("HFSX boot block non-zero!")
+    if not is_hfs and os.path.getsize(work_dmg) > 126 * 1024 * 1024:
+        raise RuntimeError(
+            f"Stage 2 ramdisk exceeds 126 MiB upload budget ({os.path.getsize(work_dmg)} bytes)"
+        )
 
     ru_verify = os.path.join(td, "verify_ru.plist")
     if hfs("extract", "System/Library/LaunchDaemons/com.apple.restored_update.plist", ru_verify, check=False).returncode != 0 or not os.path.isfile(ru_verify):

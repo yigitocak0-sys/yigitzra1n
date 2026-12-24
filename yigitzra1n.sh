@@ -211,15 +211,28 @@ ensure_desktop_gui_installed() {
     if [[ "$ROOT_DIR" != "$share_dir" ]]; then
       mkdir -p "$share_dir/ipsw" "$share_dir/build/engine/block/archive" "$share_dir/build/engine/image4" 2>/dev/null || return 0
       if [[ ! -x "$dst_bin" || "$have_sig" != "$want_sig" ]]; then
-        local it=""
+        local it="" _cp_ok=1
         for it in yigitzra1n.sh VERSION LICENSE README.md config entitlements scripts src tools gui targets yigitzra1n-gui; do
-          [[ -e "$ROOT_DIR/$it" ]] && cp -a "$ROOT_DIR/$it" "$share_dir/" 2>/dev/null || true
+          if [[ -e "$ROOT_DIR/$it" ]]; then
+            cp -a "$ROOT_DIR/$it" "$share_dir/" 2>/dev/null || _cp_ok=0
+          fi
         done
         chmod +x "$dst_bin" "$share_dir/yigitzra1n.sh" 2>/dev/null || true
-        printf '%s\n' "$want_sig" > "$sig_file" 2>/dev/null || true
-        if [[ "${YIGITZRA1N_QUIET_INSTALL:-0}" != "1" ]]; then
-          echo "[+] Desktop app updated in $dst_bin"
+        if [[ "$_cp_ok" -eq 1 && -x "$dst_bin" && -f "$share_dir/yigitzra1n.sh" ]]; then
+          printf '%s\n' "$want_sig" > "$sig_file" 2>/dev/null || true
+          if [[ "${YIGITZRA1N_QUIET_INSTALL:-0}" != "1" ]]; then
+            echo "[+] Desktop app updated in $dst_bin"
+          fi
         fi
+      fi
+      if [[ -d "$ROOT_DIR/build/d111_ios18" && ! -e "$share_dir/build/d111_ios18" ]]; then
+        ln -s "$ROOT_DIR/build/d111_ios18" "$share_dir/build/d111_ios18" 2>/dev/null || true
+      fi
+      if [[ -d "$ROOT_DIR/build/yigitzra1n.app" && ! -e "$share_dir/build/yigitzra1n.app" ]]; then
+        ln -s "$ROOT_DIR/build/yigitzra1n.app" "$share_dir/build/yigitzra1n.app" 2>/dev/null || true
+      fi
+      if [[ -d "$ROOT_DIR/.cache" && ! -e "$share_dir/.cache" ]]; then
+        ln -s "$ROOT_DIR/.cache" "$share_dir/.cache" 2>/dev/null || true
       fi
       local f=""
       for f in "$ROOT_DIR/ipsw"/*.ipsw; do
@@ -2911,6 +2924,18 @@ for extra in (["-s"], []):
     echo "d101_ios18"
     return 0
   fi
+  if [[ -d "$ROOT_DIR/build/d111_ios18/deps" && ! -f "$ROOT_DIR/build/hybrid_ipsw/098-68805-067.dmg" ]]; then
+    local _pb_b=""
+    for _pb_f in "$ROOT_DIR"/build/d111_ios18/boot/*/.board; do
+      [[ -f "$_pb_f" ]] && _pb_b="$(tr -d '[:space:]' < "$_pb_f" 2>/dev/null || true)"
+    done
+    if [[ "$_pb_b" == "d101ap" ]]; then
+      echo "d101_ios18"
+    else
+      echo "d111_ios18"
+    fi
+    return 0
+  fi
   echo "n71_ios16"
 }
 
@@ -2932,23 +2957,16 @@ if [[ "$RESOLVED_TARGET" == "d111_ios18" || "$RESOLVED_TARGET" == "d101_ios18" ]
   case "$CMD" in
     doctor|prepare|install|boot)
       if [[ "$CMD" == "prepare" || "$CMD" == "install" || "$CMD" == "boot" ]]; then
+        check_macos_host
+        check_cli_tools
         ensure_python_venv
       fi
       local_py="$VENV_PY"
       [[ -x "$local_py" ]] || local_py="python3"
       if [[ "$(uname -s)" == "Linux" && ( "$CMD" == "install" || "$CMD" == "boot" ) ]]; then
         if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
-          if ! grep -qs "4141" /etc/udev/rules.d/*.rules /lib/udev/rules.d/*.rules /usr/lib/udev/rules.d/*.rules 2>/dev/null; then
-            echo "[!] Linux udev rule for Apple DFU/PongoOS USB (05ac:4141) is missing." >&2
-            if [[ -t 0 ]]; then
-              printf "    Install udev rule now with sudo? [Y/n]: "
-              read -r _udev_ans
-              if [[ -z "$_udev_ans" || "$_udev_ans" =~ ^[Yy] ]]; then
-                printf 'ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="4141", TAG+="uaccess", MODE="0666"\nACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="05ac", ATTR{idProduct}=="122[27]|128[0-3]|1338", TAG+="uaccess", MODE="0666"\n' | sudo tee /etc/udev/rules.d/99-yigitzra1n-pongo.rules >/dev/null && sudo udevadm control --reload-rules && sudo udevadm trigger || true
-              fi
-            else
-              echo "    Install it once: sudo tee /etc/udev/rules.d/99-yigitzra1n-pongo.rules ... && sudo udevadm control --reload-rules && sudo udevadm trigger" >&2
-            fi
+          if ! _has_linux_pongo_udev; then
+            _ensure_linux_udev_rules || true
           fi
         fi
         if [[ "$CMD" == "install" && ! -S /var/run/usbmuxd ]] && ! pgrep -x usbmuxd >/dev/null 2>&1; then
