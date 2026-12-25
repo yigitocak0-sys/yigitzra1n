@@ -2,6 +2,7 @@
 import concurrent.futures
 import os
 import plistlib
+import shutil
 import struct
 import subprocess
 import sys
