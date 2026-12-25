@@ -6,6 +6,8 @@
     <key>com.apple.private.security.no-container</key><true/>
     <key>com.apple.private.security.no-sandbox</key><true/>
     <key>com.apple.private.skip-library-validation</key><true/>
+    <key>com.apple.private.xpc.launchd.reboot</key><true/>
+    <key>com.apple.private.xpc.launchd.userspace-reboot</key><true/>
     <key>com.apple.security.network.client</key><true/>
 </dict>
 </plist>

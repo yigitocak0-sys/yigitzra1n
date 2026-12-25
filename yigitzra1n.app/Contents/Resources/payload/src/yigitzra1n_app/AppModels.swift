@@ -66,6 +66,7 @@ struct TweaksConfig: Codable, Equatable {
     var hideRespringLogo: Bool = false
     var disableOta: Bool = false
     var disableThermalThrottling: Bool = false
+    var showRealCarrier: Bool = false
 
     enum CodingKeys: String, CodingKey {
         case dynamicIslandSubtype = "dynamic_island_subtype"
@@ -96,6 +97,7 @@ struct TweaksConfig: Codable, Equatable {
         case hideRespringLogo = "hide_respring_logo"
         case disableOta = "disable_ota"
         case disableThermalThrottling = "disable_thermal_throttling"
+        case showRealCarrier = "show_real_carrier"
     }
 
     init() {}
@@ -136,6 +138,7 @@ struct TweaksConfig: Codable, Equatable {
         hideRespringLogo = Self.flexBool(c, .hideRespringLogo, false)
         disableOta = Self.flexBool(c, .disableOta, false)
         disableThermalThrottling = Self.flexBool(c, .disableThermalThrottling, false)
+        showRealCarrier = Self.flexBool(c, .showRealCarrier, false)
     }
 }
 
@@ -233,6 +236,9 @@ struct DeviceStatus: Codable {
     var posterboard: PosterBoardStatus
     var installedPatches: [String: String]?
     var telemetry: HardwareTelemetry?
+    var hasSim: Bool?
+    var jbRemoved: Bool?
+    var jbStashReady: Bool?
 
     var deviceDisplayName: String {
         let b = board.lowercased()
@@ -256,6 +262,32 @@ struct DeviceStatus: Codable {
         return iosVersion.hasPrefix("18.") || b.hasPrefix("d11") || b.hasPrefix("d10")
     }
 
+    private static func flexOptBool(_ c: KeyedDecodingContainer<CodingKeys>, _ k: CodingKeys) -> Bool? {
+        if let b = try? c.decode(Bool.self, forKey: k) { return b }
+        if let i = try? c.decode(Int.self, forKey: k) { return i != 0 }
+        return nil
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = (try? c.decode(Bool.self, forKey: .ok)) ?? false
+        rootOk = (try? c.decode(Bool.self, forKey: .rootOk)) ?? false
+        board = (try? c.decode(String.self, forKey: .board)) ?? ""
+        productType = (try? c.decode(String.self, forKey: .productType)) ?? ""
+        iosVersion = (try? c.decode(String.self, forKey: .iosVersion)) ?? ""
+        buildVersion = (try? c.decode(String.self, forKey: .buildVersion)) ?? ""
+        pmuActive = (try? c.decode(Bool.self, forKey: .pmuActive)) ?? false
+        hasGestaltBackup = (try? c.decode(Bool.self, forKey: .hasGestaltBackup)) ?? false
+        deviceClientId = (try? c.decode(String.self, forKey: .deviceClientId)) ?? ""
+        tweaks = (try? c.decode(TweaksConfig.self, forKey: .tweaks)) ?? TweaksConfig()
+        posterboard = (try? c.decode(PosterBoardStatus.self, forKey: .posterboard)) ?? PosterBoardStatus(collectionsCount: 0, photosCount: 0, mercuryCount: 0, installedDescriptors: [])
+        installedPatches = try? c.decode([String: String].self, forKey: .installedPatches)
+        telemetry = try? c.decode(HardwareTelemetry.self, forKey: .telemetry)
+        hasSim = Self.flexOptBool(c, .hasSim)
+        jbRemoved = Self.flexOptBool(c, .jbRemoved)
+        jbStashReady = Self.flexOptBool(c, .jbStashReady)
+    }
+
     enum CodingKeys: String, CodingKey {
         case ok
         case rootOk = "root_ok"
@@ -270,6 +302,9 @@ struct DeviceStatus: Codable {
         case posterboard
         case installedPatches = "installed_patches"
         case telemetry
+        case hasSim = "has_sim"
+        case jbRemoved = "jb_removed"
+        case jbStashReady = "jb_stash_ready"
     }
 }
 

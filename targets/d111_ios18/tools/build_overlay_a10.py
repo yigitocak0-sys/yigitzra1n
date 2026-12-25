@@ -83,57 +83,212 @@ def copy_tree_merge(src: str, dst: str):
         for f in files:
             copy_any(os.path.join(root, f), os.path.join(tdir, f))
 
+CARRIER_OVERRIDE_TOKENS = (
+    "volte",
+    "ims",
+    "sms",
+    "mms",
+    "mnc",
+    "mcc",
+    "wificalling",
+    "wfc",
+    "supplementary",
+    "xcap",
+    "sip",
+    "csfb",
+    "eps",
+    "lte",
+    "apn",
+    "emergency",
+    "servicecenter",
+    "supportedsim",
+    "derpri",
+    "gri",
+    "callforwarding",
+    "callwaiting",
+    "callerid",
+    "tty",
+    "voice",
+)
+
+
+def _is_carrier_override_key(key: str) -> bool:
+    lk = key.lower()
+    return any(tok in lk for tok in CARRIER_OVERRIDE_TOKENS)
+
+
+def _merge_missing_dict(dst: dict, src: dict, filter_top: bool = False) -> int:
+    added = 0
+    for key, val in src.items():
+        if filter_top and (not isinstance(key, str) or not _is_carrier_override_key(key)):
+            continue
+        if key not in dst:
+            dst[key] = val
+            added += 1
+        elif isinstance(dst[key], dict) and isinstance(val, dict):
+            added += _merge_missing_dict(dst[key], val, filter_top=False)
+    return added
+
+
+def _load_plist_safe(path: str):
+    try:
+        with open(path, "rb") as f:
+            data = plistlib.load(f)
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
 def stage_intel_carrier_files(f15_cb: str, stage: str):
     cell_out = os.path.join(stage, "usr", "share", "yigitzra1n", "cellular")
     pri_root = os.path.join(cell_out, "pri")
+    cb_stage = os.path.join(stage, "System", "Library", "Carrier Bundles", "iPhone")
     os.makedirs(pri_root, exist_ok=True)
     pri_cnt = 0
+    merged_cnt = 0
+    ov_copied_cnt = 0
+    mnc_link_cnt = 0
+    skipped: dict[str, list[str]] = {}
+
+    def record_skip(reason: str, name: str):
+        skipped.setdefault(reason, []).append(name)
+
     for bdir in sorted(glob.glob(os.path.join(f15_cb, "*.bundle"))):
-        if os.path.islink(bdir) or not os.path.isdir(bdir):
+        bname = os.path.basename(bdir)
+        if os.path.islink(bdir):
+            link_tgt = os.readlink(bdir)
+            dst_link = os.path.join(cb_stage, bname)
+            if os.path.lexists(dst_link):
+                continue
+            resolved_tgt = os.path.normpath(os.path.join(cb_stage, link_tgt))
+            if os.path.exists(resolved_tgt):
+                os.makedirs(cb_stage, exist_ok=True)
+                os.symlink(link_tgt, dst_link)
+                mnc_link_cnt += 1
+            else:
+                record_skip("missing_symlink_target", f"{bname}->{link_tgt}")
+            continue
+        if not os.path.isdir(bdir) or bname == "Default.bundle":
             continue
         ov_path = os.path.join(bdir, "overrides_D101_D111.plist")
         sig_path = os.path.join(bdir, "signatures", "overrides_D101_D111.plist")
-        if not (os.path.exists(ov_path) and os.path.exists(sig_path)):
+        if not os.path.exists(ov_path):
+            record_skip("missing_overrides", bname)
             continue
-        ov = plistlib.load(open(ov_path, "rb"))
+        if not os.path.exists(sig_path):
+            record_skip("missing_signature", bname)
+            continue
+        ov = _load_plist_safe(ov_path)
+        if ov is None:
+            record_skip("invalid_overrides_plist", bname)
+            continue
         fn = ov.get("DerPriFileName")
         ver = ov.get("DerPriFileVersion")
         if not (fn and ver):
-            continue
-        pri_src = os.path.join(bdir, fn)
-        if not os.path.exists(pri_src):
-            continue
-        bname = os.path.basename(bdir)
-        dst_b = os.path.join(pri_root, bname)
-        os.makedirs(os.path.join(dst_b, "signatures"), exist_ok=True)
-        info_p = os.path.join(bdir, "Info.plist")
-        if os.path.exists(info_p):
-            shutil.copy2(info_p, os.path.join(dst_b, "Info.plist"))
-        shutil.copy2(pri_src, os.path.join(dst_b, fn))
-        shutil.copy2(sig_path, os.path.join(dst_b, "signatures", "overrides_D101_D111.plist"))
-        open(os.path.join(dst_b, "pri"), "w").write(f"{fn}\n{ver}\n")
-        pri_cnt += 1
+            record_skip("missing_pri_meta", bname)
+        else:
+            pri_src = os.path.join(bdir, fn)
+            if not os.path.exists(pri_src):
+                record_skip("missing_pri_file", f"{bname}:{fn}")
+            else:
+                dst_b = os.path.join(pri_root, bname)
+                os.makedirs(os.path.join(dst_b, "signatures"), exist_ok=True)
+                info_p = os.path.join(bdir, "Info.plist")
+                if os.path.exists(info_p):
+                    shutil.copy2(info_p, os.path.join(dst_b, "Info.plist"))
+                shutil.copy2(ov_path, os.path.join(dst_b, "overrides_D101_D111.plist"))
+                shutil.copy2(pri_src, os.path.join(dst_b, fn))
+                shutil.copy2(sig_path, os.path.join(dst_b, "signatures", "overrides_D101_D111.plist"))
+                with open(os.path.join(dst_b, "pri"), "w") as pf:
+                    pf.write(f"{fn}\n{ver}\n")
+                pri_cnt += 1
+
+        dst_cb_bundle = os.path.join(cb_stage, bname)
+        if os.path.isdir(dst_cb_bundle) and not os.path.islink(dst_cb_bundle):
+            dst_ov = os.path.join(dst_cb_bundle, "overrides_D101_D111.plist")
+            dst_sig_dir = os.path.join(dst_cb_bundle, "signatures")
+            dst_sig = os.path.join(dst_sig_dir, "overrides_D101_D111.plist")
+            if not os.path.exists(dst_ov):
+                shutil.copy2(ov_path, dst_ov)
+                os.makedirs(dst_sig_dir, exist_ok=True)
+                if not os.path.exists(dst_sig):
+                    shutil.copy2(sig_path, dst_sig)
+                ov_copied_cnt += 1
+            else:
+                cur_ov = _load_plist_safe(dst_ov)
+                if cur_ov is not None:
+                    added = _merge_missing_dict(cur_ov, ov, filter_top=True)
+                    if added > 0:
+                        with open(dst_ov, "wb") as f:
+                            plistlib.dump(cur_ov, f, fmt=plistlib.FMT_BINARY)
+                        merged_cnt += 1
+
+            src_cp = os.path.join(bdir, "carrier.plist")
+            dst_cp = os.path.join(dst_cb_bundle, "carrier.plist")
+            src_cp_data = _load_plist_safe(src_cp) if os.path.exists(src_cp) else None
+            if os.path.exists(dst_cp):
+                cur_cp = _load_plist_safe(dst_cp)
+                if cur_cp is not None:
+                    added = _merge_missing_dict(cur_cp, ov, filter_top=True)
+                    if src_cp_data is not None:
+                        added += _merge_missing_dict(cur_cp, src_cp_data, filter_top=True)
+                    if added > 0:
+                        with open(dst_cp, "wb") as f:
+                            plistlib.dump(cur_cp, f, fmt=plistlib.FMT_BINARY)
+                        merged_cnt += 1
+            elif src_cp_data is not None:
+                merged_cp: dict = {}
+                _merge_missing_dict(merged_cp, ov, filter_top=True)
+                _merge_missing_dict(merged_cp, src_cp_data, filter_top=False)
+                with open(dst_cp, "wb") as f:
+                    plistlib.dump(merged_cp, f, fmt=plistlib.FMT_BINARY)
+                ov_copied_cnt += 1
 
     def15 = os.path.join(f15_cb, "Default.bundle")
     ov_def = os.path.join(def15, "overrides_D101_D111.plist")
+    gri_info = "none"
     if os.path.exists(ov_def):
-        ov = plistlib.load(open(ov_def, "rb"))
-        gri = ov.get("GRIFileName")
-        gver = ov.get("GRIVersion")
-        if gri and gver and os.path.exists(os.path.join(def15, gri)):
-            dst_def = os.path.join(stage, "System", "Library", "Carrier Bundles", "iPhone", "Default.bundle")
-            os.makedirs(os.path.join(dst_def, "signatures"), exist_ok=True)
-            shutil.copy2(os.path.join(def15, gri), os.path.join(dst_def, gri))
-            open(os.path.join(cell_out, "gri"), "w").write(f"{gri}\n{gver}\n")
-            c15 = plistlib.load(open(os.path.join(def15, "signatures", "common.plist"), "rb"))
-            c18_p = os.path.join(dst_def, "signatures", "common.plist")
-            c18 = plistlib.load(open(c18_p, "rb")) if os.path.exists(c18_p) else {}
-            for sfx in ("1", "2", "3"):
-                k = f"{gri}{sfx}"
-                if k in c15:
-                    c18[k] = c15[k]
-            plistlib.dump(c18, open(c18_p, "wb"), fmt=plistlib.FMT_BINARY)
-            print(f"  [+] Staged {pri_cnt} Intel PRIs + GRI ({gri} {gver})")
+        ov = _load_plist_safe(ov_def)
+        if ov is None:
+            record_skip("invalid_overrides_plist", "Default.bundle")
+        else:
+            gri = ov.get("GRIFileName")
+            gver = ov.get("GRIVersion")
+            if gri and gver and os.path.exists(os.path.join(def15, gri)):
+                dst_def = os.path.join(cb_stage, "Default.bundle")
+                os.makedirs(os.path.join(dst_def, "signatures"), exist_ok=True)
+                shutil.copy2(os.path.join(def15, gri), os.path.join(dst_def, gri))
+                with open(os.path.join(cell_out, "gri"), "w") as gf:
+                    gf.write(f"{gri}\n{gver}\n")
+                c15_p = os.path.join(def15, "signatures", "common.plist")
+                c15 = _load_plist_safe(c15_p) or {}
+                c18_p = os.path.join(dst_def, "signatures", "common.plist")
+                c18 = _load_plist_safe(c18_p) if os.path.exists(c18_p) else {}
+                if c18 is None:
+                    c18 = {}
+                for sfx in ("1", "2", "3"):
+                    k = f"{gri}{sfx}"
+                    if k in c15:
+                        c18[k] = c15[k]
+                with open(c18_p, "wb") as cf:
+                    plistlib.dump(c18, cf, fmt=plistlib.FMT_BINARY)
+                gri_info = f"{gri} {gver}"
+            else:
+                record_skip("missing_gri", "Default.bundle")
+    else:
+        record_skip("missing_overrides", "Default.bundle")
+
+    print(
+        f"  [+] Staged {pri_cnt} Intel PRIs + GRI ({gri_info}), "
+        f"overrides_copied={ov_copied_cnt}, carrier_merged={merged_cnt}, mnc_links={mnc_link_cnt}"
+    )
+    if skipped:
+        summary = ", ".join(f"{reason}={len(names)}" for reason, names in sorted(skipped.items()))
+        print(f"  [!] Skipped Intel carrier profiles: {summary}")
+        for reason, names in sorted(skipped.items()):
+            sample = ", ".join(names[:8])
+            more = f" (+{len(names) - 8} more)" if len(names) > 8 else ""
+            print(f"      - {reason}: {sample}{more}")
 
 
 ROOT18_FILES = [
@@ -337,6 +492,7 @@ def main():
                 "Applications/MobilePhone.app",
                 "usr/sbin/fairplayd.H2",
                 "System/Library/Carrier Bundles",
+                "System/Library/CountryBundles",
                 "System/Library/ThermalMonitor",
             )
             for sroot, _, sfiles in os.walk(SE2_DIR):
@@ -384,15 +540,28 @@ def main():
             cb_dst = os.path.join(stage, "System/Library/Carrier Bundles/iPhone")
             if os.path.isdir(cb_src):
                 copy_tree_merge(cb_src, cb_dst)
-            ctry = os.path.join(stage, "System/Library/CountryBundles/iPhone")
-            os.makedirs(os.path.dirname(ctry), exist_ok=True)
-            if os.path.lexists(ctry): os.remove(ctry)
-            os.symlink("iPad", ctry)
+            ctry_src = os.path.join(SE2_DIR, "System/Library/CountryBundles/iPhone")
+            ctry_dst = os.path.join(stage, "System/Library/CountryBundles/iPhone")
+            os.makedirs(os.path.dirname(ctry_dst), exist_ok=True)
+            if os.path.isdir(ctry_src) and any(os.scandir(ctry_src)):
+                if os.path.islink(ctry_dst) or os.path.isfile(ctry_dst):
+                    os.remove(ctry_dst)
+                elif os.path.isdir(ctry_dst):
+                    shutil.rmtree(ctry_dst)
+                copy_tree_merge(ctry_src, ctry_dst)
+                ctry_cnt = sum(len(fs) for _, _, fs in os.walk(ctry_dst))
+                print(f"  [+] Staged {ctry_cnt} SE 2 CountryBundles/iPhone files")
+            else:
+                if os.path.islink(ctry_dst) or os.path.isfile(ctry_dst):
+                    os.remove(ctry_dst)
+                elif os.path.isdir(ctry_dst):
+                    shutil.rmtree(ctry_dst)
+                os.symlink("iPad", ctry_dst)
+                print("  [!] SE 2 CountryBundles/iPhone unavailable; fell back to iPad symlink")
             stage_intel_carrier_files(os.path.join(F15_DIR, "System/Library/Carrier Bundles/iPhone"), stage)
 
-            loc_t = pull18(str(resources.CELLULAR))
-            copy_any(loc_t, loc_t + ".ipad")
-            patch_loctable_iphone(loc_t)
+            loc_merged, loc_copied, loc_assets = resources.stage_iphone_loctables(mnt, SE2_DIR, stage)
+            print(f"  [+] Staged iPhone loctables: merged={loc_merged}, copied={loc_copied}, assets={loc_assets}")
 
             mp_src_dir = os.path.join(SE2_DIR, "Applications/MobilePhone.app")
             mp_dst_dir = os.path.join(stage, "Applications/MobilePhone.app")
@@ -426,6 +595,18 @@ def main():
             retarget.retarget_binary(fp_orig_dst, "com.apple.fairplayd.H2", fp_ent if has_ent else None)
             os.chmod(fp_orig_dst, 0o555)
             print("  [+] Retargeted & signed /usr/sbin/fairplayd.A2 (from SE 2 fairplayd.H2)")
+
+            cp_hal_src = os.path.join(SE2_DIR, "System/Library/Audio/Plug-Ins/HAL/CarPlayHalogen.driver")
+            cp_hal_dst = os.path.join(stage, "System/Library/Audio/Plug-Ins/HAL/CarPlayHalogen.driver")
+            if os.path.isdir(cp_hal_src):
+                copy_tree_merge(cp_hal_src, cp_hal_dst)
+                cp_bin = os.path.join(cp_hal_dst, "CarPlayHalogen")
+                if os.path.isfile(cp_bin):
+                    cp_ent = os.path.join(td, "cp_hal.ent")
+                    cp_has_ent = macho_lc.dump_entitlements(cp_bin, cp_ent)
+                    retarget.retarget_binary(cp_bin, "com.apple.audio.CarPlayHalogen", cp_ent if cp_has_ent else None)
+                    os.chmod(cp_bin, 0o755)
+                    print("  [+] Retargeted & signed /System/Library/Audio/Plug-Ins/HAL/CarPlayHalogen.driver")
 
             print("[5/7] Staging /Applications/yigitzra1n.app & yigitzra1n statusBarOverrides...")
             ygr_dst = os.path.join(stage, "Applications/yigitzra1n.app")

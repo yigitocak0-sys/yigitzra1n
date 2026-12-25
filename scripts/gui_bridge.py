@@ -90,6 +90,29 @@ TELEMETRY_EVENT_URL = os.environ.get("YIGITZRA1N_TELEMETRY_URL", "https://teleme
 TELEMETRY_MSG_URL = os.environ.get("YIGITZRA1N_MESSAGE_URL", "https://telemetry.yigitz.com/v1/message")
 TELEMETRY_MSGS_URL = os.environ.get("YIGITZRA1N_MESSAGES_URL", "https://telemetry.yigitz.com/v1/messages")
 TELEMETRY_MSG_FILE_URL = os.environ.get("YIGITZRA1N_MESSAGE_FILE_URL", "https://telemetry.yigitz.com/v1/message_file")
+TELEMETRY_MSG_ATTACH_URL = os.environ.get("YIGITZRA1N_MESSAGE_ATTACH_URL", "https://telemetry.yigitz.com/v1/message_attachment")
+
+IMAGE_ATTACH_EXTS = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+
+
+def _validate_image_magic(ext: str, raw: bytes) -> bool:
+    if len(raw) < 12:
+        return False
+    if ext == ".png":
+        return raw.startswith(b"\x89PNG\r\n\x1a\n")
+    if ext in (".jpg", ".jpeg"):
+        return raw.startswith(b"\xff\xd8\xff")
+    if ext == ".gif":
+        return raw.startswith(b"GIF87a") or raw.startswith(b"GIF89a")
+    if ext == ".webp":
+        return raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"
+    return False
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -630,6 +653,7 @@ class BridgeState:
         self.proc: subprocess.Popen | None = None
         self.master_fd: int | None = None
         self.running_cmd: str = ""
+        self.starting_cmd: bool = False
         self.run_id: int = 0
         self.stopped_by_user: bool = False
         self.last_dev_cache: dict = {"connected": False, "mode": "No device"}
@@ -648,9 +672,12 @@ class BridgeState:
     def probe_device_safe(self) -> dict:
         with self.lock:
             is_busy = (
-                self.proc is not None
-                and self.proc.poll() is None
-                and self.running_cmd in USB_EXCLUSIVE_CMDS
+                (self.starting_cmd and self.running_cmd in USB_EXCLUSIVE_CMDS)
+                or (
+                    self.proc is not None
+                    and self.proc.poll() is None
+                    and self.running_cmd in USB_EXCLUSIVE_CMDS
+                )
             )
             cached = dict(self.last_dev_cache)
         if is_busy:
@@ -728,11 +755,12 @@ class BridgeState:
             return False, f"Command not allowed: {cmd}"
         cmd_banner = f"$ yigitzra1n {cmd} {' '.join(extra_args)}".strip()
         with self.lock:
-            if self.proc is not None and self.proc.poll() is None:
+            if self.starting_cmd or (self.proc is not None and self.proc.poll() is None):
                 return False, f"Already running: {self.running_cmd}"
             self.run_id += 1
             cur_id = self.run_id
             self.running_cmd = cmd
+            self.starting_cmd = True
             self.stopped_by_user = False
             self.log_lines = [{
                 "type": "log",
@@ -755,26 +783,46 @@ class BridgeState:
         env["YIGITZRA1N_MSG_CHECKED"] = "1"
         env["TERM"] = "xterm-256color"
 
-        master_fd, slave_fd = pty.openpty()
+        master_fd = -1
+        slave_fd = -1
         try:
-            fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 120, 0, 0))
-        except OSError:
-            pass
-        proc = subprocess.Popen(
-            argv,
-            cwd=str(self.root_dir),
-            stdin=slave_fd,
-            stdout=slave_fd,
-            stderr=slave_fd,
-            env=env,
-            start_new_session=True,
-            close_fds=True,
-        )
-        os.close(slave_fd)
+            master_fd, slave_fd = pty.openpty()
+            try:
+                fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 120, 0, 0))
+            except OSError:
+                pass
+            proc = subprocess.Popen(
+                argv,
+                cwd=str(self.root_dir),
+                stdin=slave_fd,
+                stdout=slave_fd,
+                stderr=slave_fd,
+                env=env,
+                start_new_session=True,
+                close_fds=True,
+            )
+            os.close(slave_fd)
+            slave_fd = -1
+        except Exception as exc:
+            if slave_fd >= 0:
+                try:
+                    os.close(slave_fd)
+                except OSError:
+                    pass
+            if master_fd >= 0:
+                try:
+                    os.close(master_fd)
+                except OSError:
+                    pass
+            with self.lock:
+                self.starting_cmd = False
+                self.running_cmd = ""
+            return False, f"Failed to start {cmd}: {exc}"
 
         with self.lock:
             self.proc = proc
             self.master_fd = master_fd
+            self.starting_cmd = False
 
         self.broadcast("started", {"run_id": cur_id, "command": cmd, "args": extra_args, "banner": cmd_banner})
         t = threading.Thread(target=self._pump_pty, args=(cur_id, proc, master_fd, cmd), daemon=True)
@@ -903,13 +951,25 @@ class BridgeState:
                 self.stopped_by_user = True
         if proc is None or proc.poll() is not None:
             return False
-        try:
-            os.killpg(proc.pid, signal.SIGINT)
-        except OSError:
+        def _send_group(sig: int) -> None:
             try:
-                proc.terminate()
+                os.killpg(proc.pid, sig)
             except OSError:
-                pass
+                try:
+                    proc.send_signal(sig)
+                except OSError:
+                    pass
+        _send_group(signal.SIGINT)
+        def _escalate() -> None:
+            for sig, wait_s in ((signal.SIGTERM, 0.8), (signal.SIGKILL, 0.8)):
+                t_end = time.monotonic() + wait_s
+                while time.monotonic() < t_end:
+                    if proc.poll() is not None:
+                        return
+                    time.sleep(0.05)
+                if proc.poll() is None:
+                    _send_group(sig)
+        threading.Thread(target=_escalate, daemon=True).start()
         return True
 
     def request_askpass(self, prompt: str) -> str | None:
@@ -1026,6 +1086,43 @@ def make_handler(state: BridgeState, ui_dir: Path):
                 self._send_json(200, res)
                 return
 
+            if path == "/api/my_attachment":
+                cid = derive_client_id()
+                raw_id = (qs.get("id") or [""])[0].strip()
+                mid = int(raw_id) if raw_id.isdigit() else 0
+                if not cid or mid <= 0:
+                    self._send_json(400, {"error": "invalid_request"})
+                    return
+                try:
+                    req = urllib.request.Request(
+                        TELEMETRY_MSG_ATTACH_URL,
+                        data=json.dumps({"client_id": cid, "id": mid}).encode("utf-8"),
+                        headers={
+                            "Content-Type": "application/json",
+                            "User-Agent": f"yigitzra1n-gui/{read_version(state.root_dir)}",
+                        },
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=15) as resp:
+                        ctype = resp.headers.get("Content-Type", "application/octet-stream")
+                        blob = resp.read(MAX_CRASH_UPLOAD_BYTES + 1)
+                    if len(blob) > MAX_CRASH_UPLOAD_BYTES or not ctype.startswith("image/"):
+                        self._send_json(404, {"error": "not_image"})
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype.split(";", 1)[0])
+                    self.send_header("Content-Length", str(len(blob)))
+                    self.send_header("Cache-Control", "private, max-age=300")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("Content-Security-Policy", "default-src 'none'; sandbox")
+                    self.end_headers()
+                    self.wfile.write(blob)
+                except urllib.error.HTTPError as e:
+                    self._send_json(e.code, {"error": f"HTTP {e.code}"})
+                except Exception as exc:
+                    self._send_json(502, {"error": str(exc)})
+                return
+
             if path == "/api/askpass_wait":
                 pw = state.request_askpass("yigitzra1n requires administrator privileges:")
                 if pw is None:
@@ -1088,7 +1185,8 @@ def make_handler(state: BridgeState, ui_dir: Path):
                 self._send_json(403, {"error": "forbidden"})
                 return
 
-            data = self._read_json()
+            max_body = 8_000_000 if path == "/api/send_image" else 16384
+            data = self._read_json(max_len=max_body)
             if data is None:
                 return
 
@@ -1124,12 +1222,12 @@ def make_handler(state: BridgeState, ui_dir: Path):
                 picked = ""
                 if sys.platform == "darwin":
                     try:
+                        if ext == "image":
+                            script = 'POSIX path of (choose file of type {"public.png", "public.jpeg", "public.gif", "org.webmproject.webp"} with prompt "Select image")'
+                        else:
+                            script = f'POSIX path of (choose file of type {{"{ext}"}} with prompt "Select .{ext} file")'
                         r = subprocess.run(
-                            [
-                                "osascript",
-                                "-e",
-                                f'POSIX path of (choose file of type {{"{ext}"}} with prompt "Select .{ext} file")',
-                            ],
+                            ["osascript", "-e", script],
                             capture_output=True,
                             text=True,
                             timeout=60,
@@ -1141,8 +1239,9 @@ def make_handler(state: BridgeState, ui_dir: Path):
                 else:
                     if shutil.which("zenity"):
                         try:
+                            filt = "--file-filter=Images | *.png *.jpg *.jpeg *.webp *.gif" if ext == "image" else f"--file-filter=*.{ext}"
                             r = subprocess.run(
-                                ["zenity", "--file-selection", f"--file-filter=*.{ext}"],
+                                ["zenity", "--file-selection", filt],
                                 capture_output=True,
                                 text=True,
                                 timeout=60,
@@ -1151,7 +1250,18 @@ def make_handler(state: BridgeState, ui_dir: Path):
                                 picked = r.stdout.strip()
                         except Exception:
                             pass
-                self._send_json(200, {"ok": True, "path": picked})
+                out = {"ok": True, "path": picked}
+                if picked and ext == "image":
+                    import base64
+                    pp = Path(picked)
+                    if pp.is_file() and pp.stat().st_size <= MAX_CRASH_UPLOAD_BYTES:
+                        pext = pp.suffix.lower()
+                        raw_p = pp.read_bytes()
+                        if pext in IMAGE_ATTACH_EXTS and _validate_image_magic(pext, raw_p):
+                            out["name"] = pp.name
+                            out["size"] = len(raw_p)
+                            out["data_url"] = f"data:{IMAGE_ATTACH_EXTS[pext]};base64,{base64.b64encode(raw_p).decode('ascii')}"
+                self._send_json(200, out)
                 return
 
             if path == "/api/open_folder":
@@ -1238,6 +1348,97 @@ def make_handler(state: BridgeState, ui_dir: Path):
                         method="POST",
                     )
                     with urllib.request.urlopen(req, timeout=12) as resp:
+                        body = json.loads(resp.read().decode("utf-8"))
+                    self._send_json(201, body)
+                except urllib.error.HTTPError as e:
+                    detail = ""
+                    try:
+                        detail = e.read().decode("utf-8", errors="ignore")
+                    except Exception:
+                        pass
+                    self._send_json(e.code, {"ok": False, "error": detail or f"HTTP {e.code}"})
+                except Exception as exc:
+                    self._send_json(502, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/api/send_image":
+                import base64
+                cid = derive_client_id()
+                if not cid:
+                    self._send_json(400, {"ok": False, "error": "Could not derive client_id"})
+                    return
+                note = str(data.get("message") or "").strip()[:1500]
+                sname = str(data.get("sender_name") or "").strip()[:40]
+                if sname:
+                    save_sender_name(sname)
+                else:
+                    sname = load_sender_name()
+                raw_bytes = b""
+                fname = str(data.get("filename") or "").strip()
+                data_url = str(data.get("data_url") or "")
+                img_path = str(data.get("path") or "").strip()
+                if img_path:
+                    p = Path(img_path).expanduser()
+                    if not p.is_file():
+                        self._send_json(400, {"ok": False, "error": "Image file not found"})
+                        return
+                    if p.stat().st_size > MAX_CRASH_UPLOAD_BYTES:
+                        self._send_json(400, {"ok": False, "error": "Image exceeds 5 MB limit"})
+                        return
+                    raw_bytes = p.read_bytes()
+                    fname = p.name
+                elif data_url:
+                    if ";base64," not in data_url:
+                        self._send_json(400, {"ok": False, "error": "Invalid image data"})
+                        return
+                    hdr_part, b64_part = data_url.split(";base64,", 1)
+                    mime = hdr_part.replace("data:", "").strip().lower()
+                    ext_map = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}
+                    default_ext = ext_map.get(mime, "")
+                    if not default_ext:
+                        self._send_json(400, {"ok": False, "error": "Unsupported image type (use PNG, JPG, WebP, or GIF)"})
+                        return
+                    try:
+                        raw_bytes = base64.b64decode(b64_part, validate=True)
+                    except Exception:
+                        self._send_json(400, {"ok": False, "error": "Invalid base64 image payload"})
+                        return
+                    if not fname:
+                        fname = f"screenshot{default_ext}"
+                    elif Path(fname).suffix.lower() not in IMAGE_ATTACH_EXTS:
+                        fname = f"{Path(fname).stem}{default_ext}"
+                else:
+                    self._send_json(400, {"ok": False, "error": "No image supplied"})
+                    return
+                if not raw_bytes or len(raw_bytes) > MAX_CRASH_UPLOAD_BYTES:
+                    self._send_json(400, {"ok": False, "error": "Image must be between 1 byte and 5 MB"})
+                    return
+                safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(fname).name).strip("._") or "image.png"
+                ext = Path(safe_name).suffix.lower()
+                if ext not in IMAGE_ATTACH_EXTS or not _validate_image_magic(ext, raw_bytes):
+                    self._send_json(400, {"ok": False, "error": "File is not a valid PNG, JPG, WebP, or GIF image"})
+                    return
+                headers = {
+                    "Content-Type": IMAGE_ATTACH_EXTS[ext],
+                    "User-Agent": f"yigitzra1n-gui/{read_version(state.root_dir)}",
+                    "X-Client-Id": cid,
+                    "X-Filename": urllib.parse.quote(safe_name[:120], safe=""),
+                    "X-Host-Arch": os.uname().machine[:24],
+                    "X-Host-OS": host_os_label()[:48],
+                    "X-Tool-Version": f"gui-{read_version(state.root_dir)}"[:32],
+                }
+                if sname:
+                    headers["X-Sender-Name"] = urllib.parse.quote(sname, safe="")
+                if note:
+                    headers["X-Message"] = urllib.parse.quote(note, safe="")
+                try:
+                    req = urllib.request.Request(
+                        TELEMETRY_MSG_FILE_URL,
+                        data=raw_bytes,
+                        headers=headers,
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=25) as resp:
                         body = json.loads(resp.read().decode("utf-8"))
                     self._send_json(201, body)
                 except urllib.error.HTTPError as e:

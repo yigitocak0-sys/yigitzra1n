@@ -173,6 +173,9 @@ static void mkdir_p(const char *path, mode_t mode) {
 }
 
 static void gmr_log_exec(const char *cmd, const char *arg1, uint32_t fd_count, int32_t rc) {
+    if (access("/var/mobile/Library/Preferences/com.yigitzra1n.jb_removed", F_OK) == 0) return;
+    struct stat jbst;
+    if (stat("/private/var/jb", &jbst) != 0 || !S_ISDIR(jbst.st_mode)) return;
     mkdir_p("/var/jb/var/log", 0755);
     struct stat st;
     int flags = O_WRONLY | O_CREAT | O_APPEND;
@@ -695,16 +698,51 @@ static void ensure_apt_post_invoke_hook(void) {
     write_file_str(p, body, 0644);
 }
 
+static int has_installed_jb_tweaks(void) {
+    const char *dirs[] = {
+        "/var/jb/Library/MobileSubstrate/DynamicLibraries",
+        "/var/jb/usr/lib/TweakInject",
+        NULL
+    };
+    for (int i = 0; dirs[i] != NULL; i++) {
+        DIR *d = opendir(dirs[i]);
+        if (!d) continue;
+        struct dirent *ent;
+        while ((ent = readdir(d)) != NULL) {
+            const char *nm = ent->d_name;
+            size_t len = strlen(nm);
+            if (len > 6 && strcmp(nm + len - 6, ".dylib") == 0) {
+                closedir(d);
+                return 1;
+            }
+        }
+        closedir(d);
+    }
+    return 0;
+}
+
 static int activate_ellekit_sync(int bounce_sb_if_running) {
+    int lock_fd = open("/var/run/yigitzra1n_ellekit_init.lock", O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (lock_fd < 0) {
+        return 0;
+    }
+    close(lock_fd);
     ensure_apt_post_invoke_hook();
     if (access("/Applications/yigitzra1n.app/yigitzra1n-helper", X_OK) == 0) {
         char *fx_args[] = { "/Applications/yigitzra1n.app/yigitzra1n-helper", "fix-jb-apps", NULL };
         run_cmd("/Applications/yigitzra1n.app/yigitzra1n-helper", fx_args);
     }
-    if (access(SAFE_MODE_MARKER, F_OK) == 0) return 0;
-    if (access(ELLEKIT_LOADER_BIN, X_OK) != 0) return 0;
+    if (access(SAFE_MODE_MARKER, F_OK) == 0 || access(ELLEKIT_LOADER_BIN, X_OK) != 0) {
+        unlink("/var/run/yigitzra1n_ellekit_init.lock");
+        return 0;
+    }
+    if (access(ELLEKIT_LOADED_MARKER, F_OK) == 0) {
+        unlink("/var/run/yigitzra1n_ellekit_init.lock");
+        return 0;
+    }
 
     pid_t sb_before = find_springboard_pid();
+    int need_bounce = bounce_sb_if_running && sb_before > 0 && has_installed_jb_tweaks();
     char *ek_args[] = { ELLEKIT_LOADER_BIN, NULL };
     int rc = -1;
     for (int attempt = 0; attempt < 4; attempt++) {
@@ -716,7 +754,7 @@ static int activate_ellekit_sync(int bounce_sb_if_running) {
         touch_marker(ELLEKIT_LOADED_MARKER);
         run_jb_rc_d(1);
         load_jb_launch_daemons();
-        if (bounce_sb_if_running && sb_before > 0) {
+        if (need_bounce) {
             sleep(2);
             pid_t sb_now = find_springboard_pid();
             if (sb_now == sb_before && sb_now > 1) {
@@ -727,8 +765,10 @@ static int activate_ellekit_sync(int bounce_sb_if_running) {
                 }
             }
         }
+        unlink("/var/run/yigitzra1n_ellekit_init.lock");
         return 0;
     }
+    unlink("/var/run/yigitzra1n_ellekit_init.lock");
     return rc;
 }
 
@@ -803,6 +843,9 @@ int main(int argc, char **argv) {
     }
 
     if (argc >= 2 && strcmp(argv[1], "--activate-ellekit") == 0) {
+        if (access("/var/mobile/Library/Preferences/com.yigitzra1n.jb_removed", F_OK) == 0) {
+            return 0;
+        }
         return activate_ellekit_sync(1);
     }
 
@@ -812,6 +855,7 @@ int main(int argc, char **argv) {
         usleep(250000);
     }
 
+    int jb_removed = (access("/var/mobile/Library/Preferences/com.yigitzra1n.jb_removed", F_OK) == 0);
     (void)ensure_gmr_daemon_started(0);
 
     if (access("/var/mobile/Library/Preferences/com.yigitzra1n.saved_tweaks.json", R_OK) == 0 &&
@@ -827,16 +871,25 @@ int main(int argc, char **argv) {
                 if (dn > STDERR_FILENO) close(dn);
             }
             char *ra_args[] = { "/Applications/yigitzra1n.app/yigitzra1n-helper", "boot-reapply", NULL };
-            run_cmd("/Applications/yigitzra1n.app/yigitzra1n-helper", ra_args);
-            sleep(4);
-            run_cmd("/Applications/yigitzra1n.app/yigitzra1n-helper", ra_args);
+            if (run_cmd("/Applications/yigitzra1n.app/yigitzra1n-helper", ra_args) != 0) {
+                sleep(4);
+                run_cmd("/Applications/yigitzra1n.app/yigitzra1n-helper", ra_args);
+            }
             _exit(0);
         }
     }
 
     {
+        int sim_present = 0;
+        FILE *sf = fopen("/var/mobile/Library/Preferences/com.yigitzra1n.sim_state", "r");
+        if (sf) {
+            int ch = fgetc(sf);
+            if (ch == '1') sim_present = 1;
+            fclose(sf);
+        }
         struct stat st_mob, st_sb;
-        if (stat("/private/var/mobile", &st_mob) == 0 && S_ISDIR(st_mob.st_mode) &&
+        if (!sim_present &&
+            stat("/private/var/mobile", &st_mob) == 0 && S_ISDIR(st_mob.st_mode) &&
             access("/usr/local/share/yigitzra1n/.statusbar_disabled", F_OK) != 0 &&
             access("/usr/local/share/yigitzra1n/statusBarOverrides", R_OK) == 0 &&
             (stat("/private/var/mobile/Library/SpringBoard/statusBarOverrides", &st_sb) != 0 ||
@@ -855,6 +908,18 @@ int main(int argc, char **argv) {
                      NULL, COPYFILE_DATA);
             chmod("/private/var/mobile/Library/SpringBoard/statusBarOverrides", 0644);
             chown("/private/var/mobile/Library/SpringBoard/statusBarOverrides", 501, 501);
+        }
+    }
+
+    if (jb_removed) {
+        for (;;) {
+            if (access("/var/mobile/Library/Preferences/com.yigitzra1n.jb_removed", F_OK) != 0) {
+                break;
+            }
+            if (!gmr_socket_alive()) {
+                (void)ensure_gmr_daemon_started(0);
+            }
+            sleep(3);
         }
     }
 

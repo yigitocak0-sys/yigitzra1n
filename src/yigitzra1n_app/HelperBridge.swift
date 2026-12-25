@@ -162,6 +162,30 @@ final class HelperBridge {
         _ = run(["relaunch"])
     }
 
+    func removeJailbreak() -> HelperResult {
+        let r = run(["remove-jb"], timeoutSeconds: 45.0)
+        if let hr = try? JSONDecoder().decode(HelperResult.self, from: r.stdout) {
+            return hr
+        }
+        return HelperResult(ok: r.code == 0, error: r.stderr.isEmpty ? "Helper error (\(r.code))" : r.stderr)
+    }
+
+    func restoreJailbreak() -> HelperResult {
+        let r = run(["restore-jb"], timeoutSeconds: 45.0)
+        if let hr = try? JSONDecoder().decode(HelperResult.self, from: r.stdout) {
+            return hr
+        }
+        return HelperResult(ok: r.code == 0, error: r.stderr.isEmpty ? "Helper error (\(r.code))" : r.stderr)
+    }
+
+    func userspaceReboot() -> HelperResult {
+        let r = run(["userspace-reboot"], timeoutSeconds: 15.0)
+        if let hr = try? JSONDecoder().decode(HelperResult.self, from: r.stdout) {
+            return hr
+        }
+        return HelperResult(ok: r.code == 0, error: r.stderr.isEmpty ? "Helper error (\(r.code))" : r.stderr)
+    }
+
     func fetchCrashLogs() throws -> [CrashLogEntry] {
         let r = run(["crash-logs"])
         guard r.code == 0 else {

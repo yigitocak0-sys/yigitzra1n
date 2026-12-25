@@ -173,10 +173,44 @@ def _prune_stage2_linux(stage: str) -> None:
         "System/Library/Frameworks/IOKit.framework/Versions/A/IOKit",
         "System/Library/Extensions/IOUSBDeviceFamily.kext/PlugIns/IOUSBDeviceLib.plugin/IOUSBDeviceLib",
         "System/Library/Extensions/IOUSBHostFamily.kext/PlugIns/IOUSBLib.bundle/IOUSBLib",
+        "System/Library/PrivateFrameworks/MobileDevice.framework/MobileDevice",
+        "System/Library/PrivateFrameworks/MobileDevice.framework/Versions/A/MobileDevice",
+        "System/Library/PrivateFrameworks/LockdownMode.framework/LockdownMode",
+        "usr/libexec/PurpleReverseProxy",
+        "usr/local/bin/PurpleReverseProxy",
+        "usr/libexec/usbmuxd",
+        "usr/sbin/usbmuxd",
+        "usr/local/bin/usbmuxd",
+        "usr/lib/liblockdown.dylib",
+        "usr/lib/libusbmuxd.dylib",
+        "usr/lib/libdl.dylib",
+        "usr/lib/system/libdyld.dylib",
+        "usr/lib/libSystem.B.dylib",
         "usr/lib/libobjc-trampolines.dylib",
         "usr/lib/system/liblaunch.dylib",
         "usr/lib/libimage4.dylib",
     ]
+    ld_dir = os.path.join(stage, "System/Library/LaunchDaemons")
+    if os.path.isdir(ld_dir):
+        ld_need = ("purplereverseproxy", "usbmux", "lockdown", "restored", "usb", "syslog")
+        for fn in os.listdir(ld_dir):
+            if not fn.endswith(".plist"):
+                continue
+            if not any(tok in fn.lower() for tok in ld_need):
+                continue
+            try:
+                with open(os.path.join(ld_dir, fn), "rb") as plf:
+                    pl = plistlib.load(plf)
+            except Exception:
+                continue
+            if not isinstance(pl, dict):
+                continue
+            prog = pl.get("Program")
+            pargs = pl.get("ProgramArguments")
+            if isinstance(prog, str) and prog.startswith("/"):
+                roots.append(prog.lstrip("/"))
+            if isinstance(pargs, list) and pargs and isinstance(pargs[0], str) and pargs[0].startswith("/"):
+                roots.append(pargs[0].lstrip("/"))
     keep: set[str] = {
         "usr/local/bin/.ygr_rd_v7",
     }
@@ -200,7 +234,15 @@ def _prune_stage2_linux(stage: str) -> None:
             if dep not in keep and os.path.lexists(os.path.join(stage, dep)):
                 queue.append(dep)
 
-    keep_prefixes = ("private/etc/", "etc/", "cores/", "System/Library/LaunchDaemons/", "System/Library/xpc/")
+    keep_prefixes = (
+        "private/etc/",
+        "etc/",
+        "cores/",
+        "System/Library/LaunchDaemons/",
+        "System/Library/xpc/",
+        "System/Library/Extensions/IOUSBDeviceFamily.kext/PlugIns/",
+        "System/Library/Extensions/IOUSBHostFamily.kext/PlugIns/",
+    )
     keep_exts = (".plist", ".strings", ".cfg")
     kept_bundles: set[str] = set()
     for krel in keep:
@@ -211,7 +253,6 @@ def _prune_stage2_linux(stage: str) -> None:
     drop_ld = {
         "System/Library/LaunchDaemons/com.apple.diskimagesiod.plist",
         "System/Library/LaunchDaemons/com.apple.diskimagesiod.ram.plist",
-        "System/Library/LaunchDaemons/com.apple.PurpleReverseProxy.ramdisk.plist",
     }
     pruned_bytes = 0
     for root_d, _, files in os.walk(stage):

@@ -45,6 +45,34 @@ fetch_with_resume() {
     if [[ "$rc" -eq 0 ]]; then
       return 0
     fi
+    if [[ "$rc" -eq 23 ]]; then
+      local target_dir=""
+      target_dir="$(dirname "$part")"
+      local df_line=""
+      df_line="$(df -h "$target_dir" 2>/dev/null | awk 'NR==2{print $4 " free / " $2 " total (" $5 " used) on " $1}' || true)"
+      local free_kb=""
+      free_kb="$(df -Pk "$target_dir" 2>/dev/null | awk 'NR==2{print $4}' || true)"
+      local dir_w="no"
+      [[ -w "$target_dir" ]] && dir_w="yes"
+      local part_w="n/a"
+      if [[ -e "$part" ]]; then
+        [[ -w "$part" ]] && part_w="yes" || part_w="no"
+      fi
+      echo "[ERROR] $label write failed (curl exit 23 — local disk/write error)." >&2
+      echo "        Path      : $part" >&2
+      echo "        Disk space: ${df_line:-unavailable}" >&2
+      echo "        Writable  : dir=$dir_w, partial_file=$part_w" >&2
+      if [[ "$free_kb" =~ ^[0-9]+$ ]] && (( free_kb < 2097152 )); then
+        echo "        Cause     : Very low free disk space (< 2 GB). Free up space (IPSWs require ~15-20 GB) and retry." >&2
+      elif [[ "$dir_w" != "yes" || "$part_w" == "no" ]]; then
+        echo "        Cause     : Write permission denied on target directory or partial file. Check ownership/chmod or read-only filesystem." >&2
+      else
+        echo "        Cause     : Possible disk full, quota exceeded, read-only mount, or locked partial file. Try removing '$part' if corrupt and re-run." >&2
+      fi
+      telemetry_send "install_fail" "${TELEMETRY_CMD:-prepare}" "$FETCH_STEP" "01_fetch_assets.sh" "$LINENO" "$rc" "curl_write_error" "$label curl rc=23 dir=$target_dir dir_w=$dir_w part_w=$part_w disk=${df_line:-unknown}"
+      telemetry_mark_reported
+      return "$rc"
+    fi
     if [[ "$rc" -eq 33 ]]; then
       rm -f "$part"
     fi

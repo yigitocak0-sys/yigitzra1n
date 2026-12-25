@@ -3,6 +3,13 @@ import SwiftUI
 struct DeviceView: View {
     @EnvironmentObject var state: AppState
 
+    private func chargePercent(_ tel: HardwareTelemetry) -> Int? {
+        guard let current = tel.currentCapacity, current >= 0 else { return nil }
+        if current <= 100 { return current }
+        guard let nominal = tel.nominalCapacity, nominal > 100, current <= nominal else { return nil }
+        return Int((Double(current) / Double(nominal) * 100).rounded())
+    }
+
     private func powerWatts(tel: HardwareTelemetry) -> String? {
         guard let mv = tel.voltageMv, let ma = tel.instantAmperageMa else { return nil }
         let w = (Double(mv) * Double(ma)) / 1_000_000.0
@@ -21,10 +28,11 @@ struct DeviceView: View {
             List {
                 if let st = state.status {
                     if let tel = st.telemetry {
+                        let percent = chargePercent(tel)
                         Section {
                             VStack(alignment: .leading, spacing: 14) {
                                 HStack(alignment: .firstTextBaseline) {
-                                    if let cur = tel.currentCapacity {
+                                    if let cur = percent {
                                         Text("\(cur)%")
                                             .font(.system(size: 36, weight: .semibold, design: .monospaced))
                                             .foregroundColor(YGTheme.primary)
@@ -45,15 +53,14 @@ struct DeviceView: View {
                                     }
                                 }
 
-                                if let cur = tel.currentCapacity {
-                                    let clamped = max(0, min(100, cur))
+                                if let level = percent {
                                     GeometryReader { geo in
                                         ZStack(alignment: .leading) {
                                             Capsule()
                                                 .fill(Color.white.opacity(0.10))
                                             Capsule()
-                                                .fill(chargeBarColor(level: clamped, charging: tel.isCharging == true))
-                                                .frame(width: max(6, geo.size.width * CGFloat(clamped) / 100.0))
+                                                .fill(chargeBarColor(level: level, charging: tel.isCharging == true))
+                                                .frame(width: geo.size.width * CGFloat(level) / 100.0)
                                         }
                                     }
                                     .frame(height: 6)

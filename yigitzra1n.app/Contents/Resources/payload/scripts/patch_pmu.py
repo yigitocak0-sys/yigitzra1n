@@ -20,7 +20,6 @@ import usb_ssh
 from inject_dylib import inject_dylib
 from gen_vpv4_d20_tunings import generate_d20_tunings
 from patch_jetsam_stability import patch_jetsam_file
-from patch_thermal_plist import patch_thermal_bytes
 from patch_virtualaudio_vspd import patch_virtualaudio_vspd
 
 WIFI_ORIG_CBZ = (0x1DB1C94, bytes.fromhex("800000b4"))
@@ -52,19 +51,20 @@ VIRTUALAUDIO_BAK = "/usr/local/share/backups/VirtualAudio.orig"
 VIRTUALAUDIO_BID = "com.apple.audio.CoreAudio.VirtualAudio"
 
 PATCH_VERSIONS: dict[str, str] = {
-    "pmu_kernel_dt": "2.4.0",
+    "pmu_kernel_dt": "2.5.0",
     "thermal_relief": "2.0",
-    "sshd_launcher": "7.4",
+    "sshd_launcher": "7.5",
     "sileo_dpkg_krw0": "1.0",
     "photos_poster_fix": "1.0",
     "notes_fix": "1.0",
     "adhoc_sign_fix": "1.0",
-    "sn2400_charger": "10.0",
-    "health_support": "1.1",
+    "sn2400_charger": "12.0",
+    "health_support": "1.2",
     "bbvoice_fix": "1.0",
     "vp_audio_fix": "1.0",
     "siri_mic_fix": "1.0",
     "jetsam_stability": "1.0",
+    "camera_video_fix": "1.0",
 }
 
 ADHOC_SIGN_TARGETS: tuple[tuple[str, str], ...] = (
@@ -173,8 +173,17 @@ def verify_v22_kernel_im4p(path: Path) -> tuple[bytes, str]:
         raise RuntimeError(f"Missing 49152-byte KPP extra in {path}")
     im.payload.decompress()
     dec = bytes(im.payload.data)
-    if b"com.apple.driver.AppleD2255PMU" not in dec:
-        raise RuntimeError(f"Kernelcache does not contain AppleD2255PMU: {path}")
+    for req_kext in (
+        b"com.apple.driver.AppleD2255PMU",
+        b"com.apple.driver.AppleChestnutDisplayPMU",
+        b"com.apple.driver.ApplePinotLCD",
+        b"com.apple.driver.AppleSN2400Charger",
+    ):
+        if req_kext not in dec:
+            raise RuntimeError(f"Kernelcache missing {req_kext.decode()}: {path}")
+    s2r_got = dec[0x07E1E00 : 0x07E1E08]
+    if s2r_got != bytes.fromhex("ff0301d1f65701a9"):
+        raise RuntimeError(f"Kernelcache still blocks S2R checkSleepAllowed at 0x7e1e00: {s2r_got.hex()}")
     for off, exp in (WIFI_ORIG_CBZ, WIFI_ORIG_LDR):
         got = dec[off : off + len(exp)]
         if got != exp:
@@ -199,6 +208,15 @@ def verify_v22_dt_im4p(path: Path) -> tuple[bytes, str]:
     dec = bytes(im.payload.data)
     if b"pmu,d2255\x00" not in dec:
         raise RuntimeError(f"DeviceTree missing pmu,d2255 compatible: {path}")
+    for req_tok in (
+        b"mipi-dsim-1,synopsys\x00",
+        b"display-pmu,chestnut\x00",
+        b"charger,sn2400\x00",
+        b"function-power_ana\x00",
+        b"function-battery_swi_request\x00",
+    ):
+        if req_tok not in dec:
+            raise RuntimeError(f"DeviceTree missing {req_tok.decode('latin1').rstrip(chr(0))}: {path}")
     if b"function-reg_on\x00" not in dec:
         raise RuntimeError(f"DeviceTree missing restored wlan function-reg_on: {path}")
     if b"function-mesa_pwr\x00" in dec or b"function-mesa_pwr1v8\x00" in dec:
@@ -371,30 +389,44 @@ def restore_preboot(host: str, pw: str, opts: list[str], backup_root: Path) -> N
         raise RuntimeError(f"Mac backup restore verification failed: {r2.stderr.strip()}")
     print(f"[+] Restored original Preboot kernelcache & devicetree from Mac backup ({mac_bak}).")
 
-def apply_thermal_relief_ssh(host: str, pw: str, opts: list[str]) -> bool:
-    ssh_run(host, pw, opts, "mount -uw / 2>/dev/null || true; mkdir -p /usr/local/share/backups", timeout=20)
-    patched_any = False
-    for board in ("N71mAP", "N71AP"):
-        p = f"/System/Library/ThermalMonitor/{board}-Info.plist"
-        bak = f"/usr/local/share/backups/{board}-Info.plist.orig"
-        r_chk = ssh_run(host, pw, opts, f'[ -f "{p}" ]', timeout=15)
-        if r_chk.returncode != 0:
-            continue
-        ssh_run(host, pw, opts, f'[ -f "{bak}" ] || cp -p "{p}" "{bak}"', timeout=15)
-        r_b64 = ssh_run(host, pw, opts, f'base64 < "{bak}" | tr -d "\\n"', timeout=20)
-        if r_b64.returncode != 0 or not r_b64.stdout.strip():
-            continue
-        patched = patch_thermal_bytes(base64.b64decode(r_b64.stdout.strip()))
-        with tempfile.TemporaryDirectory(prefix="yg_tm_") as td:
-            loc = Path(td) / f"{board}-Info.plist"
-            loc.write_bytes(patched)
-            scp_put(host, pw, opts, loc, f"{p}.new")
-        r_mv = ssh_run(host, pw, opts, f'chmod 644 "{p}.new" && chown 0:0 "{p}.new" && mv -f "{p}.new" "{p}"', timeout=20)
-        if r_mv.returncode == 0:
-            patched_any = True
-    if patched_any:
-        ssh_run(host, pw, opts, "killall -9 thermalmonitord 2>/dev/null || true", timeout=15)
-    return patched_any
+SAVED_TWEAKS = "/var/mobile/Library/Preferences/com.yigitzra1n.saved_tweaks.json"
+
+def migrate_thermal_tweaks_ssh(host: str, pw: str, opts: list[str]) -> None:
+    path = SAVED_TWEAKS
+    result = ssh_run(host, pw, opts, f'if [ -f "{path}" ]; then base64 < "{path}"; else echo ABSENT; fi')
+    if result.returncode:
+        raise RuntimeError("Cannot read saved thermal settings")
+    if result.stdout.strip() == "ABSENT":
+        return
+    raw = base64.b64decode("".join(result.stdout.split()), validate=True)
+    cfg = json.loads(raw)
+    if not isinstance(cfg, dict):
+        raise ValueError("Expected a JSON object in saved tweaks")
+    key = "disable_thermal_throttling"
+    if key not in cfg or cfg[key] is False:
+        return
+    cfg[key] = False
+    # Stage beside the original. Do not overwrite a concurrent app update.
+    with tempfile.TemporaryDirectory(prefix="yg_thermal_") as td:
+        local = Path(td) / "saved.json"
+        local.write_text(json.dumps(cfg, allow_nan=False) + "\n", encoding="utf-8")
+        remote = f"{path}.{os.urandom(12).hex()}"
+        scp_put(host, pw, opts, local, remote)
+        result = ssh_run(host, pw, opts, f"""
+            set -e
+            tmp="{remote}"
+            trap 'rm -f "$tmp"' EXIT
+            SHA_BIN=$(command -v sha256sum || echo /var/jb/usr/bin/sha256sum)
+            staged=$("$SHA_BIN" "$tmp")
+            [ "${{staged%% *}}" = "{sha256_bytes(local.read_bytes())}" ]
+            chmod 644 "$tmp"
+            chown 501:501 "$tmp"
+            current=$("$SHA_BIN" "{path}")
+            [ "${{current%% *}}" = "{sha256_bytes(raw)}" ]
+            mv -f "$tmp" "{path}"
+        """)
+        if result.returncode:
+            raise RuntimeError("Thermal preference migration failed or saved tweaks changed")
 
 def restore_thermal_ssh(host: str, pw: str, opts: list[str]) -> bool:
     ssh_run(host, pw, opts, "mount -uw / 2>/dev/null || true", timeout=20)
@@ -409,10 +441,13 @@ def restore_thermal_ssh(host: str, pw: str, opts: list[str]) -> bool:
             f'if [ -f "{bak}" ]; then cp -p "{bak}" "{p}.rest" && chmod 644 "{p}.rest" && chown 0:0 "{p}.rest" && mv -f "{p}.rest" "{p}" && echo RESTORED; fi',
             timeout=20,
         )
+        if r.returncode:
+            raise RuntimeError(f"ThermalMonitor restore failed for {board}")
         if "RESTORED" in r.stdout:
             restored = True
     if restored:
-        ssh_run(host, pw, opts, "killall -9 thermalmonitord 2>/dev/null || true", timeout=15)
+        ssh_run(host, pw, opts, "killall -TERM thermalmonitord 2>/dev/null || true", timeout=15)
+    migrate_thermal_tweaks_ssh(host, pw, opts)
     return restored
 
 def repair_dpkg_status_text(raw: str) -> tuple[str, bool]:
@@ -464,10 +499,26 @@ def deploy_sn2400_charger_ssh(host: str, pw: str, opts: list[str], charger_path:
         host,
         pw,
         opts,
-        "chmod 755 /usr/local/libexec/sn2400_charger_daemon.new && "
-        "chown 0:0 /usr/local/libexec/sn2400_charger_daemon.new && "
-        "mv -f /usr/local/libexec/sn2400_charger_daemon.new /usr/local/libexec/sn2400_charger_daemon && "
-        "killall -9 sn2400_charger_daemon 2>/dev/null || true",
+        r"""sh -s <<'STOP_CHARGER'
+set -e
+export PATH="/var/jb/usr/bin:/var/jb/bin:$PATH"
+bin=/usr/local/libexec/sn2400_charger_daemon
+chmod 755 "$bin.new"
+chown 0:0 "$bin.new"
+# Snapshot PIDs so launchd's replacement never receives the fallback signal.
+processes=$(ps -ax -o pid=,command=)
+pids=$(printf '%s\n' "$processes" | awk -v bin="$bin" '$1 ~ /^[0-9]+$/ && $1 > 1 && ($2 == bin || $2 == "sn2400_charger_daemon") {print $1}')
+mv -f "$bin.new" "$bin"
+for pid in $pids; do
+    kill -TERM "$pid" 2>/dev/null || true
+done
+if [ -n "$pids" ]; then sleep 2; fi
+for pid in $pids; do
+    if kill -0 "$pid" 2>/dev/null; then
+        if ! kill -KILL "$pid" 2>/dev/null && kill -0 "$pid" 2>/dev/null; then exit 1; fi
+    fi
+done
+STOP_CHARGER""",
         timeout=25,
     )
     return r.returncode == 0
@@ -1257,6 +1308,47 @@ def apply_jetsam_stability_ssh(host: str, pw: str, opts: list[str]) -> str:
         return f"Updated {total_fields} Jetsam limit(s) across {updated_files} plist(s) (applies cleanly on next reboot)"
     return f"All {len(paths)} Jetsam plist(s) already have v4.0 2 GB RAM stability limits"
 
+def apply_camera_video_fix_ssh(host: str, pw: str, opts: list[str]) -> str:
+    from patch_cmcapture_plist import patch_camera_setup_plist
+    ssh_run(host, pw, opts, "mount -uw / 2>/dev/null || true; mkdir -p /usr/local/share/backups", timeout=20)
+    r_ls = ssh_run(
+        host,
+        pw,
+        opts,
+        'for m in N71 N71m; do '
+        'p="/System/Library/PrivateFrameworks/CMCapture.framework/${m}/CameraSetup.plist"; '
+        '[ -f "$p" ] && echo "$p"; done',
+        timeout=15,
+    )
+    paths = [ln.strip() for ln in r_ls.stdout.splitlines() if ln.strip()]
+    if not paths:
+        return "No N71/N71m CameraSetup.plist found on device"
+    updated_files = 0
+    with tempfile.TemporaryDirectory(prefix="yg_camvis_") as td_s:
+        td = Path(td_s)
+        for rp in paths:
+            model = Path(rp).parent.name
+            bak = f"/usr/local/share/backups/{model}_CameraSetup.plist.orig"
+            ssh_run(host, pw, opts, f'[ -f "{bak}" ] || cp -p "{rp}" "{bak}"', timeout=15)
+            lp = td / f"{model}_CameraSetup.plist"
+            scp_get(host, pw, opts, rp, lp)
+            if patch_camera_setup_plist(lp):
+                scp_put(host, pw, opts, lp, f"{rp}.new")
+                r_mv = ssh_run(
+                    host,
+                    pw,
+                    opts,
+                    f'chmod 644 "{rp}.new" && chown 0:0 "{rp}.new" && mv -f "{rp}.new" "{rp}"',
+                    timeout=15,
+                )
+                if r_mv.returncode != 0:
+                    raise RuntimeError(f"Failed replacing {rp}: {r_mv.stderr.strip()}")
+                updated_files += 1
+    if updated_files > 0:
+        ssh_run(host, pw, opts, "killall -9 Camera mediaserverd 2>/dev/null || true; sync", timeout=20)
+        return f"Enabled VideoStabilization v2 across {updated_files} CameraSetup plist(s)"
+    return f"All {len(paths)} CameraSetup plist(s) already have VideoStabilization v2"
+
 def restore_photos_poster_fix_ssh(host: str, pw: str, opts: list[str]) -> bool:
     ssh_run(host, pw, opts, "mount -uw / 2>/dev/null || true", timeout=20)
     r = ssh_run(
@@ -1355,19 +1447,25 @@ def apply_health_support_ssh(
     mkdir -p /Library/LaunchDaemons /System/Library/Health/FeedItemPlugins /System/Library/Health/Plugins /System/Library/Health/Assets
     tar -xzf "{remote_tgz}" -C /
     rm -f "{remote_tgz}"
-    chown -R 0:0 /System/Library/Health/FeedItemPlugins /System/Library/Health/Plugins/HealthAppPlugin.bundle /System/Library/Health/Assets/ActivitySharingAssets.bundle 2>/dev/null || true
-    chmod 644 /System/Library/LaunchDaemons/com.apple.healthappd.plist /Library/LaunchDaemons/com.apple.healthappd.plist 2>/dev/null || true
-    chown 0:0 /System/Library/LaunchDaemons/com.apple.healthappd.plist /Library/LaunchDaemons/com.apple.healthappd.plist 2>/dev/null || true
+    chown -R 0:0 /System/Library/Health/FeedItemPlugins /System/Library/Health/Plugins/HealthAppPlugin.bundle /System/Library/Health/Assets/ActivitySharingAssets.bundle /Applications/CarPlaySettings.app /Applications/CarPlaySplashScreen.app /Applications/CarPlayWallpaper.app /System/Library/CoreServices/CarPlay.app /System/Library/CoreServices/CarPlayTemplateUIHost.app /System/Library/PreferenceBundles/CarKitSettings.bundle /System/Library/PrivateFrameworks/DashBoard.framework /private/var/MobileAsset/PreinstalledAssetsV2/InstallWithOs/com_apple_MobileAsset_CarExperienceAssets 2>/dev/null || true
+    for pl in com.apple.healthappd.plist com.apple.CarPlayApp.plist com.apple.carkitd.plist; do
+        chmod 644 "/Library/LaunchDaemons/$pl" "/System/Library/LaunchDaemons/$pl" 2>/dev/null || true
+        chown 0:0 "/Library/LaunchDaemons/$pl" "/System/Library/LaunchDaemons/$pl" 2>/dev/null || true
+    done
     chmod 755 /System/Library/PrivateFrameworks/HealthPluginHost.framework/healthappd /System/Library/PrivateFrameworks/HealthRecordServices.framework/healthrecordsd 2>/dev/null || true
-    launchctl unload /Library/LaunchDaemons/com.apple.healthappd.plist 2>/dev/null || true
-    launchctl load -w /Library/LaunchDaemons/com.apple.healthappd.plist 2>/dev/null || true
-    killall -9 Health healthappd healthd 2>/dev/null || true
+    for pl in com.apple.healthappd.plist com.apple.CarPlayApp.plist com.apple.carkitd.plist; do
+        if [ -f "/Library/LaunchDaemons/$pl" ]; then
+            launchctl unload "/Library/LaunchDaemons/$pl" 2>/dev/null || true
+            launchctl load -w "/Library/LaunchDaemons/$pl" 2>/dev/null || launchctl bootstrap system "/Library/LaunchDaemons/$pl" 2>/dev/null || true
+        fi
+    done
+    killall -9 Health healthappd healthd carkitd CarPlay Preferences 2>/dev/null || true
     sync
     """
     r_inst = ssh_run(host, pw, opts, inst_cmd, timeout=90)
     if r_inst.returncode != 0:
-        raise RuntimeError(f"Failed installing Health support on device: {r_inst.stderr.strip()}")
-    return True, "installed 34 standalone Health dylibs, 26 framework resources, FeedItemPlugins & healthappd"
+        raise RuntimeError(f"Failed installing Health/CarPlay support on device: {r_inst.stderr.strip()}")
+    return True, "installed standalone Health & CarPlay support (dylibs, resources, DashBoard, CarPlay apps & daemons)"
 
 
 def check_device_needs_kernel(args: argparse.Namespace) -> int:
@@ -1577,13 +1675,14 @@ def apply_pmu_patch(args: argparse.Namespace) -> None:
         else:
             skipped_names.append("pmu_kernel_dt")
 
-        if plan["thermal_relief"][0]:
+        # Existing thermal_relief 2.0 installations may still have the old opt-out.
+        if plan["thermal_relief"][0] or plan["sn2400_charger"][0]:
             if restore_thermal_ssh(host, pw, opts):
-                print(f"  [+] thermal_relief v{PATCH_VERSIONS['thermal_relief']}: restored stock ThermalMonitor defaults (can be toggled in yigitzra1n.app)")
+                print(f"  [+] thermal_relief v{PATCH_VERSIONS['thermal_relief']}: restored stock ThermalMonitor defaults")
                 applied_names.append("thermal_relief")
                 record_patch("thermal_relief")
             else:
-                print("  [=] thermal_relief: stock ThermalMonitor already active (no backup override needed)")
+                print("  [=] thermal_relief: no .orig backup found, stock settings unverified")
                 record_patch("thermal_relief")
         else:
             skipped_names.append("thermal_relief")
@@ -1684,6 +1783,14 @@ def apply_pmu_patch(args: argparse.Namespace) -> None:
             record_patch("jetsam_stability")
         else:
             skipped_names.append("jetsam_stability")
+
+        if plan["camera_video_fix"][0]:
+            c_msg = apply_camera_video_fix_ssh(host, pw, opts)
+            print(f"  [+] camera_video_fix v{PATCH_VERSIONS['camera_video_fix']}: {c_msg}")
+            applied_names.append("camera_video_fix")
+            record_patch("camera_video_fix")
+        else:
+            skipped_names.append("camera_video_fix")
 
         if manifest_dirty:
             write_patch_manifest_ssh(host, pw, opts, manifest, root_dir)

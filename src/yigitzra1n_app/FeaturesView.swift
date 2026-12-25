@@ -164,6 +164,8 @@ struct BrandHeaderView: View {
 struct FeaturesView: View {
     @EnvironmentObject var state: AppState
     @State private var showResetAlert = false
+    @State private var showRemoveJbAlert = false
+    @State private var showUserspaceRebootAlert = false
 
     private func dismissKeyboard() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -204,32 +206,37 @@ struct FeaturesView: View {
                     state.refreshStatus()
                 }
 
-                List {
-                    if let err = state.errorMessage {
-                        Section {
-                            HStack(spacing: 10) {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .foregroundColor(YGTheme.danger)
-                                Text(err)
-                                    .font(.footnote)
-                                    .foregroundColor(YGTheme.primary)
-                            }
-                            .listRowBackground(YGTheme.card)
-                        }
+                if let err = state.errorMessage {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundColor(YGTheme.danger)
+                        Text(err)
+                            .font(.footnote)
+                            .foregroundColor(YGTheme.primary)
+                        Spacer(minLength: 0)
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(YGTheme.card)
+                    .overlay(Rectangle().frame(height: 0.5).foregroundColor(YGTheme.border), alignment: .bottom)
+                }
 
-                    if let banner = state.infoBanner {
-                        Section {
-                            HStack(spacing: 10) {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundColor(YGTheme.accent)
-                                Text(banner)
-                                    .font(.footnote)
-                                    .foregroundColor(YGTheme.primary)
-                            }
-                            .listRowBackground(YGTheme.card)
-                        }
+                if let banner = state.infoBanner {
+                    HStack(spacing: 10) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundColor(YGTheme.accent)
+                        Text(banner)
+                            .font(.footnote)
+                            .foregroundColor(YGTheme.primary)
+                        Spacer(minLength: 0)
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(YGTheme.card)
+                    .overlay(Rectangle().frame(height: 0.5).foregroundColor(YGTheme.border), alignment: .bottom)
+                }
+
+                List {
 
                     Section {
                         Toggle(isOn: hasDynamicIsland) {
@@ -424,22 +431,24 @@ struct FeaturesView: View {
                         }
                         .tint(YGTheme.accent)
                         .listRowBackground(YGTheme.card)
+
+                        if state.status?.hasSim == true {
+                            Toggle(isOn: $state.tweaks.showRealCarrier) {
+                                YGRowLabel(
+                                    "Show real carrier name in status bar",
+                                    subtitle: "Off by default; available when a SIM card is inserted",
+                                    icon: "antenna.radiowaves.left.and.right",
+                                    color: YGTheme.accent
+                                )
+                            }
+                            .tint(YGTheme.accent)
+                            .listRowBackground(YGTheme.card)
+                        }
                     } header: {
                         Text("Status Bar & Lock Screen")
                     }
 
                     Section {
-                        Toggle(isOn: $state.tweaks.disableThermalThrottling) {
-                            YGRowLabel(
-                                "Disable Thermal Throttling",
-                                subtitle: "Prevents CPU & brightness throttling under load (95 °C limit kept)",
-                                icon: "flame.fill",
-                                color: YGTheme.warn
-                            )
-                        }
-                        .tint(YGTheme.accent)
-                        .listRowBackground(YGTheme.card)
-
                         Toggle(isOn: $state.tweaks.disableOta) {
                             YGRowLabel("Block Apple OTA Updates", icon: "shield.lefthalf.filled", color: YGTheme.accent)
                         }
@@ -476,6 +485,17 @@ struct FeaturesView: View {
                         .tint(YGTheme.accent)
                         .listRowBackground(YGTheme.card)
 
+                        Toggle(isOn: $state.tweaks.disableThermalThrottling) {
+                            YGRowLabel(
+                                "Disable Thermal Throttling",
+                                subtitle: "Raises CPU, GPU and brightness thermal mitigation limits",
+                                icon: "flame.fill",
+                                color: YGTheme.warn
+                            )
+                        }
+                        .tint(YGTheme.warn)
+                        .listRowBackground(YGTheme.card)
+
                         Toggle(isOn: $state.tweaks.metalHud) {
                             YGRowLabel("Metal Performance HUD", icon: "gauge.medium", color: YGTheme.blue)
                         }
@@ -500,6 +520,52 @@ struct FeaturesView: View {
                         }
                         .listRowBackground(YGTheme.card)
 
+                        if state.status?.isA10Ios18 != true {
+                            if state.status?.jbRemoved == true {
+                                Button {
+                                    YGHaptics.impact(.medium)
+                                    state.restoreJailbreak()
+                                } label: {
+                                    YGRowLabel(
+                                        "Restore Jailbreak",
+                                        subtitle: "Restores Sileo, ElleKit, /var/jb and SSH",
+                                        icon: "arrow.uturn.up.circle",
+                                        color: YGTheme.accent
+                                    )
+                                }
+                                .disabled(state.isApplying || state.isRunningJbAction || state.status?.jbStashReady == false)
+                                .listRowBackground(YGTheme.card)
+                            } else {
+                                Button(role: .destructive) {
+                                    YGHaptics.notify(.warning)
+                                    showRemoveJbAlert = true
+                                } label: {
+                                    YGRowLabel(
+                                        "Remove Jailbreak",
+                                        subtitle: "Hides Sileo, ElleKit, /var/jb and SSH; keeps yigitzra1n",
+                                        icon: "shield.slash",
+                                        color: YGTheme.warn
+                                    )
+                                }
+                                .disabled(state.isApplying || state.isRunningJbAction)
+                                .listRowBackground(YGTheme.card)
+                            }
+
+                            Button {
+                                YGHaptics.impact(.medium)
+                                showUserspaceRebootAlert = true
+                            } label: {
+                                YGRowLabel(
+                                    "Userspace Reboot",
+                                    subtitle: "Unloads or reloads ElleKit without losing tethered boot",
+                                    icon: "power.circle",
+                                    color: YGTheme.blue
+                                )
+                            }
+                            .disabled(state.isApplying || state.isRunningJbAction)
+                            .listRowBackground(YGTheme.card)
+                        }
+
                         Button(role: .destructive) {
                             YGHaptics.notify(.warning)
                             showResetAlert = true
@@ -516,7 +582,59 @@ struct FeaturesView: View {
                     state.refreshStatus()
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if state.hasUnsavedChanges || state.isApplying {
+                    if state.needsUserspaceReboot || state.isRunningJbAction {
+                        HStack(spacing: 10) {
+                            if !state.isRunningJbAction {
+                                Button {
+                                    YGHaptics.impact(.light)
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        state.needsUserspaceReboot = false
+                                    }
+                                } label: {
+                                    Text("Later")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundColor(YGTheme.primary)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 10)
+                                        .background(YGTheme.cardElevated)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .stroke(YGTheme.border, lineWidth: 1)
+                                        )
+                                        .cornerRadius(10)
+                                }
+                            }
+
+                            Button {
+                                YGHaptics.impact(.medium)
+                                state.triggerUserspaceReboot()
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Spacer(minLength: 0)
+                                    if state.isRunningJbAction {
+                                        ProgressView()
+                                            .tint(.black)
+                                    } else {
+                                        Image(systemName: "power.circle.fill")
+                                            .font(.subheadline.weight(.semibold))
+                                        Text("Reboot Userspace")
+                                            .font(.subheadline.weight(.semibold))
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .foregroundColor(.black)
+                                .padding(.vertical, 10)
+                                .background(YGTheme.primary)
+                                .cornerRadius(10)
+                            }
+                            .disabled(state.isRunningJbAction)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(YGTheme.bg.opacity(0.96))
+                        .overlay(Rectangle().frame(height: 0.5).foregroundColor(YGTheme.border), alignment: .top)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if state.hasUnsavedChanges || state.isApplying {
                         HStack(spacing: 10) {
                             Button {
                                 YGHaptics.impact(.light)
@@ -570,6 +688,8 @@ struct FeaturesView: View {
                     }
                 }
                 .animation(.easeInOut(duration: 0.2), value: state.hasUnsavedChanges)
+                .animation(.easeInOut(duration: 0.2), value: state.needsUserspaceReboot)
+                .animation(.easeInOut(duration: 0.2), value: state.isRunningJbAction)
             }
             .background(YGTheme.bg)
             .toolbar(.hidden, for: .navigationBar)
@@ -590,6 +710,24 @@ struct FeaturesView: View {
                 }
             } message: {
                 Text("This restores the original MobileGestalt backup and removes all custom SpringBoard and display tweaks.")
+            }
+            .alert("Remove Jailbreak", isPresented: $showRemoveJbAlert) {
+                Button("Cancel", role: .cancel) {}
+                Button("Remove Jailbreak", role: .destructive) {
+                    YGHaptics.notify(.warning)
+                    state.removeJailbreak()
+                }
+            } message: {
+                Text("Sileo, ElleKit, /var/jb, procursus, shell symlinks and SSH will be stashed away so banking apps and games stop detecting jailbreak. yigitzra1n stays working and you can restore jailbreak anytime here. Run Userspace Reboot afterward.")
+            }
+            .alert("Userspace Reboot", isPresented: $showUserspaceRebootAlert) {
+                Button("Cancel", role: .cancel) {}
+                Button("Restart Userspace") {
+                    YGHaptics.impact(.medium)
+                    state.triggerUserspaceReboot()
+                }
+            } message: {
+                Text("Restarts launchd and all apps to unload or reload ElleKit without rebooting the kernel.")
             }
         }
     }

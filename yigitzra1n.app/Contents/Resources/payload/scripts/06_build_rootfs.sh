@@ -520,6 +520,10 @@ for cam_model in N71 N71m; do
     "$VENV_PY" "$ROOT_DIR/scripts/patch_cmcapture_plist.py" \
       "$MNT_R16/System/Library/PrivateFrameworks/CMCapture.framework/$cam_model/AVCaptureSession.plist"
   fi
+  if [[ -f "$MNT_R16/System/Library/PrivateFrameworks/CMCapture.framework/$cam_model/CameraSetup.plist" ]]; then
+    "$VENV_PY" "$ROOT_DIR/scripts/patch_cmcapture_plist.py" \
+      "$MNT_R16/System/Library/PrivateFrameworks/CMCapture.framework/$cam_model/CameraSetup.plist"
+  fi
 done
 mkdir -p "$MNT_R16/usr/local/share/yigitzra1n"
 : > "$MNT_R16/usr/local/share/yigitzra1n/.cam_v1_ready"
@@ -557,7 +561,7 @@ if [[ -n "$IP8_APP" ]]; then
   extract_zip_entry "$IPSW_IP8" "$IP8_APP" "$TMP_WORK/dmgs/ip8_app.dmg" "iPhone 8 Cryptex AppOS ($IP8_APP)"
   hdiutil attach -readonly -noverify -noautoopen -nobrowse -mountpoint "$MNT_IP8_APP" "$TMP_WORK/dmgs/ip8_app.dmg" >/dev/null
 fi
-for app in MobilePhone.app FTMInternal-4.app Passbook.app Calculator.app Compass.app Health.app MobileNotes.app; do
+for app in MobilePhone.app FTMInternal-4.app Passbook.app Calculator.app Compass.app Health.app MobileNotes.app CarPlaySettings.app CarPlaySplashScreen.app CarPlayWallpaper.app; do
   for app_dir in "$MNT_IP8/Applications" "$MNT_IP8/var/staged_system_apps" "$MNT_IP8_APP/Applications"; do
     if [[ -d "$app_dir/$app" ]]; then
       copy_if_exists "$app_dir/$app" "$MNT_R16/Applications/$app"
@@ -570,6 +574,14 @@ if [[ -d "$MNT_R16/Applications/MobileNotes.app" ]]; then
 fi
 
 copy_if_exists "$MNT_IP8/System/Library/CoreServices/AegirProxyApp.app" "$MNT_R16/System/Library/CoreServices/AegirProxyApp.app"
+copy_if_exists "$MNT_IP8/System/Library/CoreServices/CarPlay.app" "$MNT_R16/System/Library/CoreServices/CarPlay.app"
+copy_if_exists "$MNT_IP8/System/Library/CoreServices/CarPlayTemplateUIHost.app" "$MNT_R16/System/Library/CoreServices/CarPlayTemplateUIHost.app"
+copy_if_exists "$MNT_IP8/System/Library/LaunchDaemons/com.apple.CarPlayApp.plist" "$MNT_R16/System/Library/LaunchDaemons/com.apple.CarPlayApp.plist"
+copy_if_exists "$MNT_IP8/System/Library/LaunchDaemons/com.apple.carkitd.plist" "$MNT_R16/System/Library/LaunchDaemons/com.apple.carkitd.plist"
+if [[ -d "$MNT_IP8/private/var/MobileAsset/PreinstalledAssetsV2/InstallWithOs/com_apple_MobileAsset_CarExperienceAssets" ]]; then
+  copy_if_exists "$MNT_IP8/private/var/MobileAsset/PreinstalledAssetsV2/InstallWithOs/com_apple_MobileAsset_CarExperienceAssets" \
+                 "$MNT_R16/private/var/MobileAsset/PreinstalledAssetsV2/InstallWithOs/com_apple_MobileAsset_CarExperienceAssets"
+fi
 if [[ -d "$MNT_IP8/System/Library/PrivateFrameworks/NanoUniverse.framework" ]]; then
   echo "  [*] Merging iPhone 16.7.16 NanoUniverse.framework (Astronomy textures & default.metallib)..."
   mkdir -p "$MNT_R16/System/Library/PrivateFrameworks/NanoUniverse.framework"
@@ -612,6 +624,7 @@ copy_if_exists "$MNT_IP8/System/Library/PrivateFrameworks/ControlCenterUI.framew
 copy_if_exists "$MNT_IP8/System/Library/PreferenceBundles/CompassSettings.bundle" "$MNT_R16/System/Library/PreferenceBundles/CompassSettings.bundle"
 copy_if_exists "$MNT_IP8/System/Library/PreferenceBundles/MobilePhoneSettings.bundle" "$MNT_R16/System/Library/PreferenceBundles/MobilePhoneSettings.bundle"
 copy_if_exists "$MNT_IP8/System/Library/PreferenceBundles/HealthSettings.bundle" "$MNT_R16/System/Library/PreferenceBundles/HealthSettings.bundle"
+copy_if_exists "$MNT_IP8/System/Library/PreferenceBundles/CarKitSettings.bundle" "$MNT_R16/System/Library/PreferenceBundles/CarKitSettings.bundle"
 
 copy_if_exists "$MNT_IP8/System/Library/PrivateFrameworks/TextInputUI.framework/Assets.car" "$MNT_R16/System/Library/PrivateFrameworks/TextInputUI.framework/Assets.car"
 copy_if_exists "$MNT_IP8/System/Library/PrivateFrameworks/TextInputUI.framework/KBLayouts_iPhone.dat" "$MNT_R16/System/Library/PrivateFrameworks/TextInputUI.framework/KBLayouts_iPhone.dat"
@@ -950,7 +963,14 @@ fi
 
 echo "  [*] Keeping stock Apple-signed mobileactivationd untouched (official Albert + Mav13 activation)"
 
-ZSTD_BIN="$(command -v zstd || echo /opt/homebrew/bin/zstd)"
+ZSTD_BIN=""
+for _z in /opt/homebrew/bin/zstd /usr/local/bin/zstd "$(command -v zstd 2>/dev/null || true)"; do
+  if [[ -n "$_z" && -x "$_z" ]] && "$_z" --version >/dev/null 2>&1; then
+    ZSTD_BIN="$_z"
+    break
+  fi
+done
+ZSTD_BIN="${ZSTD_BIN:-zstd}"
 BS_ZST="$PROCURSUS_DIR/bootstrap-iphoneos-arm64.tar.zst"
 if [[ -f "$BS_ZST" ]]; then
   SSH_STAGE="$TMP_WORK/ssh_stage"
@@ -1098,7 +1118,7 @@ daemons["/System/Library/LaunchDaemons/com.apple.sleepd.plist"] = {
 
 daemons["/System/Library/LaunchDaemons/com.apple.sn2400charger.plist"] = {
     "Label": "com.apple.sn2400charger",
-    "ProgramArguments": ["/usr/local/libexec/sn2400_charger_daemon", "1500"],
+    "ProgramArguments": ["/usr/local/libexec/sn2400_charger_daemon", "--aop-clock-only", "--allow-deep-sleep"],
     "RunAtLoad": True,
     "KeepAlive": True,
     "UserName": "root",

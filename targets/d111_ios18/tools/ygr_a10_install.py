@@ -117,6 +117,36 @@ def _pick_free_local_port(preferred: int = YGR_PORT) -> int:
                 pass
     return preferred
 
+def _is_ygr_serial(serial: str) -> bool:
+    sl = (serial or "").lower()
+    return ("yigitzra" in sl) or ("a10_installer" in sl)
+
+def _probe_lockdownd_type(device_id: int, timeout: float = 2.0) -> str:
+    s = None
+    try:
+        s, rc = _usbmux_connect_port(device_id, 62078, timeout=timeout)
+        if rc != 0 or s is None:
+            return ""
+        s.settimeout(timeout)
+        req = plistlib.dumps({"Request": "QueryType"}, fmt=plistlib.FMT_XML)
+        s.sendall(struct.pack(">I", len(req)) + req)
+        hdr = _usbmux_recv_exact(s, 4)
+        (rlen,) = struct.unpack(">I", hdr)
+        if rlen <= 0 or rlen > 65536:
+            return ""
+        resp = plistlib.loads(_usbmux_recv_exact(s, rlen))
+        if isinstance(resp, dict):
+            return str(resp.get("Type", "") or "")
+        return ""
+    except Exception:
+        return ""
+    finally:
+        if s is not None:
+            try:
+                s.close()
+            except Exception:
+                pass
+
 class YgrStreamClient:
     def __init__(self, iproxy_bin: str, local_port: int = 0):
         self.iproxy_bin = iproxy_bin
@@ -124,6 +154,7 @@ class YgrStreamClient:
         self.proxy: subprocess.Popen | None = None
         self.proxy_log = None
         self.sock: socket.socket | None = None
+        self._last_probe: dict = {}
 
     def _close_proxy(self) -> None:
         if self.proxy:
@@ -169,22 +200,33 @@ class YgrStreamClient:
         return [self.iproxy_bin, f"{self.local_port}:{YGR_PORT}"]
 
     def _try_direct_usbmux(self, deadline: float) -> tuple[bool, str]:
+        self._last_probe = {
+            "has_matched": False,
+            "normal_ios": [],
+            "ambiguous": [],
+            "normal_ios_only": False,
+            "saw_refused": False,
+            "saw_conn_refused": False,
+            "dev_count": 0,
+        }
         if not os.path.exists(USBMUXD_SOCK):
             return False, "usbmuxd socket missing"
         rem = deadline - time.monotonic()
         if rem <= 0:
             return False, "deadline expired"
         devs = _usbmux_list_usb_devices(timeout=min(2.0, rem))
-        candidates: list[tuple[int, str]] = [
-            (did, ser) for did, ser in devs
-            if ("yigitzra" in ser.lower() or "a10_installer" in ser.lower())
-        ]
-        if not candidates:
-            candidates = list(devs)
+        self._last_probe["dev_count"] = len(devs)
+        matched: list[tuple[int, str]] = [(did, ser) for did, ser in devs if _is_ygr_serial(ser)]
+        unmatched: list[tuple[int, str]] = [(did, ser) for did, ser in devs if not _is_ygr_serial(ser)]
+        self._last_probe["has_matched"] = bool(matched)
+        candidates: list[tuple[int, str]] = matched if matched else unmatched
         if not candidates:
             return False, "usbmuxd sees no USB devices yet"
         last_detail = "usbmuxd sees no matching installer device yet"
+        normal_ios: list[str] = []
+        ambiguous: list[str] = []
         for did, serial in candidates:
+            is_ygr = 1 if _is_ygr_serial(serial) else 0
             rem = deadline - time.monotonic()
             if rem <= 0:
                 break
@@ -193,11 +235,35 @@ class YgrStreamClient:
                 sock, rc = _usbmux_connect_port(did, YGR_PORT, timeout=op_to)
             except (BlockingIOError, socket.timeout, TimeoutError):
                 raise
+            except (ConnectionRefusedError, FileNotFoundError) as exc:
+                self._last_probe["saw_conn_refused"] = True
+                last_detail = f"usbmuxd Connect(dev={did}, is_ygr_serial={is_ygr}) Connection refused: {exc}"
+                continue
             except Exception as exc:
-                last_detail = f"usbmuxd Connect(dev={did}) error: {type(exc).__name__}: {exc}"
+                if "Connection refused" in str(exc) or getattr(exc, "errno", None) == 111:
+                    self._last_probe["saw_conn_refused"] = True
+                last_detail = f"usbmuxd Connect(dev={did}, is_ygr_serial={is_ygr}) error: {type(exc).__name__}: {exc}"
                 continue
             if rc != 0 or sock is None:
-                last_detail = f"usbmuxd Connect(dev={did}, serial={serial!r}, port={YGR_PORT}) returned {rc}"
+                if rc == 3:
+                    self._last_probe["saw_refused"] = True
+                if not is_ygr:
+                    ld_to = min(1.5, max(0.3, deadline - time.monotonic()))
+                    ld_type = _probe_lockdownd_type(did, timeout=ld_to)
+                    if ld_type == "com.apple.mobile.lockdown":
+                        desc = f"dev={did}, serial={serial!r}, is_ygr_serial=0, lockdownd={ld_type}"
+                        normal_ios.append(desc)
+                        last_detail = (
+                            f"normal iOS detected ({desc}, port {YGR_PORT} returned {rc})"
+                        )
+                        continue
+                    desc = f"dev={did}, serial={serial!r}, is_ygr_serial=0, lockdownd={ld_type or 'none'}, port_{YGR_PORT}_rc={rc}"
+                    ambiguous.append(desc)
+                    last_detail = f"ambiguous USB device ({desc})"
+                    continue
+                last_detail = (
+                    f"usbmuxd Connect(dev={did}, serial={serial!r}, is_ygr_serial={is_ygr}, port={YGR_PORT}) returned {rc}"
+                )
                 continue
             try:
                 ping_to = min(8.0, max(1.0, deadline - time.monotonic()))
@@ -205,17 +271,25 @@ class YgrStreamClient:
                 self.sock = sock
                 prc, body = self._rpc(OP_PING, b"", timeout=ping_to)
                 if prc == 0 and body.strip() == "yigitzra1n-v5-a10-installer-native":
-                    print(f"[+] Connected to installer over direct usbmuxd ({serial or f'dev#{did}'}): {body}", flush=True)
+                    print(
+                        f"[+] Connected to installer over direct usbmuxd ({serial or f'dev#{did}'}, is_ygr_serial={is_ygr}): {body}",
+                        flush=True,
+                    )
                     return True, ""
-                last_detail = f"unexpected ping rc={prc} body={body[:80]!r}"
+                last_detail = f"unexpected ping rc={prc} is_ygr_serial={is_ygr} body={body[:80]!r}"
             except Exception as exc:
-                last_detail = f"ping failed on dev={did} ({serial!r}): {type(exc).__name__}: {exc}"
+                last_detail = f"ping failed on dev={did} ({serial!r}, is_ygr_serial={is_ygr}): {type(exc).__name__}: {exc}"
             if self.sock:
                 try:
                     self.sock.close()
                 except Exception:
                     pass
                 self.sock = None
+        self._last_probe["normal_ios"] = normal_ios
+        self._last_probe["ambiguous"] = ambiguous
+        self._last_probe["normal_ios_only"] = (
+            (not matched) and bool(normal_ios) and (len(normal_ios) == len(unmatched))
+        )
         return False, last_detail
 
     @staticmethod
@@ -289,6 +363,11 @@ class YgrStreamClient:
         direct_failures = 0
         last_nudge = 0.0
         mux_usb_seen_at = 0.0
+        normal_ios_seen_at = 0.0
+        refused_seen_at = 0.0
+        refused_nudges = 0
+        warned_normal_ios = False
+        warned_ambiguous = False
         warned_sudo = False
         warned_replug = False
         legacy_syntax = False
@@ -296,6 +375,8 @@ class YgrStreamClient:
         cmd: list[str] = []
         last_err = ""
         first_err = ""
+        last_ambiguous: list[str] = []
+        last_normal_ios: list[str] = []
         connect_start = time.monotonic()
         deadline = connect_start + timeout_sec
         if sys.platform.startswith("linux"):
@@ -331,7 +412,12 @@ class YgrStreamClient:
                         ok, detail = self._try_direct_usbmux(deadline)
                         if ok:
                             return
-                        if detail == "usbmuxd socket missing":
+                        probe = self._last_probe or {}
+                        if probe.get("ambiguous"):
+                            last_ambiguous = list(probe["ambiguous"])
+                        if probe.get("normal_ios"):
+                            last_normal_ios = list(probe["normal_ios"])
+                        if detail == "usbmuxd socket missing" or probe.get("saw_conn_refused") or ("Connection refused" in detail):
                             mux_state = "stopped"
                         last_err = detail
                         if not first_err and "sees no USB" not in detail and detail != "usbmuxd socket missing":
@@ -351,11 +437,44 @@ class YgrStreamClient:
                         last_err = f"direct usbmuxd error: {exc}"
                         if not first_err:
                             first_err = last_err
-                        use_direct = False
+                        if exc.errno == 111 or "Connection refused" in str(exc):
+                            mux_state = "stopped"
+                            direct_failures += 1
+                        else:
+                            use_direct = False
                     except Exception as exc:
                         last_err = f"direct usbmuxd error: {type(exc).__name__}: {exc}"
                         direct_failures += 1
                     now_m = time.monotonic()
+                    probe = self._last_probe or {}
+                    if probe.get("normal_ios_only"):
+                        if normal_ios_seen_at == 0.0:
+                            normal_ios_seen_at = now_m
+                        if not warned_normal_ios:
+                            warned_normal_ios = True
+                            print(
+                                f"  [!] Detected normal iOS device on USB instead of installer ramdisk ({'; '.join(last_normal_ios)}).",
+                                flush=True,
+                            )
+                        if (now_m - normal_ios_seen_at) >= 6.0:
+                            raise RuntimeError(
+                                f"Device appears to be booted into normal iOS, not the A10 installer ramdisk "
+                                f"({'; '.join(last_normal_ios)}; port {YGR_PORT} closed). "
+                                "Stopped early instead of waiting 150s."
+                            )
+                    else:
+                        normal_ios_seen_at = 0.0
+                    if probe.get("ambiguous") and not warned_ambiguous:
+                        warned_ambiguous = True
+                        print(
+                            f"  [!] Ambiguous USB device(s) without installer serial ({'; '.join(last_ambiguous)}).",
+                            flush=True,
+                        )
+                    if probe.get("saw_refused") and not probe.get("normal_ios_only"):
+                        if refused_seen_at == 0.0:
+                            refused_seen_at = now_m
+                    else:
+                        refused_seen_at = 0.0
                     if not warned_replug and (now_m - connect_start) >= 18.0 and (
                         "sees no USB" in last_err or "socket missing" in last_err
                     ):
@@ -371,12 +490,22 @@ class YgrStreamClient:
                         and mux_usb_seen_at > 0.0
                         and (now_m - mux_usb_seen_at) >= 8.0
                     )
-                    need_recover = mux_state == "wedged" or stale_empty or (
+                    stale_refused = (
+                        mux_state == "ok"
+                        and refused_seen_at > 0.0
+                        and (now_m - refused_seen_at) >= 12.0
+                        and refused_nudges < 3
+                    )
+                    need_recover = mux_state == "wedged" or stale_empty or stale_refused or (
                         mux_state == "stopped" and mux_usb_seen_at > 0.0 and (now_m - mux_usb_seen_at) >= 4.0
                     )
-                    if sys.platform.startswith("linux") and need_recover and (now_m - last_nudge) >= 5.0:
+                    nudge_gap = 12.0 if stale_refused else 5.0
+                    if sys.platform.startswith("linux") and need_recover and (now_m - last_nudge) >= nudge_gap:
                         last_nudge = now_m
-                        rec_mode = "wedged" if stale_empty else mux_state
+                        if stale_refused:
+                            refused_nudges += 1
+                            refused_seen_at = now_m
+                        rec_mode = "wedged" if (stale_empty or stale_refused) else mux_state
                         if self._recover_linux_usbmuxd(rec_mode):
                             time.sleep(0.6)
                             use_direct = True
@@ -446,8 +575,10 @@ class YgrStreamClient:
             pids = self._linux_apple_usb_pids()
             pid_hint = f"; visible Apple USB PIDs={pids}" if pids else ""
             first_hint = f"; first error: {first_err}" if (first_err and first_err != last_err) else ""
+            amb_hint = f"; ambiguous devices={last_ambiguous}" if last_ambiguous else ""
+            norm_hint = f"; normal iOS devices={last_normal_ios}" if last_normal_ios else ""
             raise TimeoutError(
-                f"Timed out waiting for ygr_a10_installer USB stream (port {YGR_PORT}; last error: {last_err or 'no response'}{first_hint}{pid_hint})"
+                f"Timed out waiting for ygr_a10_installer USB stream (port {YGR_PORT}; last error: {last_err or 'no response'}{first_hint}{amb_hint}{norm_hint}{pid_hint})"
             )
         except Exception:
             self.close()

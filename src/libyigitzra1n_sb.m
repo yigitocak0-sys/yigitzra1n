@@ -1,4 +1,6 @@
 #import <Foundation/NSObject.h>
+#import <Foundation/NSArray.h>
+#import <Foundation/NSCharacterSet.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSValue.h>
@@ -10,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/sysctl.h>
+#include <time.h>
 #include <unistd.h>
 
 typedef struct { double width; double height; } YGSize;
@@ -21,11 +24,14 @@ static inline YGSize YGSizeMake(double w, double h) { YGSize s = {w, h}; return 
 static inline YGRect YGRectMake(double x, double y, double w, double h) { YGRect r = {{x, y}, {w, h}}; return r; }
 
 #define YG_SB_PREFS_PATH        "/var/mobile/Library/Preferences/com.yigitzra1n.sb.plist"
+#define YG_SIM_STATE_PATH       "/var/mobile/Library/Preferences/com.yigitzra1n.sim_state"
 #define YG_SB_LOG_PATH          "/tmp/yigitzra1n_sb_tweak.log"
 #define MG_PLIST_PATH           "/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist"
+#define SB_OVERRIDES_LIVE       "/private/var/mobile/Library/SpringBoard/statusBarOverrides"
 #define SB_OVERRIDES_DISABLED   "/usr/local/share/yigitzra1n/.statusbar_disabled"
 
 static double g_screen_w = 375.0;
+static int g_last_sim_state = -1;
 static NSString *(*g_orig_serviceDesc)(id, SEL) = NULL;
 static NSString *(*g_orig_secServiceDesc)(id, SEL) = NULL;
 
@@ -46,18 +52,134 @@ static void detect_hw_geometry(char *hw_out, size_t hw_cap) {
     }
 }
 
+static BOOL yg_is_placeholder_carrier(NSString *s) {
+    if (!s) return YES;
+    NSString *t = [[s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+    if (t.length == 0) return YES;
+    NSArray<NSString *> *bad = @[
+        @"no sim", @"sim yok", @"no service", @"servis yok",
+        @"searching", @"aranıyor", @"sos", @"sos only",
+        @"emergency", @"acil", @"no signal", @"sinyal yok",
+        @"insert sim", @"sim kart yok", @"invalid sim", @"yigitzra1n"
+    ];
+    for (NSString *b in bad) {
+        if ([t isEqualToString:b] || [t hasPrefix:@"searching"] || [t hasPrefix:@"aranıyor"]) return YES;
+    }
+    return NO;
+}
+
+static BOOL yg_sim_info_present(id simInfo, NSString *orig) {
+    if (simInfo) {
+        SEL simSel = sel_registerName("isSIMPresent");
+        if ([simInfo respondsToSelector:simSel]) {
+            BOOL p = ((BOOL (*)(id, SEL))objc_msgSend)(simInfo, simSel);
+            if (!p) return NO;
+            return YES;
+        }
+        SEL simSel2 = sel_registerName("SIMStatus");
+        if ([simInfo respondsToSelector:simSel2]) {
+            NSInteger st = ((NSInteger (*)(id, SEL))objc_msgSend)(simInfo, simSel2);
+            if (st == 0 || st == 1) return NO;
+            return YES;
+        }
+    }
+    return !yg_is_placeholder_carrier(orig);
+}
+
+static void yg_record_sim_state(BOOL present) {
+    int v = present ? 1 : 0;
+    if (g_last_sim_state == v) return;
+    g_last_sim_state = v;
+    NSString *s = present ? @"1\n" : @"0\n";
+    [s writeToFile:@YG_SIM_STATE_PATH atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    if (present) {
+        NSDictionary *prefs = [NSDictionary dictionaryWithContentsOfFile:@YG_SB_PREFS_PATH];
+        BOOL showReal = ([prefs isKindOfClass:[NSDictionary class]] && prefs[@"show_real_carrier"] != nil)
+            ? [prefs[@"show_real_carrier"] boolValue]
+            : NO;
+        if (showReal && access(SB_OVERRIDES_LIVE, F_OK) == 0) {
+            unlink(SB_OVERRIDES_LIVE);
+        }
+    }
+}
+
+static int yg_ct_sim_present_cached(void) {
+    static int cached = -1;
+    static time_t last_check = 0;
+    struct timespec ts = {0, 0};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    if (last_check != 0 && (ts.tv_sec - last_check) < 2) {
+        return cached;
+    }
+    last_check = ts.tv_sec;
+    static CFStringRef (*pSimStatus)(CFAllocatorRef) = NULL;
+    static BOOL tried = NO;
+    if (!tried) {
+        tried = YES;
+        void *ct = dlopen("/System/Library/Frameworks/CoreTelephony.framework/CoreTelephony", RTLD_LAZY);
+        if (ct) {
+            pSimStatus = (CFStringRef (*)(CFAllocatorRef))dlsym(ct, "CTSIMSupportGetSIMStatus");
+        }
+    }
+    if (!pSimStatus) {
+        cached = -1;
+        return cached;
+    }
+    CFStringRef stRef = pSimStatus(kCFAllocatorDefault);
+    if (!stRef) {
+        cached = -1;
+        return cached;
+    }
+    NSString *st = CFBridgingRelease(stRef);
+    if ([st isEqualToString:@"kCTSIMSupportSIMStatusNotInserted"] ||
+        [st rangeOfString:@"NotInserted" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+        cached = 0;
+    } else if ([st isEqualToString:@"kCTSIMSupportSIMStatusReady"] ||
+               [st isEqualToString:@"kCTSIMSupportSIMStatusInserted"] ||
+               [st isEqualToString:@"kCTSIMSupportSIMStatusPINLocked"] ||
+               [st isEqualToString:@"kCTSIMSupportSIMStatusPUKLocked"] ||
+               [st rangeOfString:@"Ready" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+               [st rangeOfString:@"Locked" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+               [st rangeOfString:@"Inserted" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+        cached = 1;
+    } else {
+        cached = -1;
+    }
+    return cached;
+}
+
+static NSString *yg_resolve_carrier(id self, NSString *orig) {
+    BOOL slotPresent = yg_sim_info_present(self, orig);
+    int ctPresent = yg_ct_sim_present_cached();
+    BOOL deviceHasSim = (ctPresent >= 0) ? (ctPresent == 1) : slotPresent;
+    yg_record_sim_state(deviceHasSim);
+
+    // Do not clobber empty secondary SIM slots (e.g. SIMTwoInfo) when a SIM is present in another slot.
+    if (deviceHasSim && !slotPresent) {
+        return orig;
+    }
+    if (!deviceHasSim) {
+        return @"yigitzra1n";
+    }
+    NSDictionary *prefs = [NSDictionary dictionaryWithContentsOfFile:@YG_SB_PREFS_PATH];
+    BOOL showReal = ([prefs isKindOfClass:[NSDictionary class]] && prefs[@"show_real_carrier"] != nil)
+        ? [prefs[@"show_real_carrier"] boolValue]
+        : NO;
+    if (showReal) {
+        if (access(SB_OVERRIDES_LIVE, F_OK) == 0) unlink(SB_OVERRIDES_LIVE);
+        return orig;
+    }
+    return @"yigitzra1n";
+}
+
 static NSString *yg_serviceDescription(id self, SEL _cmd) {
     NSString *orig = g_orig_serviceDesc ? g_orig_serviceDesc(self, _cmd) : nil;
-    if (access(SB_OVERRIDES_DISABLED, F_OK) == 0) return orig;
-    if (orig && orig.length > 0) return @"yigitzra1n";
-    return orig;
+    return yg_resolve_carrier(self, orig);
 }
 
 static NSString *yg_secServiceDescription(id self, SEL _cmd) {
     NSString *orig = g_orig_secServiceDesc ? g_orig_secServiceDesc(self, _cmd) : nil;
-    if (access(SB_OVERRIDES_DISABLED, F_OK) == 0) return orig;
-    if (orig && orig.length > 0) return @"yigitzra1n";
-    return orig;
+    return yg_resolve_carrier(self, orig);
 }
 
 static int yg_decode_adrp_ldr(const uint32_t *pc, uint64_t *out_addr, int *out_reg, int is_fp) {
@@ -648,7 +770,7 @@ static void yigitzra1n_sb_init(void) {
             }
         }
 
-        if (access(SB_OVERRIDES_DISABLED, F_OK) != 0) {
+        {
             dlopen("/System/Library/PrivateFrameworks/SystemStatus.framework/SystemStatus", RTLD_LAZY);
             Class simCls = objc_getClass("STTelephonyStatusDomainSIMInfo");
             if (simCls) {
@@ -662,7 +784,11 @@ static void yigitzra1n_sb_init(void) {
                     g_orig_secServiceDesc = (NSString *(*)(id, SEL))method_getImplementation(m2);
                     method_setImplementation(m2, (IMP)yg_secServiceDescription);
                 }
-                write_log("hooked STTelephonyStatusDomainSIMInfo -> yigitzra1n");
+                write_log("hooked STTelephonyStatusDomainSIMInfo (SIM-aware yigitzra1n)");
+            }
+            int initSim = yg_ct_sim_present_cached();
+            if (initSim >= 0) {
+                yg_record_sim_state(initSim == 1);
             }
         }
 

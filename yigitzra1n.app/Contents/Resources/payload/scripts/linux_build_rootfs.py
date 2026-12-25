@@ -471,6 +471,9 @@ def main() -> int:
         av_p = stage_r16 / f"System/Library/PrivateFrameworks/CMCapture.framework/{cam_model}/AVCaptureSession.plist"
         if av_p.is_file():
             subprocess.run([args.venv_py, str(root_dir / "scripts/patch_cmcapture_plist.py"), str(av_p)], check=True)
+        cs_p = stage_r16 / f"System/Library/PrivateFrameworks/CMCapture.framework/{cam_model}/CameraSetup.plist"
+        if cs_p.is_file():
+            subprocess.run([args.venv_py, str(root_dir / "scripts/patch_cmcapture_plist.py"), str(cs_p)], check=True)
 
     tun_dir = stage_r16 / "Library/Audio/Tunings/N71"
     if tun_dir.is_dir():
@@ -510,16 +513,20 @@ def main() -> int:
     mnt_ip8 = work / "mnt_ip8"
 
     ip8_prefixes = (
-        *(f"Applications/{a}/" for a in ("MobilePhone.app", "FTMInternal-4.app", "Passbook.app", "Calculator.app", "Compass.app", "Health.app", "MobileNotes.app")),
+        *(f"Applications/{a}/" for a in ("MobilePhone.app", "FTMInternal-4.app", "Passbook.app", "Calculator.app", "Compass.app", "Health.app", "MobileNotes.app", "CarPlaySettings.app", "CarPlaySplashScreen.app", "CarPlayWallpaper.app")),
         *(f"private/var/staged_system_apps/{a}/" for a in ("MobilePhone.app", "FTMInternal-4.app", "Passbook.app", "Calculator.app", "Compass.app", "Health.app", "MobileNotes.app")),
         "System/Library/CoreServices/AegirProxyApp.app",
+        "System/Library/CoreServices/CarPlay.app",
+        "System/Library/CoreServices/CarPlayTemplateUIHost.app",
         "System/Library/PrivateFrameworks/NanoUniverse.framework/",
         "System/Library/PrivateFrameworks/ClockKitUI.framework/",
         "System/Library/PreinstalledAssetsV2/RequiredByOs/com_apple_MobileAsset_VoiceTriggerAssets",
         "System/Library/PreinstalledAssetsV2/RequiredByOs/com_apple_MobileAsset_VoiceTriggerHSAssets",
+        "private/var/MobileAsset/PreinstalledAssetsV2/InstallWithOs/com_apple_MobileAsset_CarExperienceAssets",
         "System/Library/PreferenceBundles/CompassSettings.bundle",
         "System/Library/PreferenceBundles/MobilePhoneSettings.bundle",
         "System/Library/PreferenceBundles/HealthSettings.bundle",
+        "System/Library/PreferenceBundles/CarKitSettings.bundle",
         "Library/Wallpaper/Collections/iOS_16~iphone.wallpaperCollection",
         "Library/Wallpaper/Collections/Clownfish~iphone.wallpaperCollection",
         "Library/Wallpaper/Collections/Stripe.wallpaperCollection/Wallpapers",
@@ -531,6 +538,8 @@ def main() -> int:
     ip8_exact = {
         "usr/sbin/fairplayd.H2",
         "System/Library/LaunchDaemons/com.apple.fairplayd.H2.plist",
+        "System/Library/LaunchDaemons/com.apple.CarPlayApp.plist",
+        "System/Library/LaunchDaemons/com.apple.carkitd.plist",
         "System/Library/CoreServices/SpringBoard.app/Assets.car",
         "System/Library/PrivateFrameworks/SpringBoardHome.framework/Assets.car",
         "System/Library/PrivateFrameworks/ControlCenterServices.framework/ModuleAllowedList.plist",
@@ -600,7 +609,7 @@ def main() -> int:
                 ip8_app_img.run("extractall", f"/Applications/{app_name}", str(app_dst), check=True)
         ip8_app_dmg.unlink(missing_ok=True)
 
-    for app in ("MobilePhone.app", "FTMInternal-4.app", "Passbook.app", "Calculator.app", "Compass.app", "Health.app", "MobileNotes.app"):
+    for app in ("MobilePhone.app", "FTMInternal-4.app", "Passbook.app", "Calculator.app", "Compass.app", "Health.app", "MobileNotes.app", "CarPlaySettings.app", "CarPlaySplashScreen.app", "CarPlayWallpaper.app"):
         for app_dir in (mnt_ip8 / "Applications", mnt_ip8 / "private/var/staged_system_apps", mnt_ip8_app / "Applications"):
             cand = app_dir / app
             if cand.is_dir():
@@ -611,6 +620,11 @@ def main() -> int:
 
     for rel, ovr in (
         ("System/Library/CoreServices/AegirProxyApp.app", True),
+        ("System/Library/CoreServices/CarPlay.app", True),
+        ("System/Library/CoreServices/CarPlayTemplateUIHost.app", True),
+        ("System/Library/LaunchDaemons/com.apple.CarPlayApp.plist", True),
+        ("System/Library/LaunchDaemons/com.apple.carkitd.plist", True),
+        ("private/var/MobileAsset/PreinstalledAssetsV2/InstallWithOs/com_apple_MobileAsset_CarExperienceAssets", True),
         ("System/Library/PrivateFrameworks/NanoUniverse.framework", True),
         ("System/Library/PrivateFrameworks/ClockKitUI.framework", True),
         ("System/Library/PreinstalledAssetsV2/RequiredByOs/com_apple_MobileAsset_VoiceTriggerAssets", True),
@@ -622,6 +636,7 @@ def main() -> int:
         ("System/Library/PreferenceBundles/CompassSettings.bundle", True),
         ("System/Library/PreferenceBundles/MobilePhoneSettings.bundle", True),
         ("System/Library/PreferenceBundles/HealthSettings.bundle", True),
+        ("System/Library/PreferenceBundles/CarKitSettings.bundle", True),
         ("System/Library/PrivateFrameworks/TextInputUI.framework/Assets.car", True),
         ("System/Library/PrivateFrameworks/TextInputUI.framework/KBLayouts_iPhone.dat", True),
         ("System/Library/PrivateFrameworks/UIKitCore.framework/Artwork.bundle/Assets.car", True),
@@ -1015,7 +1030,7 @@ def main() -> int:
     }
     daemons["/System/Library/LaunchDaemons/com.apple.sn2400charger.plist"] = {
         "Label": "com.apple.sn2400charger",
-        "ProgramArguments": ["/usr/local/libexec/sn2400_charger_daemon", "1500"],
+        "ProgramArguments": ["/usr/local/libexec/sn2400_charger_daemon", "--aop-clock-only", "--allow-deep-sleep"],
         "RunAtLoad": True,
         "KeepAlive": True,
         "UserName": "root",

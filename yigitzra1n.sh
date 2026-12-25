@@ -1057,10 +1057,15 @@ prompt_dfu() {
     fi
     local in_recovery=0
     if [[ "$cur_mode" == "Recovery" ]]; then
-      in_recovery=1
       "$irec" -c "setenv auto-boot true" >/dev/null 2>&1 || true
       "$irec" -c "saveenv" >/dev/null 2>&1 || true
-      echo "  [+] Recovery mode detected (auto-reboot trigger armed at 2s if you use Guided DFU)."
+      if [[ "$is_a10" -eq 1 ]]; then
+        in_recovery=0
+        echo "  [+] Recovery mode detected (auto-boot=true saved; no auto-reboot on A10 — enter DFU directly from Recovery)."
+      else
+        in_recovery=1
+        echo "  [+] Recovery mode detected (auto-reboot trigger armed at 2s if you use Guided DFU)."
+      fi
     else
       echo "  [*] Device state: ${cur_mode:-waiting for USB} (Recovery mode is NOT required)."
     fi
@@ -1143,9 +1148,13 @@ finally:
       cur_mode="$(get_irec_mode)"
     fi
     if [[ "$cur_mode" == "Recovery" ]]; then
-      in_recovery=1
       "$irec" -c "setenv auto-boot true" >/dev/null 2>&1 || true
       "$irec" -c "saveenv" >/dev/null 2>&1 || true
+      if [[ "$is_a10" -eq 1 ]]; then
+        in_recovery=0
+      else
+        in_recovery=1
+      fi
     else
       in_recovery=0
     fi
@@ -1304,7 +1313,7 @@ cmd_prepare() {
   )
   [[ "$SKIP_SSV" -eq 1 ]] && kpf_args+=(--skip-ssv)
   telemetry_run_py "03_build_kernel.py" "${kpf_args[@]}"
-  printf 'n71_v6_cs42_vcall24\n' > "$BUILD_DIR/.kernel_rev"
+  printf 'n71_v7_s2r_display_sn2400\n' > "$BUILD_DIR/.kernel_rev"
 
   telemetry_run_py "04_build_dtree.py" \
     --ipsw-1588 "$ipsw_1588" \
@@ -1318,7 +1327,7 @@ cmd_prepare() {
     --board n71ap \
     --out "$BUILD_DIR/DeviceTree.n71ap.im4p" \
     --out-ramdisk "$BUILD_DIR/DeviceTree.n71ap_ramdisk.im4p"
-  printf 'n71_j71_v3_d2255\n' > "$BUILD_DIR/.n71ap_dt_rev"
+  printf 'n71_j71_v4_s2r_display_sn2400\n' > "$BUILD_DIR/.n71ap_dt_rev"
 
   TELEMETRY_STEP="PREPARE_6_RAMDISK"
   echo ">>> [yigitzra1n 6/7] Building Restore & SSH RamDisks..."
@@ -1379,7 +1388,7 @@ ensure_patched_engine() {
 
 ensure_patched_kernel() {
   local rev_file="$BUILD_DIR/.kernel_rev"
-  local want_rev="n71_v6_cs42_vcall24"
+  local want_rev="n71_v7_s2r_display_sn2400"
   local cur_rev=""
   [[ -f "$rev_file" ]] && cur_rev="$(tr -d '[:space:]' < "$rev_file" 2>/dev/null || true)"
   local kc_path="$BUILD_DIR/kernelcache.release.n71.im4p"
@@ -1388,7 +1397,7 @@ ensure_patched_kernel() {
     f15="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$IPSW_6S_1588_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
     f16="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$IPSW_IPAD5_16716_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
     if [[ -n "$f15" && -n "$f16" ]]; then
-      echo "[*] Updating patched kernelcache (CS42L71 3.5mm headphone audio fix)..."
+      echo "[*] Updating patched kernelcache (S2R deep sleep + Display/Touch + native SN2400)..."
       local kpf_args=(
         --ipsw-1588 "$f15"
         --ipsw-ipad5 "$f16"
@@ -1412,9 +1421,10 @@ ensure_patched_kernel() {
 
 ensure_n71ap_devicetree() {
   local rev_file="$BUILD_DIR/.n71ap_dt_rev"
+  local want_rev="n71_j71_v4_s2r_display_sn2400"
   local cur_rev=""
   [[ -f "$rev_file" ]] && cur_rev="$(tr -d '[:space:]' < "$rev_file" 2>/dev/null || true)"
-  if [[ ! -f "$BUILD_DIR/DeviceTree.n71map.im4p" || ! -f "$BUILD_DIR/DeviceTree.n71ap.im4p" ]]; then
+  if [[ ! -f "$BUILD_DIR/DeviceTree.n71map.im4p" || ! -f "$BUILD_DIR/DeviceTree.n71ap.im4p" || "$cur_rev" != "$want_rev" ]]; then
     local f15 f16
     f15="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$IPSW_6S_1588_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
     f16="$(find -L "$IPSW_DIR" -maxdepth 2 -type f -name "$IPSW_IPAD5_16716_GLOB" ! -name "*.part" 2>/dev/null | head -n 1 || true)"
@@ -1432,7 +1442,7 @@ ensure_n71ap_devicetree() {
         --board n71ap \
         --out "$BUILD_DIR/DeviceTree.n71ap.im4p" \
         --out-ramdisk "$BUILD_DIR/DeviceTree.n71ap_ramdisk.im4p"
-      printf 'n71_j71_v3_d2255\n' > "$rev_file"
+      printf '%s\n' "$want_rev" > "$rev_file"
     fi
   fi
   local b d
@@ -1652,6 +1662,7 @@ cmd_install() {
     local restore_blk_flag="--load-pteblock"
     [[ "$(basename "$boot_blk" | tr '[:upper:]' '[:lower:]')" == *shcblock* ]] && restore_blk_flag="--load-shcblock"
 
+    local auto_pongo_retry_used=0
     while true; do
       prompt_dfu "STEP 2/3 — Write Hybrid iOS 16.7.16 to NAND (DFU #2)"
       echo "[*] Entering pwnDFU..."
@@ -1717,11 +1728,48 @@ PY
       fi
       local step2_err=""
       step2_err="$(collect_engine_failure_detail)"
+      local recon_probe=""
+      local recon_mode=""
+      local recon_srtg=""
+      if [[ "${step2_err:-}" == *"did not reconnect"* || ( "${step2_err:-}" == *"131590"* && "${step2_err:-}" == *"reconnect"* ) || "${step2_err:-}" == *"Sending Pongo data"* ]]; then
+        local irec_p=""
+        irec_p="$(find_irecovery_bin 2>/dev/null || command -v irecovery || true)"
+        if [[ -n "$irec_p" && -x "$irec_p" ]]; then
+          echo "[*] Waiting up to 12s for late USB reconnect after Pongo transfer..." >&2
+          local wait_i=0
+          local q_out=""
+          for wait_i in $(seq 1 12); do
+            q_out="$("$irec_p" -q 2>/dev/null || true)"
+            if [[ -n "$q_out" ]] && echo "$q_out" | grep -qE "^MODE: (Recovery|DFU)"; then
+              recon_mode="$(echo "$q_out" | awk -F': ' '/^MODE:/ {print $2; exit}' | tr -d '\r')"
+              recon_srtg="$(echo "$q_out" | awk -F': ' '/^SRTG:/ {print $2; exit}' | tr -d '\r')"
+              recon_probe="mode=${recon_mode:-?} srtg=${recon_srtg:-?} after=${wait_i}s"
+              echo "[+] Device re-enumerated (${recon_probe})." >&2
+              break
+            fi
+            sleep 1
+          done
+          if [[ -z "$recon_probe" ]]; then
+            recon_probe="mode=none after=12s"
+            echo "[!] Device did not re-enumerate within 12s." >&2
+          fi
+          step2_err="${step2_err} [recon=${recon_probe}]"
+        fi
+      fi
       telemetry_send "install_fail" "install" "STEP2_RESTORE" "yigitzra1n.sh" "$LINENO" 1 "nand_restore_attempt_fail" "${step2_err:-Hybrid NAND restore failed}" 1
       echo "[!] STEP 2/3 (NAND restore) failed." >&2
+      if [[ "$recon_mode" == "DFU" && "$recon_srtg" == *"iBoot-2234"* && "$auto_pongo_retry_used" -eq 0 ]]; then
+        auto_pongo_retry_used=1
+        echo "[*] Clean SecureROM DFU detected after late reconnect — automatically retrying STEP 2/3 once..." >&2
+        sleep 1.5
+        continue
+      fi
       if [[ "${step2_err:-}" == *"Pongo"* || "${step2_err:-}" == *"reconnect"* || "${step2_err:-}" == *"ASR"* || "${step2_err:-}" == *"STAGE_"* || "${step2_err:-}" == *"rc=245"* || "${step2_err:-}" == *"SOFTDFU"* || "${step2_err:-}" == *"131590"* ]]; then
         echo "    Hint: Use a direct USB-A to Lightning cable (avoid USB-C cables, hubs, VMs, and running Linux from an external USB SSD)." >&2
         echo "    If stuck on 'Sending Pongo data', replug Lightning for ~1s. On reset/soft-DFU/rc=245 errors, hold Power+Home for 10s into clean DFU (or try another PC)." >&2
+        if [[ "$recon_mode" == "Recovery" ]]; then
+          echo "    Device is currently in Recovery mode after delay — hold Power+Home for 10s to return to clean DFU before retrying." >&2
+        fi
       fi
       printf "    Retry STEP 2/3? [Y/n]: "
       read -r retry_ans
@@ -2550,7 +2598,7 @@ cmd_doctor() {
 cmd_export_block() {
   TELEMETRY_STEP="EXPORT_BLOCK"
   local target="${OUT_PATH:-$POS_ARG}"
-  python3 "$ROOT_DIR/scripts/shc_block.py" export \
+  VENV_PY="$(command -v python3)" telemetry_run_py "shc_block.py" export \
     --engine-dir "$ENGINE_DIR" \
     --caller-pwd "$CALLER_PWD" \
     --block "$BLOCK_PATH" \
@@ -2571,7 +2619,7 @@ cmd_panic_check() {
   local p_port=0
   if [[ "$PORT_EXPLICIT" -eq 1 ]]; then p_port="$DEVICE_PORT"; fi
   local dest="${OUT_PATH:-$POS_ARG}"
-  python3 "$ROOT_DIR/scripts/panic_tools.py" check \
+  VENV_PY="$(command -v python3)" telemetry_run_py "panic_tools.py" check \
     --caller-pwd "$CALLER_PWD" \
     --out "$dest" \
     --host "$DEVICE_HOST" \
@@ -2856,7 +2904,7 @@ cmd_patch() {
       )
       [[ "$SKIP_SSV" -eq 1 ]] && kpf_args+=(--skip-ssv)
       telemetry_run_py "03_build_kernel.py" "${kpf_args[@]}"
-      printf 'n71_v6_cs42_vcall24\n' > "$BUILD_DIR/.kernel_rev"
+      printf 'n71_v7_s2r_display_sn2400\n' > "$BUILD_DIR/.kernel_rev"
 
       telemetry_run_py "04_build_dtree.py" \
         --ipsw-1588 "$ipsw_1588" \
@@ -2871,7 +2919,7 @@ cmd_patch() {
         --board n71ap \
         --out "$BUILD_DIR/DeviceTree.n71ap.im4p" \
         --out-ramdisk "$BUILD_DIR/DeviceTree.n71ap_ramdisk.im4p"
-      printf 'n71_j71_v3_d2255\n' > "$BUILD_DIR/.n71ap_dt_rev"
+      printf 'n71_j71_v4_s2r_display_sn2400\n' > "$BUILD_DIR/.n71ap_dt_rev"
 
       if [[ -d "$BUILD_DIR/hybrid_ipsw" ]]; then
         cp -f "$BUILD_DIR/kernelcache.release.n71.im4p" "$BUILD_DIR/hybrid_ipsw/kernelcache.release.n71"

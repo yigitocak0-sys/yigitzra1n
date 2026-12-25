@@ -229,7 +229,9 @@ static NSString *prepareWorkspaceAndInstall(void) {
                                                   backing:NSBackingStoreBuffered
                                                     defer:NO];
     win.title = @"yigitzra1n";
-    win.minSize = NSMakeSize(760, 540);
+    win.minSize = NSMakeSize(920, 640);
+    win.maxSize = NSMakeSize(1240, 860);
+    win.collectionBehavior = NSWindowCollectionBehaviorFullScreenNone;
     win.backgroundColor = [NSColor colorWithRed:0.12 green:0.12 blue:0.13 alpha:1.0];
     win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     [win center];

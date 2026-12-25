@@ -8,6 +8,7 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -169,10 +170,28 @@ static int rm_rf(const char *path) {
     return (rmdir(path) == 0) ? 0 : -errno;
 }
 
+static void log_diag(const char *fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (n <= 0) return;
+    if ((size_t)n >= sizeof(buf)) n = (int)(sizeof(buf) - 1);
+    (void)fwrite(buf, 1, (size_t)n, stderr);
+    fflush(stderr);
+    int cfd = open("/dev/console", O_WRONLY | O_NOCTTY);
+    if (cfd >= 0) {
+        (void)write(cfd, buf, (size_t)n);
+        close(cfd);
+    }
+}
+
 static void *dlopen_any(const char *const *paths) {
     for (size_t i = 0; paths[i]; i++) {
         void *h = dlopen(paths[i], RTLD_NOW);
         if (h) return h;
+        log_diag("[ygr_a10_installer] dlopen(%s) failed: %s\n", paths[i], dlerror() ? dlerror() : "unknown");
     }
     return NULL;
 }
@@ -464,12 +483,12 @@ static int config_usb_network_interfaces(void) {
     return ext_ready;
 }
 
-static int init_usb_mux(void) {
+static int init_usb_mux(int quiet_retries) {
     void *cf = get_cf_handle();
     void *io = get_io_handle();
     if (!cf || !io) {
-        fprintf(stderr, "[ygr_a10_installer] FATAL: dlopen CF/IOKit failed (cf=%p io=%p)\n", cf, io);
-        return -1;
+        log_diag("[ygr_a10_installer] ERROR: dlopen CF/IOKit failed (cf=%p io=%p)\n", cf, io);
+        return -2;
     }
 
     typedef CFStringRef (*fn_CFStr)(CFTypeRef, const char *, uint32_t);
@@ -486,44 +505,57 @@ static int init_usb_mux(void) {
     fn_DescSer pSer = (fn_DescSer)dlsym(io, "IOUSBDeviceDescriptionSetSerialString");
     fn_CtrlSet pSet = (fn_CtrlSet)dlsym(io, "IOUSBDeviceControllerSetDescription");
     if (!pCFStr || !pCreate || !pDesc || !pSet) {
-        fprintf(stderr, "[ygr_a10_installer] FATAL: missing IOUSBDeviceController symbols\n");
-        return -1;
+        log_diag("[ygr_a10_installer] ERROR: missing IOUSBDeviceController symbols (cfStr=%p create=%p desc=%p set=%p)\n",
+                 (void *)pCFStr, (void *)pCreate, (void *)pDesc, (void *)pSet);
+        return -2;
     }
 
     IOUSBDeviceControllerRef ctrl = NULL;
-    for (int i = 0; i < 40 && !ctrl; i++) {
-        if (pCreate(NULL, &ctrl) == 0 && ctrl) break;
+    kern_return_t last_create_kr = -1;
+    int max_wait = quiet_retries ? 8 : 40;
+    for (int i = 0; i < max_wait && !ctrl; i++) {
+        last_create_kr = pCreate(NULL, &ctrl);
+        if (last_create_kr == 0 && ctrl) break;
+        ctrl = NULL;
+        if (!quiet_retries && (i == 0 || i == 10 || i == 25)) {
+            log_diag("[ygr_a10_installer] waiting for IOUSBDeviceControllerCreate (try %d/%d kr=0x%x)\n",
+                     i + 1, max_wait, last_create_kr);
+        }
         usleep(250000);
     }
     if (!ctrl) {
-        fprintf(stderr, "[ygr_a10_installer] FATAL: IOUSBDeviceControllerCreate failed\n");
+        log_diag("[ygr_a10_installer] ERROR: IOUSBDeviceControllerCreate failed after %d tries (last kr=0x%x)\n",
+                 max_wait, last_create_kr);
         return -1;
     }
-    const char *chosen_mode = "standardMuxOnly";
-    CFStringRef mux = pCFStr(NULL, "standardMuxOnly", 0x08000100u);
-    IOUSBDeviceDescriptionRef d = mux ? pDesc(NULL, mux) : NULL;
-    if (pCFRel && mux) pCFRel(mux);
-    if (!d) {
-        chosen_mode = "standardRestore";
-        CFStringRef rst = pCFStr(NULL, "standardRestore", 0x08000100u);
-        d = rst ? pDesc(NULL, rst) : NULL;
-        if (pCFRel && rst) pCFRel(rst);
-    }
-    kern_return_t kr = -1;
-    if (d) {
+
+    const char *modes[2] = { "standardMuxOnly", "standardRestore" };
+    kern_return_t last_set_kr = -1;
+    for (int m = 0; m < 2; m++) {
+        const char *chosen_mode = modes[m];
+        CFStringRef mode_cf = pCFStr(NULL, chosen_mode, 0x08000100u);
+        IOUSBDeviceDescriptionRef d = mode_cf ? pDesc(NULL, mode_cf) : NULL;
+        if (pCFRel && mode_cf) pCFRel(mode_cf);
+        if (!d) {
+            log_diag("[ygr_a10_installer] USB description %s returned NULL\n", chosen_mode);
+            continue;
+        }
         if (pSer) {
             CFStringRef s = pCFStr(NULL, "yigitzra1n_A10_INSTALLER", 0x08000100u);
             if (s) { pSer(d, s); if (pCFRel) pCFRel(s); }
         }
-        kr = pSet(ctrl, d);
+        last_set_kr = pSet(ctrl, d);
         if (pCFRel) pCFRel(d);
+        if (last_set_kr == 0) {
+            log_diag("[ygr_a10_installer] USB %s initialized cleanly\n", chosen_mode);
+            return 0;
+        }
+        log_diag("[ygr_a10_installer] IOUSBDeviceControllerSetDescription(%s) failed kr=0x%x\n",
+                 chosen_mode, last_set_kr);
     }
-    if (kr != 0) {
-        fprintf(stderr, "[ygr_a10_installer] FATAL: IOUSBDeviceControllerSetDescription kr=0x%x\n", kr);
-        return -1;
-    }
-    fprintf(stderr, "[ygr_a10_installer] USB %s initialized cleanly\n", chosen_mode);
-    return 0;
+    if (pCFRel) pCFRel(ctrl);
+    log_diag("[ygr_a10_installer] ERROR: all USB mux modes failed (last kr=0x%x)\n", last_set_kr);
+    return -1;
 }
 
 static int run_execv_capture(char *const argv[], char *out, size_t out_cap) {
@@ -1097,9 +1129,12 @@ static void handle_client(int cfd) {
     }
 }
 
-static int open_listen_v4(uint16_t port) {
+static int open_listen_v4(uint16_t port, int *out_err) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return -1;
+    if (fd < 0) {
+        if (out_err) *out_err = errno;
+        return -1;
+    }
     fcntl(fd, F_SETFD, FD_CLOEXEC);
     int one = 1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
@@ -1110,15 +1145,20 @@ static int open_listen_v4(uint16_t port) {
     sin.sin_port = htons(port);
     sin.sin_addr.s_addr = htonl(INADDR_ANY);
     if (bind(fd, (struct sockaddr *)&sin, sizeof(sin)) != 0 || listen(fd, 8) != 0) {
+        if (out_err) *out_err = errno;
         close(fd);
         return -1;
     }
+    if (out_err) *out_err = 0;
     return fd;
 }
 
-static int open_listen_v6(uint16_t port) {
+static int open_listen_v6(uint16_t port, int *out_err) {
     int fd = socket(AF_INET6, SOCK_STREAM, 0);
-    if (fd < 0) return -1;
+    if (fd < 0) {
+        if (out_err) *out_err = errno;
+        return -1;
+    }
     fcntl(fd, F_SETFD, FD_CLOEXEC);
     int one = 1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
@@ -1130,9 +1170,11 @@ static int open_listen_v6(uint16_t port) {
     sin6.sin6_port = htons(port);
     sin6.sin6_addr = in6addr_any;
     if (bind(fd, (struct sockaddr *)&sin6, sizeof(sin6)) != 0 || listen(fd, 8) != 0) {
+        if (out_err) *out_err = errno;
         close(fd);
         return -1;
     }
+    if (out_err) *out_err = 0;
     return fd;
 }
 
@@ -1184,43 +1226,57 @@ int main(int argc, char **argv) {
     disable_iowatchdog();
     (void)bring_up_ifname("lo0", 1);
 
-    for (int i = 0; i < 120 && access("/dev/disk1s1", F_OK) != 0 && access("/dev/disk0s1s1", F_OK) != 0; i++) {
-        sleep(1);
+    int usb_ready = 0;
+    int mux_rc = -1;
+    for (int mt = 0; mt < 3; mt++) {
+        mux_rc = init_usb_mux(mt > 0);
+        if (mux_rc == 0) {
+            usb_ready = 1;
+            break;
+        }
+        if (mux_rc == -2) break;
+        log_diag("[ygr_a10_installer] USB mux init attempt %d/3 failed (rc=%d); retrying\n", mt + 1, mux_rc);
+        usleep(500000);
     }
 
     int sfd4 = -1, sfd6 = -1;
     int lfd4 = -1, lfd6 = -1;
+    int err4 = 0, err6 = 0, lerr4 = 0, lerr6 = 0;
     for (int tries = 0; tries < 20; tries++) {
-        if (sfd4 < 0) sfd4 = open_listen_v4(YGR_PORT);
-        if (sfd6 < 0) sfd6 = open_listen_v6(YGR_PORT);
-        if (lfd4 < 0) lfd4 = open_listen_v4(YGR_LOCKDOWN_PORT);
-        if (lfd6 < 0) lfd6 = open_listen_v6(YGR_LOCKDOWN_PORT);
+        if (sfd4 < 0) sfd4 = open_listen_v4(YGR_PORT, &err4);
+        if (sfd6 < 0) sfd6 = open_listen_v6(YGR_PORT, &err6);
+        if (lfd4 < 0) lfd4 = open_listen_v4(YGR_LOCKDOWN_PORT, &lerr4);
+        if (lfd6 < 0) lfd6 = open_listen_v6(YGR_LOCKDOWN_PORT, &lerr6);
         if ((sfd4 >= 0 || sfd6 >= 0) && (lfd4 >= 0 || lfd6 >= 0)) break;
+        if (tries == 0 && sfd4 < 0 && sfd6 < 0) {
+            log_diag("[ygr_a10_installer] port %d bind retry (v4=%d:%s v6=%d:%s)\n",
+                     YGR_PORT, err4, strerror(err4), err6, strerror(err6));
+        }
         usleep(250000);
     }
     if (sfd4 < 0 && sfd6 < 0) {
-        fprintf(stderr, "[ygr_a10_installer] FATAL: failed to bind port %d\n", YGR_PORT);
+        log_diag("[ygr_a10_installer] FATAL: failed to bind port %d (v4=%d:%s v6=%d:%s)\n",
+                 YGR_PORT, err4, strerror(err4), err6, strerror(err6));
         sleep(2);
         return 2;
     }
-
-    if (init_usb_mux() != 0) {
-        fprintf(stderr, "[ygr_a10_installer] USB mux init failed; exiting so launchd retries\n");
-        if (sfd4 >= 0) close(sfd4);
-        if (sfd6 >= 0) close(sfd6);
-        if (lfd4 >= 0) close(lfd4);
-        if (lfd6 >= 0) close(lfd6);
-        sleep(2);
-        return 10;
+    if (lfd4 < 0 && lfd6 < 0) {
+        log_diag("[ygr_a10_installer] WARN: failed to bind preflight port %d (v4=%d:%s v6=%d:%s)\n",
+                 YGR_LOCKDOWN_PORT, lerr4, strerror(lerr4), lerr6, strerror(lerr6));
     }
 
-    for (int nw = 0; nw < 12; nw++) {
-        if (config_usb_network_interfaces() > 0) break;
-        usleep(200000);
+    if (!usb_ready) {
+        log_diag("[ygr_a10_installer] WARN: USB mux not ready yet (last rc=%d); continuing to listen on :%d and retry in loop\n",
+                 mux_rc, YGR_PORT);
+    } else {
+        for (int nw = 0; nw < 12; nw++) {
+            if (config_usb_network_interfaces() > 0) break;
+            usleep(200000);
+        }
     }
 
-    fprintf(stderr, "[ygr_a10_installer] YGR1 native USB installer listening on :%d (v4=%d v6=%d) + preflight :%d (v4=%d v6=%d)\n",
-            YGR_PORT, sfd4 >= 0, sfd6 >= 0, YGR_LOCKDOWN_PORT, lfd4 >= 0, lfd6 >= 0);
+    log_diag("[ygr_a10_installer] YGR1 native USB installer listening on :%d (v4=%d v6=%d) + preflight :%d (v4=%d v6=%d) usb_ready=%d\n",
+             YGR_PORT, sfd4 >= 0, sfd6 >= 0, YGR_LOCKDOWN_PORT, lfd4 >= 0, lfd6 >= 0, usb_ready);
     struct pollfd pfds[4];
     int is_lockdown[4];
     int nfds = 0;
@@ -1230,6 +1286,7 @@ int main(int argc, char **argv) {
     if (lfd6 >= 0) { pfds[nfds].fd = lfd6; pfds[nfds].events = POLLIN; is_lockdown[nfds] = 1; nfds++; }
 
     int accepted_ygr = 0;
+    int mux_bg_retries = 0;
     for (;;) {
         int pr = poll(pfds, nfds, accepted_ygr ? 5000 : 1000);
         if (pr < 0) {
@@ -1238,7 +1295,16 @@ int main(int argc, char **argv) {
             continue;
         }
         if (pr == 0) {
-            if (!accepted_ygr) {
+            if (!usb_ready) {
+                mux_bg_retries++;
+                if (init_usb_mux(1) == 0) {
+                    usb_ready = 1;
+                    log_diag("[ygr_a10_installer] USB mux recovered on background retry %d\n", mux_bg_retries);
+                    (void)config_usb_network_interfaces();
+                } else if (mux_bg_retries % 10 == 0) {
+                    log_diag("[ygr_a10_installer] still waiting for USB mux (bg retry %d)\n", mux_bg_retries);
+                }
+            } else if (!accepted_ygr) {
                 (void)config_usb_network_interfaces();
             }
             continue;

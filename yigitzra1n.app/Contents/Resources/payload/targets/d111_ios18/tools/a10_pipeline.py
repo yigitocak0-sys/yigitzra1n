@@ -26,6 +26,11 @@ SRC_INST = os.path.join(TARGET_DIR, "src", "installer")
 SRC_SPLIT = os.path.join(TARGET_DIR, "src", "apfs_split")
 HOST_BIN = os.path.join(V5_ROOT, "tools", "host_bin")
 
+def _run_checked_capture(cmd: list[str], env: dict[str, str] | None = None) -> None:
+    r = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise subprocess.CalledProcessError(r.returncode, cmd, output=r.stdout, stderr=r.stderr)
+
 def find_host_bin(name: str) -> str:
     return a10_host.find_host_bin(name)
 
@@ -204,24 +209,22 @@ def cmd_doctor(board: str = "d111ap") -> int:
                     _t.sleep(0.3)
         print(f"  [{'OK' if has_mux else 'WARN':7s}] {'usbmuxd':22s} -> {'/var/run/usbmuxd' if has_mux else 'not running (sudo systemctl start usbmuxd)'}")
         udev_p = "/etc/udev/rules.d/70-yigitzra1n.rules"
-        has_udev = os.path.isfile(udev_p) and ("yigitzra1n-udev-v4" in open(udev_p, errors="ignore").read())
+        has_udev = os.path.isfile(udev_p) and ("yigitzra1n-udev-v5" in open(udev_p, errors="ignore").read())
         if not has_udev and sys.stdin.isatty() and os.geteuid() != 0:
             print("  [WARN   ] udev 70-yigitzra1n     -> missing or outdated (required for non-root DFU/PongoOS)")
             ans = input("  [?] Install udev rules now with sudo? [Y/n]: ").strip().lower()
             if ans in ("", "y", "yes"):
                 ub = ', RUN+="/bin/sh -c \'echo -n %k > /sys/bus/usb/drivers/apple-mfi-fastcharge/unbind 2>/dev/null || true\'"'
-                mux_fix = (
-                    'ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="05ac", ATTR{idProduct}=="12a8", '
-                    'ATTR{serial}=="yigitzra1n_*", MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0", ENV{GVFS_IGNORE}="1"\n'
-                )
+                mux_env = 'MODE="0666", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{MTP_NO_PROBE}="1", ENV{ID_GPHOTO2}="0", ENV{GVFS_IGNORE}="1"'
                 rule_txt = (
-                    "# yigitzra1n-udev-v4\n"
-                    f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="1222", MODE="0666", TAG+="uaccess", ENV{{ID_MM_DEVICE_IGNORE}}="1", ENV{{MTP_NO_PROBE}}="1", ENV{{ID_GPHOTO2}}="0"{ub}\n'
-                    f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="1227", MODE="0666", TAG+="uaccess", ENV{{ID_MM_DEVICE_IGNORE}}="1", ENV{{MTP_NO_PROBE}}="1", ENV{{ID_GPHOTO2}}="0"{ub}\n'
-                    f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="128[0-3]", MODE="0666", TAG+="uaccess", ENV{{ID_MM_DEVICE_IGNORE}}="1", ENV{{MTP_NO_PROBE}}="1", ENV{{ID_GPHOTO2}}="0"{ub}\n'
-                    f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="1338", MODE="0666", TAG+="uaccess", ENV{{ID_MM_DEVICE_IGNORE}}="1", ENV{{MTP_NO_PROBE}}="1", ENV{{ID_GPHOTO2}}="0"{ub}\n'
-                    f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="4141", MODE="0666", TAG+="uaccess", ENV{{ID_MM_DEVICE_IGNORE}}="1", ENV{{MTP_NO_PROBE}}="1", ENV{{ID_GPHOTO2}}="0"{ub}\n'
-                    + mux_fix
+                    "# yigitzra1n-udev-v5\n"
+                    f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="1222", {mux_env}{ub}\n'
+                    f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="1227", {mux_env}{ub}\n'
+                    f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="128[0-3]", {mux_env}{ub}\n'
+                    f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="1338", {mux_env}{ub}\n'
+                    f'ACTION!="remove", SUBSYSTEM=="usb", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="4141", {mux_env}{ub}\n'
+                    f'ACTION!="remove", SUBSYSTEM=="usb", ENV{{DEVTYPE}}=="usb_device", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="12a8", {mux_env}{ub}\n'
+                    f'ACTION!="remove", SUBSYSTEM=="usb", ENV{{DEVTYPE}}=="usb_device", ATTR{{idVendor}}=="05ac", ATTR{{idProduct}}=="12ab", {mux_env}{ub}\n'
                 )
                 subprocess.run(["sudo", "rm", "-f", "/etc/udev/rules.d/99-yigitzra1n.rules", "/etc/udev/rules.d/99-yigitzra1n-pongo.rules"], check=False)
                 r1 = subprocess.run(["sudo", "tee", udev_p], input=rule_txt, text=True, stdout=subprocess.DEVNULL)
@@ -231,7 +234,7 @@ def cmd_doctor(board: str = "d111ap") -> int:
                     subprocess.run(["sudo", "udevadm", "control", "--reload-rules"], check=False)
                     subprocess.run(["sudo", "udevadm", "trigger", "--subsystem-match=usb", "--attr-match=idVendor=05ac"], check=False)
                     has_udev = True
-        print(f"  [{'OK' if has_udev else 'WARN':7s}] {'udev 70-yigitzra1n':22s} -> {'configured (v4)' if has_udev else 'missing/outdated (needed for non-root DFU/PongoOS)'}")
+        print(f"  [{'OK' if has_udev else 'WARN':7s}] {'udev 70-yigitzra1n':22s} -> {'configured (v5)' if has_udev else 'missing/outdated (needed for non-root DFU/PongoOS)'}")
     if missing_tools:
         sys.stderr.write(f"[!] Doctor missing tools: {', '.join(missing_tools)}\n")
         return 1
@@ -726,12 +729,10 @@ def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str =
             fetch_im4m_tss(bm15_path, ecid, stage_im4m, board=board)
 
         stage_llb = os.path.join(stage_dir, "llb.img4")
-        subprocess.check_call([img4, "-i", os.path.join(built, bm["llb_out"]), "-o", stage_llb, "-M", stage_im4m, "-A", "-T", "ibss"],
-                              env=img4_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        _run_checked_capture([img4, "-i", os.path.join(built, bm["llb_out"]), "-o", stage_llb, "-M", stage_im4m, "-A", "-T", "ibss"], env=img4_env)
 
         stage_kc = os.path.join(stage_dir, "kernelcachd")
-        subprocess.check_call([img4, "-i", os.path.join(built, "kernelcache_d111_18.7.12.im4p"), "-o", stage_kc, "-M", stage_im4m],
-                              env=img4_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        _run_checked_capture([img4, "-i", os.path.join(built, "kernelcache_d111_18.7.12.im4p"), "-o", stage_kc, "-M", stage_im4m], env=img4_env)
 
         stage_pb = os.path.join(stage_dir, "preboot.tar")
         with tempfile.TemporaryDirectory() as td:
@@ -741,15 +742,12 @@ def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str =
             os.makedirs(kc_dir, exist_ok=True)
             os.makedirs(fud_dir, exist_ok=True)
             shutil.copy2(stage_kc, os.path.join(kc_dir, "kernelcachd"))
-            subprocess.check_call([img4, "-i", os.path.join(built, bm["dt_out"]),
-                                   "-o", os.path.join(fw_dir, "devicetred.img4"), "-M", stage_im4m, "-A", "-T", "dtre"],
-                                  env=img4_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            subprocess.check_call([img4, "-i", os.path.join(raw, "AOP.im4p"),
-                                   "-o", os.path.join(fud_dir, "AOP.img4"), "-M", stage_im4m],
-                                  env=img4_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            subprocess.check_call([img4, "-i", os.path.join(raw, "AVE18.im4p"),
-                                   "-o", os.path.join(fud_dir, "EVA.img4"), "-M", stage_im4m],
-                                  env=img4_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _run_checked_capture([img4, "-i", os.path.join(built, bm["dt_out"]),
+                                  "-o", os.path.join(fw_dir, "devicetred.img4"), "-M", stage_im4m, "-A", "-T", "dtre"], env=img4_env)
+            _run_checked_capture([img4, "-i", os.path.join(raw, "AOP.im4p"),
+                                  "-o", os.path.join(fud_dir, "AOP.img4"), "-M", stage_im4m], env=img4_env)
+            _run_checked_capture([img4, "-i", os.path.join(raw, "AVE18.im4p"),
+                                  "-o", os.path.join(fud_dir, "EVA.img4"), "-M", stage_im4m], env=img4_env)
             a10_host.tar_create(stage_pb, td)
 
         stage_cx = os.path.join(stage_dir, "cryptex.tar")
@@ -1134,5 +1132,19 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
+    except subprocess.CalledProcessError as exc:
+        cmd_str = " ".join(str(x) for x in exc.cmd) if isinstance(exc.cmd, (list, tuple)) else str(exc.cmd)
+        sys.stderr.write(f"[!] Subprocess failed (rc={exc.returncode}): {cmd_str}\n")
+        out_txt = exc.stdout if exc.stdout is not None else exc.output
+        if isinstance(out_txt, bytes):
+            out_txt = out_txt.decode("utf-8", errors="replace")
+        err_txt = exc.stderr
+        if isinstance(err_txt, bytes):
+            err_txt = err_txt.decode("utf-8", errors="replace")
+        if out_txt and out_txt.strip():
+            sys.stderr.write(f"--- stdout ---\n{out_txt.rstrip()}\n")
+        if err_txt and err_txt.strip():
+            sys.stderr.write(f"--- stderr ---\n{err_txt.rstrip()}\n")
+        raise SystemExit(exc.returncode or 1)
     except KeyboardInterrupt:
         raise SystemExit(130)

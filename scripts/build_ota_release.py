@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -269,13 +270,85 @@ def build_a10_ota_binaries(root: Path, sdk: Path, clang: Path, out_dir: Path) ->
     )
     os.chmod(gmr_cli_bin, 0o755)
 
-    return {
+    res: dict[str, Path] = {
         "libygr_tipsmodel.dylib": tips_dylib,
         "libygr_sensors.dylib": sensors_dylib,
         "libygr_audiofix.dylib": audio_dylib,
         "ios16_sshd_launcher": gmr_bin,
         "giveMeRoot": gmr_cli_bin,
     }
+
+    se2_candidates = [
+        Path(os.environ.get("YIGITZRA1N_A10_DEPS", "")) / "se2_18/extracted" if os.environ.get("YIGITZRA1N_A10_DEPS") else None,
+        Path.home() / ".ygr_deps_cache/se2_18/extracted",
+        Path.home() / "Library/Application Support/yigitzra1n/build/d111_ios18/deps/se2_18/extracted",
+        root / "build/d111_ios18/deps/se2_18/extracted",
+    ]
+    cp_src_dir = None
+    for cand in se2_candidates:
+        if cand is not None and (cand / "System/Library/Audio/Plug-Ins/HAL/CarPlayHalogen.driver/CarPlayHalogen").is_file():
+            cp_src_dir = cand / "System/Library/Audio/Plug-Ins/HAL/CarPlayHalogen.driver"
+            break
+    if cp_src_dir is not None:
+        a10_tools = str(root / "targets/d111_ios18/tools")
+        if a10_tools not in sys.path:
+            sys.path.insert(0, a10_tools)
+        import ygr_arm64_retarget as a10_retarget
+        import macho_lc as a10_macho_lc
+        cp_bin = out_dir / "CarPlayHalogen"
+        cp_plist = out_dir / "CarPlayHalogen_Info.plist"
+        shutil.copy2(cp_src_dir / "CarPlayHalogen", cp_bin)
+        shutil.copy2(cp_src_dir / "Info.plist", cp_plist)
+        cp_ent = out_dir / "cp_hal.ent"
+        has_ent = a10_macho_lc.dump_entitlements(str(cp_bin), str(cp_ent))
+        a10_retarget.retarget_binary(str(cp_bin), "com.apple.audio.CarPlayHalogen", str(cp_ent) if has_ent else None)
+        os.chmod(cp_bin, 0o755)
+        os.chmod(cp_plist, 0o644)
+        res["CarPlayHalogen"] = cp_bin
+        res["CarPlayHalogen_Info.plist"] = cp_plist
+        print("[+] Packaged retargeted A10 CarPlayHalogen.driver for OTA")
+    else:
+        print("[!] Warning: SE 2 CarPlayHalogen.driver not found in cache; A10 OTA will skip CarPlayHalogen.driver")
+
+    se2_d79 = None
+    for cand in se2_candidates:
+        if cand is not None and (cand / "System/Library/ThermalMonitor/D79AP-Info.plist").is_file():
+            se2_d79 = cand / "System/Library/ThermalMonitor/D79AP-Info.plist"
+            break
+    for model_key, f15_dir_name in (("D111AP", "15files"), ("D101AP", "15files_d101")):
+        orig_th = None
+        for base_c in (
+            Path(os.environ.get("YIGITZRA1N_A10_DEPS", "")) if os.environ.get("YIGITZRA1N_A10_DEPS") else None,
+            Path.home() / ".ygr_deps_cache",
+            Path.home() / "Library/Application Support/yigitzra1n/build/d111_ios18/deps",
+            root / "build/d111_ios18/deps",
+        ):
+            if base_c is None:
+                continue
+            cand_p = base_c / f15_dir_name / "files/System/Library/ThermalMonitor" / f"{model_key}-Info.plist"
+            if cand_p.is_file():
+                orig_th = cand_p
+                break
+        if orig_th is not None:
+            import copy as _copy
+            import plistlib as _plistlib
+            th_cfg = _plistlib.loads(orig_th.read_bytes())
+            th_clamp = th_cfg.setdefault("contextualClampParams", {})
+            upo_v = th_clamp.get("UPOMitigationsThresholdWRa")
+            if se2_d79 is not None and "batteryParams" not in th_clamp:
+                bp_src = _plistlib.loads(se2_d79.read_bytes()).get("contextualClampParams", {}).get("batteryParams")
+                if isinstance(bp_src, dict):
+                    bp_cp = _copy.deepcopy(bp_src)
+                    if upo_v is not None:
+                        bp_cp.setdefault("UPOMitigationsThresholdWRa", {})["-1"] = upo_v
+                    th_clamp["batteryParams"] = bp_cp
+            out_th = out_dir / f"{model_key}-Info.plist"
+            out_th.write_bytes(_plistlib.dumps(th_cfg, fmt=_plistlib.FMT_BINARY))
+            os.chmod(out_th, 0o644)
+            res[f"{model_key}-Info.plist"] = out_th
+            print(f"[+] Packaged native A10 thermal profile {model_key}-Info.plist for OTA")
+
+    return res
 
 
 def main() -> None:
@@ -423,7 +496,7 @@ def main() -> None:
                 "id": "thermal_relief",
                 "version": pv["thermal_relief"],
                 "title": "Stock ThermalMonitor Defaults",
-                "summary": "Restores stock ThermalMonitor defaults (toggleable in Features).",
+                "summary": "Restores stock ThermalMonitor defaults.",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [],
@@ -560,6 +633,36 @@ def main() -> None:
             "files/ios16_sshd_launcher": a10_bins["ios16_sshd_launcher"],
             "files/giveMeRoot": a10_bins["giveMeRoot"],
         }
+        a10_audio_files = [
+            {
+                "src": "files/libygr_audiofix.dylib",
+                "dst": "/usr/lib/libygr_audiofix.dylib",
+                "mode": "0755",
+                "sha256": sha256_file(a10_files["files/libygr_audiofix.dylib"]),
+            }
+        ]
+        a10_audio_actions = ["patch_a10_audiomxd", "patch_a10_virtualaudio_bt"]
+        if "CarPlayHalogen" in a10_bins and "CarPlayHalogen_Info.plist" in a10_bins:
+            a10_files["files/CarPlayHalogen.driver/CarPlayHalogen"] = a10_bins["CarPlayHalogen"]
+            a10_files["files/CarPlayHalogen.driver/Info.plist"] = a10_bins["CarPlayHalogen_Info.plist"]
+            a10_audio_files.extend([
+                {
+                    "src": "files/CarPlayHalogen.driver/CarPlayHalogen",
+                    "dst": "/System/Library/Audio/Plug-Ins/HAL/CarPlayHalogen.driver/CarPlayHalogen",
+                    "mode": "0755",
+                    "sha256": sha256_file(a10_bins["CarPlayHalogen"]),
+                },
+                {
+                    "src": "files/CarPlayHalogen.driver/Info.plist",
+                    "dst": "/System/Library/Audio/Plug-Ins/HAL/CarPlayHalogen.driver/Info.plist",
+                    "mode": "0644",
+                    "sha256": sha256_file(a10_bins["CarPlayHalogen_Info.plist"]),
+                },
+            ])
+            a10_audio_actions.append("restart_a10_audio_airplay")
+        for mk in ("D111AP", "D101AP"):
+            if f"{mk}-Info.plist" in a10_bins:
+                a10_files[f"files/ThermalMonitor/{mk}-Info.plist"] = a10_bins[f"{mk}-Info.plist"]
         a10_patches_list = [
             {
                 "id": "a10_tips_fix",
@@ -597,21 +700,39 @@ def main() -> None:
             },
             {
                 "id": "a10_audio_fix",
-                "version": "1.0.0",
-                "title": "Audio & Taptic Workgroup Fix",
-                "summary": "Installs libygr_audiofix.dylib into audiomxd to stop HALS_IOThread workgroup EINVAL log spam and idle CPU drain.",
+                "version": "1.1.0",
+                "title": "Bluetooth Audio, CarPlay HAL & Workgroup Fix",
+                "summary": "Fixes Bluetooth headphone/speaker audio routing in VirtualAudio, installs missing CarPlayHalogen.driver to stop 80% audiomxd CPU/overheating loop, and updates libygr_audiofix.dylib.",
                 "requires_respring": False,
                 "requires_reboot": False,
-                "files": [
-                    {
-                        "src": "files/libygr_audiofix.dylib",
-                        "dst": "/usr/lib/libygr_audiofix.dylib",
-                        "mode": "0755",
-                        "sha256": sha256_file(a10_files["files/libygr_audiofix.dylib"]),
-                    }
-                ],
-                "actions": ["patch_a10_audiomxd"],
+                "files": a10_audio_files,
+                "actions": a10_audio_actions,
             },
+            *(
+                [
+                    {
+                        "id": "a10_thermal_fix",
+                        "version": "1.0.0",
+                        "title": "A10 Native Thermal Control Fix (D101/D111)",
+                        "summary": "Replaces incompatible A13 SE 2 thermal plist with native A10 D101AP/D111AP cpuComponentControl & socComponentControl profiles so thermalmonitord prevents overheating.",
+                        "requires_respring": False,
+                        "requires_reboot": False,
+                        "files": [
+                            {
+                                "src": f"files/ThermalMonitor/{mk}-Info.plist",
+                                "dst": f"/System/Library/ThermalMonitor/{mk}-Info.plist",
+                                "mode": "0644",
+                                "sha256": sha256_file(a10_bins[f"{mk}-Info.plist"]),
+                            }
+                            for mk in ("D111AP", "D101AP")
+                            if f"{mk}-Info.plist" in a10_bins
+                        ],
+                        "actions": ["restart_thermalmonitord"],
+                    }
+                ]
+                if any(f"{mk}-Info.plist" in a10_bins for mk in ("D111AP", "D101AP"))
+                else []
+            ),
             {
                 "id": "a10_sileo_fix",
                 "version": "1.0.0",

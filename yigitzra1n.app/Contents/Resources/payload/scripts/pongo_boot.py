@@ -315,6 +315,7 @@ def check_and_pwn_dfu(force: bool = False) -> None:
     bdid = ""
     cpid = ""
     ecid_raw = ""
+    srtg = ""
     for line in low.splitlines():
         if line.startswith("bdid:"):
             bdid = line.split(":", 1)[1].strip()
@@ -322,6 +323,8 @@ def check_and_pwn_dfu(force: bool = False) -> None:
             cpid = line.split(":", 1)[1].strip()
         elif line.startswith("ecid:"):
             ecid_raw = line.split(":", 1)[1].strip()
+        elif line.startswith("srtg:"):
+            srtg = line.split(":", 1)[1].strip()
     if cpid:
         _DETECTED_CPID = cpid
     ecid_dec = _parse_ecid_dec(ecid_raw)
@@ -348,7 +351,21 @@ def check_and_pwn_dfu(force: bool = False) -> None:
         print("[*] Device is already in pwnDFU mode.", flush=True)
         return
     if "iboot-2234" not in low:
-        raise RuntimeError(f"{out.strip()}\nExpected clean SecureROM DFU (iBoot-2234...).")
+        if srtg in ("", "n/a"):
+            raise RuntimeError(
+                f"{out.strip()}\n"
+                "Soft-DFU / stage-2 DFU detected (SRTG: N/A) — this is not a clean SecureROM DFU state.\n"
+                "Expected clean SecureROM DFU (iBoot-2234...).\n"
+                "To re-enter clean DFU:\n"
+                "  1) Connect directly to a USB-A port (no USB hub, adapter, or VM).\n"
+                "  2) Hold Power + Home for ~10s to force-reboot out of soft-DFU.\n"
+                "  3) As soon as the screen goes black, release Power after 3s while keeping Home held for ~10s.\n"
+                "  4) Re-run once the device reports SRTG: [iBoot-2234...]."
+            )
+        raise RuntimeError(
+            f"{out.strip()}\n"
+            f"Unexpected SecureROM version (SRTG: {srtg}). Expected clean SecureROM DFU (iBoot-2234...)."
+        )
 
     print("[*] Putting device into pwnDFU mode...", flush=True)
     last_rc = 0

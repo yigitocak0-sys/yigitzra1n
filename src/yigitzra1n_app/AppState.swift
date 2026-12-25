@@ -10,6 +10,8 @@ final class AppState: ObservableObject {
     @Published var savedTweaks: TweaksConfig = TweaksConfig()
     @Published var isLoading: Bool = false
     @Published var isApplying: Bool = false
+    @Published var isRunningJbAction: Bool = false
+    @Published var needsUserspaceReboot: Bool = false
     @Published var errorMessage: String?
     @Published var infoBanner: String?
 
@@ -175,8 +177,9 @@ final class AppState: ObservableObject {
                     self.reportAppOpenIfNeeded(st)
                 }
             } catch {
-                if attempt < 1 {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                if attempt < 3 {
+                    let delay = attempt == 0 ? 0.4 : (attempt == 1 ? 1.0 : 2.0)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                         self.refreshStatus(attempt: attempt + 1)
                     }
                     return
@@ -275,8 +278,13 @@ final class AppState: ObservableObject {
     }
 
     func triggerRespring(withBackboard: Bool) {
+        guard !isApplying else { return }
+        isApplying = true
         DispatchQueue.global(qos: .userInitiated).async {
             HelperBridge.shared.respring(withBackboard: withBackboard)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
+                self.isApplying = false
+            }
         }
     }
 
@@ -521,9 +529,8 @@ final class AppState: ObservableObject {
     }
 
     var pendingOtaPatches: [OtaPatchItem] {
-        // Strictly isolate device OTA channels: never offer iPhone 6s (iOS 16) patches on A10/iOS 18,
-        // even when status/GMR has not loaded yet.
-        guard let m = otaManifest else { return [] }
+        // Never show OTA patch banners while device status is still loading or unavailable.
+        guard status != nil, !isLoading, let m = otaManifest else { return [] }
         return m.patches.filter { isPatchOutdated(id: $0.id, remoteVersion: $0.version) }
     }
 
@@ -555,6 +562,63 @@ final class AppState: ObservableObject {
                     self.otaManifest = manifest
                 case .failure(let err):
                     self.otaError = err.localizedDescription
+                }
+            }
+        }
+    }
+
+    func removeJailbreak() {
+        guard !isApplying && !isRunningJbAction else { return }
+        isRunningJbAction = true
+        errorMessage = nil
+        infoBanner = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let res = HelperBridge.shared.removeJailbreak()
+            DispatchQueue.main.async {
+                self.isRunningJbAction = false
+                if res.ok {
+                    self.needsUserspaceReboot = true
+                    self.infoBanner = "Jailbreak removed. Tap Reboot Userspace below to finish unloading ElleKit."
+                    self.refreshStatus()
+                } else {
+                    self.errorMessage = res.error ?? "Failed to remove jailbreak"
+                }
+            }
+        }
+    }
+
+    func restoreJailbreak() {
+        guard !isApplying && !isRunningJbAction else { return }
+        isRunningJbAction = true
+        errorMessage = nil
+        infoBanner = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let res = HelperBridge.shared.restoreJailbreak()
+            DispatchQueue.main.async {
+                self.isRunningJbAction = false
+                if res.ok {
+                    self.needsUserspaceReboot = true
+                    self.infoBanner = "Jailbreak restored. Tap Reboot Userspace below to re-enable ElleKit and SSH."
+                    self.refreshStatus()
+                } else {
+                    self.errorMessage = res.error ?? "Failed to restore jailbreak"
+                }
+            }
+        }
+    }
+
+    func triggerUserspaceReboot() {
+        guard !isApplying && !isRunningJbAction else { return }
+        isRunningJbAction = true
+        errorMessage = nil
+        infoBanner = "Restarting userspace..."
+        DispatchQueue.global(qos: .userInitiated).async {
+            let res = HelperBridge.shared.userspaceReboot()
+            if !res.ok {
+                DispatchQueue.main.async {
+                    self.isRunningJbAction = false
+                    self.infoBanner = nil
+                    self.errorMessage = res.error ?? "Userspace reboot failed"
                 }
             }
         }

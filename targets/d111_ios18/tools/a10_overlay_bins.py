@@ -94,8 +94,17 @@ def patch_mobilephone_binary(path: str) -> None:
 
 
 def patch_virtualaudio_avap(path: str, td: str) -> None:
-    avap_holder = [0]
+    skip_avap = os.environ.get("YGR_SKIP_VIRTUALAUDIO_AVAP_PATCH", "") == "1"
+    if skip_avap:
+        buf = open(path, "rb").read()
+        print(f"  [*] Skipped VirtualAudio avap patch via YGR_SKIP_VIRTUALAUDIO_AVAP_PATCH=1 (sha256={hashlib.sha256(buf).hexdigest()[:12]})")
+        return
+    offs = [0, 0]
     def _apply(buf: bytearray) -> None:
-        avap_holder[0] = pf.patch_u32_by_seq(buf, (0x97F55250, 0xD10443FF, 0x6D092BEB), 1, 0xD65F03C0, "VirtualAudio avap callback")
+        uaf_off = pf.patch_u32_by_seq(buf, (0xA90557E9, 0x910143E0, 0x97F50E41), 2, 0xD503201F, "VirtualAudio avap CFArray early-release")
+        unk_off = pf.patch_u32_by_seq(buf, (0x910443FF, 0xD65F03C0, 0xB00014A8, 0x9115A108, 0x08DFFD08, 0x36000DE8), 2, 0xAA1503E0, "VirtualAudio avap unknown-profile unlock", start=uaf_off, end=uaf_off + 0x1000)
+        struct.pack_into("<II", buf, unk_off + 4, 0x9403F57D, 0x17FFFE54)
+        offs[0] = uaf_off
+        offs[1] = unk_off
     buf = _mutate_macho(path, "com.apple.audio.VirtualAudio", td, "virtualaudio", _apply, set_exec=True)
-    print(f"  [+] Patched VirtualAudio ({hex(avap_holder[0])}, sha256={hashlib.sha256(buf).hexdigest()[:12]})")
+    print(f"  [+] Patched VirtualAudio BT avap (uaf_nop={hex(offs[0])}, unk_skip={hex(offs[1])}, sha256={hashlib.sha256(buf).hexdigest()[:12]})")

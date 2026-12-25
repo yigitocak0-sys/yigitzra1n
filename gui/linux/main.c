@@ -212,6 +212,20 @@ typedef void (*fn_gtk_main)(void);
 typedef void (*fn_gtk_main_quit)(void);
 typedef void (*fn_gtk_window_set_title)(void *, const char *);
 typedef void (*fn_gtk_window_set_default_size)(void *, int, int);
+typedef struct {
+    int min_width;
+    int min_height;
+    int max_width;
+    int max_height;
+    int base_width;
+    int base_height;
+    int width_inc;
+    int height_inc;
+    double min_aspect;
+    double max_aspect;
+    int win_gravity;
+} YgrGdkGeometry;
+typedef void (*fn_gtk_window_set_geometry_hints)(void *, void *, YgrGdkGeometry *, int);
 typedef int (*fn_gtk_window_set_icon_from_file)(void *, const char *, void **);
 typedef void (*fn_gtk_container_add)(void *, void *);
 typedef void (*fn_gtk_widget_show_all)(void *);
@@ -239,6 +253,7 @@ static bool try_launch_webkitgtk(int *argc, char ***argv, const char *url, const
     fn_gtk_window_new p_win = (fn_gtk_window_new)dlsym(gtk, "gtk_window_new");
     fn_gtk_window_set_title p_title = (fn_gtk_window_set_title)dlsym(gtk, "gtk_window_set_title");
     fn_gtk_window_set_default_size p_size = (fn_gtk_window_set_default_size)dlsym(gtk, "gtk_window_set_default_size");
+    fn_gtk_window_set_geometry_hints p_geom = (fn_gtk_window_set_geometry_hints)dlsym(gtk, "gtk_window_set_geometry_hints");
     fn_gtk_window_set_icon_from_file p_icon = (fn_gtk_window_set_icon_from_file)dlsym(gtk, "gtk_window_set_icon_from_file");
     fn_gtk_container_add p_add = (fn_gtk_container_add)dlsym(gtk, "gtk_container_add");
     fn_gtk_widget_show_all p_show = (fn_gtk_widget_show_all)dlsym(gtk, "gtk_widget_show_all");
@@ -254,6 +269,15 @@ static bool try_launch_webkitgtk(int *argc, char ***argv, const char *url, const
     void *win = p_win(0);
     p_title(win, "yigitzra1n");
     p_size(win, 1080, 720);
+    if (p_geom) {
+        YgrGdkGeometry geom;
+        memset(&geom, 0, sizeof(geom));
+        geom.min_width = 920;
+        geom.min_height = 640;
+        geom.max_width = 1240;
+        geom.max_height = 860;
+        p_geom(win, NULL, &geom, 2 | 4);
+    }
     if (p_icon && icon_path && file_exists(icon_path)) {
         p_icon(win, icon_path, NULL);
     }

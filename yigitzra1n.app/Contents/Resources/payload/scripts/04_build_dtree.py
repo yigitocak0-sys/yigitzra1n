@@ -186,6 +186,8 @@ def build_dtree(raw15: bytes, raw16: bytes, board: str = "n71map", ramdisk_mode:
     isp_path = "/device-tree/arm-io/isp"
     skip_merge_paths = {
         pmu_path,
+        "/device-tree/charger",
+        "/device-tree/arm-io/i2c1/tigris",
         "/device-tree/arm-io/spi1/audio-codec",
         "/device-tree/arm-io/uart1",
     }
@@ -226,7 +228,8 @@ def build_dtree(raw15: bytes, raw16: bytes, board: str = "n71map", ramdisk_mode:
         0,
     )
     mipi = m15["/device-tree/arm-io/mipi-dsim"]
-    mipi.props["compatible"] = (b"mipi-dsim-1,disabled\x00", mipi.props["compatible"][1])
+    for sac_k in ("sac-enable", "function-saca", "function-saca_lpm"):
+        mipi.props.pop(sac_k, None)
 
     pmu = m15[pmu_path]
     pmu.props["compatible"] = (b"pmu,d2255\x00", pmu.props["compatible"][1])
@@ -250,17 +253,12 @@ def build_dtree(raw15: bytes, raw16: bytes, board: str = "n71map", ramdisk_mode:
 
     if "/device-tree/charger" in m15:
         chg = m15["/device-tree/charger"]
-        chg.props["num-docks"] = (struct.pack("<I", 0), 0)
-        for p in ("function-dock_parent", "function-set_charger", "function-tristar_current"):
-            chg.props.pop(p, None)
+        chg.props["num-docks"] = (struct.pack("<I", 1), 0)
 
     dead_phandles = set()
     for dead_p in (
-        "/device-tree/arm-io/i2c0/display-pmu",
-        "/device-tree/arm-io/i2c1/tigris",
         "/device-tree/arm-io/i2c1/charger",
         "/device-tree/sacm",
-        "/device-tree/dock",
         "/device-tree/arm-io/aop/iop-aop-nub/spherecontrol",
     ):
         if dead_p in m15 and "AAPL,phandle" in m15[dead_p].props:
@@ -282,6 +280,10 @@ def build_dtree(raw15: bytes, raw16: bytes, board: str = "n71map", ramdisk_mode:
     if "/device-tree/arm-io/spi1/audio-codec" in m15:
         m15["/device-tree/arm-io/spi1/audio-codec"].props.pop("function-mbus_dock_parent", None)
         m15["/device-tree/arm-io/spi1/audio-codec"].props.pop("function-digitalldo_pulldown", None)
+
+    if "/device-tree/baseband" in m15:
+        m15["/device-tree/baseband"].props.pop("function-bb_uart_mux", None)
+        m15["/device-tree/baseband"].props.pop("function-bb_usb_mux", None)
 
     mt = m15["/device-tree/arm-io/spi2/multi-touch"]
     mt.props["compatible"] = (b"multi-touch,n71,2\x00multi-touch,j72\x00", mt.props["compatible"][1])
@@ -306,7 +308,6 @@ def build_dtree(raw15: bytes, raw16: bytes, board: str = "n71map", ramdisk_mode:
         prod = m15["/device-tree/product"]
         prod.props.pop("boot-ios-diagnostics", None)
         for drop_k in (
-            "car-integration",
             "hearingaid-audio-equalization",
             "location-reminders",
             "low-power-wallet-mode",

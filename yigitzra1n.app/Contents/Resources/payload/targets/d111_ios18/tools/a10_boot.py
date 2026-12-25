@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 import argparse
+import atexit
 import ctypes
 import ctypes.util
+import hashlib
 import os
 import select
 import signal
@@ -43,6 +45,13 @@ VERBOSE_BOOT_ARGS = "-v wdt=-1 wlan.factory=1"
 SPLIT_BOOT_ARGS = "rd=md0 wdt=-1"
 
 BOOT_LOG_PATH = os.path.join(V5_ROOT, "build", ".tmp", "a10_boot.log")
+_ACTIVE_SUBPROCS: set[subprocess.Popen] = set()
+
+def _script_sha8() -> str:
+    try:
+        return hashlib.sha256(open(__file__, "rb").read()).hexdigest()[:8]
+    except Exception:
+        return "unknown"
 
 def _log_raw(text: str) -> None:
     try:
@@ -63,11 +72,41 @@ def _kill_proc_tree(proc: subprocess.Popen) -> None:
         except Exception:
             pass
 
+def _cleanup_active_subprocs() -> None:
+    for proc in list(_ACTIVE_SUBPROCS):
+        _kill_proc_tree(proc)
+        _ACTIVE_SUBPROCS.discard(proc)
+
+def _on_signal(signum, _frame) -> None:
+    _cleanup_active_subprocs()
+    _cleanup_stale_checkra1n()
+    raise SystemExit(128 + signum)
+
+atexit.register(_cleanup_active_subprocs)
+for _sig in (signal.SIGINT, signal.SIGTERM):
+    try:
+        signal.signal(_sig, _on_signal)
+    except Exception:
+        pass
+
 def _cleanup_stale_checkra1n() -> None:
     try:
         subprocess.run(["pkill", "-9", "-f", "/build/\\.tmp/checkra1n\\."], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2.0)
     except Exception:
         pass
+
+def _cleanup_stale_boot_procs() -> None:
+    _cleanup_stale_checkra1n()
+    for pat in (
+        f"{OPENRA1N} {PONGO_BIN}",
+        f"{PALERA1N} -",
+    ):
+        if not pat.strip():
+            continue
+        try:
+            subprocess.run(["pkill", "-9", "-f", pat], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2.0)
+        except Exception:
+            pass
 
 def _run_quiet(cmd: list[str], timeout: float | None = None, check: bool = False) -> subprocess.CompletedProcess:
     _log_raw(f"$ {' '.join(cmd)}")
@@ -80,6 +119,7 @@ def _run_quiet(cmd: list[str], timeout: float | None = None, check: bool = False
         errors="replace",
         start_new_session=True,
     )
+    _ACTIVE_SUBPROCS.add(proc)
     try:
         raw_out, _ = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -97,6 +137,8 @@ def _run_quiet(cmd: list[str], timeout: float | None = None, check: bool = False
                 f"Step timed out after {int(timeout or 0)}s (replug USB-A cable, check udev permissions, or re-enter DFU). Log: {BOOT_LOG_PATH}\n{tail}"
             )
         return subprocess.CompletedProcess(cmd, 124, stdout=raw_out, stderr="")
+    finally:
+        _ACTIVE_SUBPROCS.discard(proc)
     if raw_out:
         _log_raw(raw_out)
     if check and proc.returncode != 0:
@@ -115,6 +157,7 @@ def _run_palera1n(cmd: list[str], timeout: float = 90.0, check: bool = False) ->
         bufsize=0,
         start_new_session=True,
     )
+    _ACTIVE_SUBPROCS.add(proc)
     fd = proc.stdout.fileno() if proc.stdout else -1
     chunks: list[str] = []
     pending = ""
@@ -187,6 +230,7 @@ def _run_palera1n(cmd: list[str], timeout: float = 90.0, check: bool = False) ->
         if pending.strip():
             _inspect_line(pending)
     finally:
+        _ACTIVE_SUBPROCS.discard(proc)
         _kill_proc_tree(proc)
         _cleanup_stale_checkra1n()
         try:
@@ -231,9 +275,14 @@ def query_irecovery() -> dict[str, str]:
             info[k.strip().upper()] = v.strip()
     return info
 
-def fix_recovery_autoboot() -> None:
-    print("[*] Device in Recovery mode — setting auto-boot=true and rebooting...", flush=True)
-    for cmd in ("setenv auto-boot true", "saveenv", "reboot"):
+def fix_recovery_autoboot(do_reboot: bool = False) -> None:
+    if do_reboot:
+        print("[*] Device in Recovery mode — setting auto-boot=true and rebooting...", flush=True)
+        cmds = ("setenv auto-boot true", "saveenv", "reboot")
+    else:
+        print("[*] Device in Recovery mode — saving auto-boot=true in NVRAM (do NOT reboot; enter DFU directly from Recovery)...", flush=True)
+        cmds = ("setenv auto-boot true", "saveenv")
+    for cmd in cmds:
         subprocess.run([IRECOVERY, "-c", cmd], env=_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 BOARD_BDIDS = {
@@ -241,13 +290,21 @@ BOARD_BDIDS = {
     "d101ap": ({"0x0c"}, "iPhone 7 (D101 · Experimental)"),
 }
 
-def wait_for_dfu(expected_ecid: str | None = None, board: str = "d111ap") -> dict[str, str]:
+def wait_for_dfu(expected_ecid: str | None = None, board: str = "d111ap", avoid_nonc: str = "") -> dict[str, str]:
     allowed_bdids, dev_label = BOARD_BDIDS.get(board, BOARD_BDIDS["d111ap"])
     print(f"[*] Waiting for {dev_label} in DFU mode...", flush=True)
     want_ecid = expected_ecid.lower().removeprefix("0x").lstrip("0") if expected_ecid else ""
+    cleaned_recovery_ecid = ""
+    warned_dirty_nonc = ""
     while True:
         info = query_irecovery()
         mode = info.get("MODE", "")
+        if mode == "Recovery" and info.get("CPID", "").lower() == "0x8010":
+            rec_ecid = info.get("ECID", "").lower() or "rec"
+            if rec_ecid != cleaned_recovery_ecid:
+                fix_recovery_autoboot(do_reboot=False)
+                print("    -> Hold POWER + VOLUME DOWN (4s), then release POWER and hold VOLUME DOWN (10s) directly from this Recovery screen.", flush=True)
+                cleaned_recovery_ecid = rec_ecid
         if mode == "DFU":
             cpid = info.get("CPID", "").lower()
             bdid = info.get("BDID", "").lower()
@@ -259,6 +316,17 @@ def wait_for_dfu(expected_ecid: str | None = None, board: str = "d111ap") -> dic
             got_ecid = ecid.removeprefix("0x").lstrip("0")
             if want_ecid and got_ecid != want_ecid:
                 raise RuntimeError(f"Connected ECID {ecid} does not match expected boot bundle ECID {expected_ecid}")
+            cur_nonc = info.get("NONC", "")
+            if avoid_nonc and info.get("SRTG", "N/A") != "N/A" and cur_nonc == avoid_nonc:
+                if warned_dirty_nonc != cur_nonc:
+                    print(
+                        "[!] Same dirty SecureROM DFU session still active — force-reenter fresh DFU now "
+                        "(hold POWER + VOLUME DOWN ~8s until screen resets, release POWER, hold VOLUME DOWN 10s; use a direct USB-A port if possible)...",
+                        flush=True,
+                    )
+                    warned_dirty_nonc = cur_nonc
+                time.sleep(1.0)
+                continue
             print(f"[+] DFU detected: CPID={cpid} BDID={bdid} ECID={ecid}", flush=True)
             return info
         time.sleep(1.0)
@@ -445,21 +513,76 @@ class PongoSession:
             time.sleep(0.15)
             self.drain()
 
-def is_pongo_connected() -> bool:
+_LIBUSB_CACHE = None
+
+def _cached_libusb():
+    global _LIBUSB_CACHE
+    if _LIBUSB_CACHE is None:
+        _LIBUSB_CACHE = load_libusb()
+    return _LIBUSB_CACHE
+
+def _is_pongo_visible_sysfs() -> bool:
+    if not a10_host.IS_LINUX:
+        return False
+    base = "/sys/bus/usb/devices"
     try:
-        lib = load_libusb()
-        ctx = ctypes.c_void_p()
-        if lib.libusb_init(ctypes.byref(ctx)) != 0:
-            return False
-        d = lib.libusb_open_device_with_vid_pid(ctx, 0x05AC, 0x4141)
-        if d:
-            lib.libusb_close(d)
-            lib.libusb_exit(ctx)
-            return True
-        lib.libusb_exit(ctx)
+        for entry in os.listdir(base):
+            vpath = os.path.join(base, entry, "idVendor")
+            ppath = os.path.join(base, entry, "idProduct")
+            if not (os.path.isfile(vpath) and os.path.isfile(ppath)):
+                continue
+            with open(vpath, "r", encoding="ascii", errors="ignore") as vf:
+                vid = vf.read().strip().lower()
+            with open(ppath, "r", encoding="ascii", errors="ignore") as pf:
+                pid = pf.read().strip().lower()
+            if vid == "05ac" and pid == "4141":
+                return True
     except Exception:
-        pass
+        return False
     return False
+
+def probe_pongo_usb() -> tuple[bool, int, bool]:
+    sysfs_seen = _is_pongo_visible_sysfs()
+    try:
+        lib = _cached_libusb()
+        ctx = ctypes.c_void_p()
+        rc = lib.libusb_init(ctypes.byref(ctx))
+        if rc != 0:
+            _log_raw(f"[pongo_probe] libusb_init rc={rc} sysfs={sysfs_seen}")
+            return False, int(rc), sysfs_seen
+        try:
+            d, err = _open_usb_vid_pid(lib, ctx, 0x05AC, 0x4141)
+            if d:
+                lib.libusb_close(d)
+                return True, 0, True
+            if err != 0 or sysfs_seen:
+                _log_raw(f"[pongo_probe] open_err={err} sysfs={sysfs_seen}")
+            return False, int(err), sysfs_seen
+        finally:
+            lib.libusb_exit(ctx)
+    except Exception as exc:
+        _log_raw(f"[pongo_probe] exception={exc!r} sysfs={sysfs_seen}")
+        return False, -99, sysfs_seen
+
+def is_pongo_connected() -> bool:
+    ok, _, _ = probe_pongo_usb()
+    return ok
+
+def _extract_img4_bnch(path: str | None) -> str:
+    if not path or not os.path.isfile(path):
+        return ""
+    try:
+        raw = open(path, "rb").read()
+    except OSError:
+        return ""
+    idx = raw.find(b"BNCH\x04")
+    if idx < 0 or idx + 6 > len(raw):
+        return ""
+    ln = raw[idx + 5]
+    if ln < 16 or ln > 64 or idx + 6 + ln > len(raw):
+        return ""
+    return raw[idx + 6:idx + 6 + ln].hex().lower()
+
 
 def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = None, boot_args: str | None = None, with_overlay: bool = True, expected_ecid: str | None = None, direct_pongo: bool = False, board: str = "d111ap"):
     if not direct_pongo:
@@ -468,9 +591,11 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
         if not sep_im4p or not os.path.isfile(sep_im4p):
             raise FileNotFoundError(f"Missing SEP im4p: {sep_im4p}")
 
+    _cleanup_stale_boot_procs()
     try:
         os.makedirs(os.path.dirname(BOOT_LOG_PATH), exist_ok=True)
-        open(BOOT_LOG_PATH, "w").close()
+        with open(BOOT_LOG_PATH, "w", encoding="utf-8") as lf:
+            lf.write(f"[run pid={os.getpid()} ts={int(time.time())} sha={_script_sha8()} board={board}]\n")
     except Exception:
         pass
 
@@ -491,16 +616,33 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
         use_rd = rd_dmg or PALERA1N_RD
         last_res = None
         for s1_try in range(1, 4):
+            ok_p, err_p, seen_p = probe_pongo_usb()
+            if ok_p or seen_p:
+                if err_p == -3:
+                    raise RuntimeError("Permission denied opening PongoOS USB (0x05ac:0x4141). Install /etc/udev/rules.d/70-yigitzra1n.rules or run with sudo.")
+                pongo_preloaded_stage1 = True
+                break
             wait_for_dfu(expected_ecid=expected_ecid, board=board)
             print(f"  [1/3] Starting stock-15.8.8 PongoOS + native KPF directly from DFU{'' if s1_try == 1 else f' (attempt {s1_try}/3)'}...", flush=True)
             print("        (If stuck >5s on Apple logo or black screen, briefly unplug & replug Lightning cable; use USB-A)", flush=True)
             last_res, exp_to = _run_palera1n([PALERA1N, "-l", "-P", "-r", use_rd], timeout=90, check=False)
-            p_deadline = time.time() + 5.0
+            p_deadline = time.time() + 15.0
+            last_probe_err = 0
+            last_sysfs = False
             while time.time() < p_deadline:
-                if is_pongo_connected():
+                ok_p, err_p, seen_p = probe_pongo_usb()
+                last_probe_err = err_p
+                last_sysfs = seen_p
+                if ok_p:
+                    pongo_preloaded_stage1 = True
                     break
+                if err_p == -3:
+                    raise RuntimeError("Permission denied opening PongoOS USB (0x05ac:0x4141). Install /etc/udev/rules.d/70-yigitzra1n.rules or run with sudo.")
                 time.sleep(0.25)
-            if is_pongo_connected():
+            if pongo_preloaded_stage1:
+                break
+            if last_sysfs:
+                _log_raw(f"[stage1] 05ac:4141 visible in sysfs (open_err={last_probe_err}), handing off to PongoSession")
                 pongo_preloaded_stage1 = True
                 break
             p1_rc = last_res.returncode if last_res is not None else None
@@ -509,11 +651,11 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
             if exp_to:
                 p1_tail = f"{p1_tail} [timeout]" if p1_tail else "[timeout]"
             if s1_try < 3 and not exp_to:
-                print("  [!] PongoOS USB did not enumerate — retrying...", flush=True)
+                print(f"  [!] PongoOS USB did not enumerate (err={last_probe_err}) — retrying...", flush=True)
             time.sleep(1.5)
         if pongo_preloaded_stage1:
             time.sleep(1.0)
-        elif can_linux_llb_fallback:
+        elif can_linux_llb_fallback and not _is_pongo_visible_sysfs():
             print("  [!] Direct Stage 1 did not enter PongoOS — falling back to LLB boot chain...", flush=True)
             run_llb_chain = True
         else:
@@ -530,6 +672,7 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
             print("  [1/5] Stage-2 DFU detected — skipping LLB upload.", flush=True)
         else:
             last_reason = "unknown"
+            attempt_reasons = []
             last_s1_rc = None
             last_s1 = {}
             last_llb = {}
@@ -543,8 +686,14 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                 if d.get("NONC"):
                     out["NONC"] = d["NONC"][:12]
                 return out
+            dirty_nonc = ""
+            recovery_hits = 0
             for attempt in range(1, 4):
-                dfu_info = wait_for_dfu(expected_ecid=expected_ecid, board=board)
+                attempt_reason = ""
+                if is_pongo_connected() or _is_pongo_visible_sysfs():
+                    print("  [1/5] Boot stage USB already active.", flush=True)
+                    break
+                dfu_info = wait_for_dfu(expected_ecid=expected_ecid, board=board, avoid_nonc=dirty_nonc)
                 if (
                     dfu_info.get("CPID", "").lower() == "0x8010"
                     and dfu_info.get("SRTG", "N/A") == "N/A"
@@ -555,11 +704,11 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                 print(f"  [1/5] Preparing A10 DFU boot chain (attempt {attempt}/3)...", flush=True)
                 r_s1 = _run_quiet([OPENRA1N, PONGO_BIN], timeout=45)
                 last_s1_rc = r_s1.returncode
-                time.sleep(1.0)
+                time.sleep(4.5)
                 info = {}
                 s1_deadline = time.time() + 12.0
                 while time.time() < s1_deadline:
-                    if is_pongo_connected():
+                    if is_pongo_connected() or _is_pongo_visible_sysfs():
                         break
                     cur = query_irecovery()
                     cur_mode = cur.get("MODE", "")
@@ -573,25 +722,35 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                             break
                         info = cur
                     time.sleep(0.3)
-                if is_pongo_connected():
+                if is_pongo_connected() or _is_pongo_visible_sysfs():
                     print("  [2/5] Boot stage USB active.", flush=True)
                     break
                 last_s1 = _short_info(info)
                 _log_raw(f"post-stage1: {info}")
                 if info.get("MODE") == "Recovery":
-                    last_reason = "post_stage1_recovery"
-                    print("  [!] Device dropped to Recovery Mode — hold POWER + VOLUME DOWN to re-enter DFU.", flush=True)
-                    _run_quiet([IRECOVERY, "-c", "reset"], timeout=10)
-                    time.sleep(1.0)
+                    attempt_reason = "post_stage1_recovery"
+                    last_reason = attempt_reason
+                    attempt_reasons.append(attempt_reason)
+                    print("  [!] Device dropped to Recovery Mode — resetting auto-boot and waiting for DFU...", flush=True)
+                    fix_recovery_autoboot()
+                    time.sleep(1.5)
                     continue
                 if info.get("MODE") != "DFU" or info.get("CPID", "").lower() != "0x8010":
-                    last_reason = f"post_stage1_bad_mode:{info.get('MODE', '?')}:{info.get('CPID', '?')}"
+                    attempt_reason = f"post_stage1_bad_mode:{info.get('MODE', '?')}:{info.get('CPID', '?')}"
+                    last_reason = attempt_reason
+                    attempt_reasons.append(attempt_reason)
                     print(f"  [!] Device did not re-enumerate as A10 DFU ({info.get('MODE', '?')}, {info.get('CPID', '?')}) — retrying...", flush=True)
                     continue
                 if info.get("SRTG", "N/A") != "N/A" and info.get("NONC", "N/A") == "N/A":
-                    last_reason = "post_stage1_nonce_lost"
+                    attempt_reason = "post_stage1_nonce_lost"
+                    last_reason = attempt_reason
+                    attempt_reasons.append(attempt_reason)
                     print("  [!] DFU handle lost nonce after boot chain prep — retrying...", flush=True)
                     continue
+                s1_has_pwnd = info.get("PWND", "N/A") not in ("", "N/A", "none")
+                s1_nonc = info.get("NONC", "")
+                if info.get("SRTG", "N/A") != "N/A" and not s1_has_pwnd:
+                    _log_raw(f"[stage1] warning: SecureROM DFU without PWND tag (rc={last_s1_rc}, nonc={s1_nonc[:12]})")
                 print("  [2/5] Uploading patched LLB & waiting for stage-2 DFU...", flush=True)
                 r_llb = None
                 llb_sent = False
@@ -606,21 +765,24 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                     _log_raw(f"irecovery -f attempt {llb_try} incomplete (rc={r_llb.returncode}, has100={('100' in out_txt)}), retrying...")
                     time.sleep(0.8)
                 if not llb_sent:
-                    last_reason = "llb_upload_incomplete"
+                    attempt_reason = "llb_upload_incomplete"
+                    last_reason = attempt_reason
+                    attempt_reasons.append(attempt_reason)
                     rc_disp = r_llb.returncode if r_llb is not None else -1
                     print(f"  [!] Patched LLB upload incomplete (rc={rc_disp}) — retrying...", flush=True)
                     continue
-                print("        (If Apple logo appears, unplug & replug Lightning cable for 1s)", flush=True)
-                time.sleep(1.5)
+                print("        (Wait ~5s; if black screen or Apple logo stays >6s, unplug & replug Lightning cable for 1s — do NOT button-reset)", flush=True)
+                time.sleep(5.0)
                 llb_done_t = time.time()
                 info = {}
                 got_ready = False
                 need_reset = False
                 saw_normal = False
+                replug_prompted = False
                 id_bin = a10_host.find_host_bin("idevice_id")
-                deadline = time.time() + 22.0
+                deadline = time.time() + 30.0
                 while time.time() < deadline:
-                    if is_pongo_connected():
+                    if is_pongo_connected() or _is_pongo_visible_sysfs():
                         got_ready = True
                         break
                     info = query_irecovery()
@@ -629,41 +791,59 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                             got_ready = True
                             break
                         if time.time() - llb_done_t < 7.0:
-                            time.sleep(0.35)
+                            time.sleep(0.5)
                             continue
-                        last_reason = "post_llb_stayed_securerom"
-                        print("  [!] Device stayed in SecureROM DFU after LLB — retrying...", flush=True)
+                        same_nonc = bool(s1_nonc and info.get("NONC", "") == s1_nonc)
+                        attempt_reason = "post_llb_stayed_securerom_no_pwnd" if (not s1_has_pwnd and same_nonc) else "post_llb_stayed_securerom"
+                        dirty_nonc = info.get("NONC", "") or s1_nonc
+                        print("  [!] Device stayed in SecureROM DFU after LLB — re-enter fresh DFU to retry...", flush=True)
                         break
                     if info.get("MODE") == "Recovery":
-                        last_reason = "post_llb_recovery"
-                        print("  [!] Device entered Recovery after LLB — resetting...", flush=True)
+                        attempt_reason = "post_llb_recovery"
+                        recovery_hits += 1
+                        llb_bnch = _extract_img4_bnch(llb_img4)
+                        rec_nonc = info.get("NONC", "").strip().lower()
+                        bnch_mismatch = bool(llb_bnch and rec_nonc and not (llb_bnch.startswith(rec_nonc) or rec_nonc.startswith(llb_bnch)))
+                        if bnch_mismatch:
+                            attempt_reason = "post_llb_recovery_bnch_mismatch"
+                            print(f"  [!] Stale boot bundle detected: llb.img4 BNCH ({llb_bnch[:12]}...) != device Recovery NONC ({rec_nonc[:12]}...).", flush=True)
+                            print("  [!] This device was likely restored or installed on another computer — refresh this device's boot bundle or re-run install here.", flush=True)
+                        print("  [!] Device entered Recovery after LLB — saving auto-boot=true without rebooting...", flush=True)
+                        if recovery_hits >= 2 and not bnch_mismatch:
+                            print("  [!] Repeated post-LLB Recovery indicates stale device NVRAM (e.g. keybagd/auto-boot-once) or Preboot file mismatch.", flush=True)
                         need_reset = True
                         break
-                    if id_bin:
+                    if not info and not replug_prompted and (time.time() - llb_done_t) >= 4.0:
+                        replug_prompted = True
+                        print("        [!] Stage-2 DFU waiting for USB re-enumeration — unplug & replug Lightning cable for 1s NOW (do NOT hold buttons)...", flush=True)
+                    if id_bin and (time.time() - llb_done_t) >= 10.0:
                         try:
                             r_id = subprocess.run([id_bin, "-l"], capture_output=True, text=True, timeout=1.0)
                             if r_id.returncode == 0 and r_id.stdout.strip():
-                                last_reason = "post_llb_normal_ios"
+                                attempt_reason = "post_llb_normal_ios"
                                 saw_normal = True
                                 print("  [!] Device booted to normal iOS after LLB — re-enter DFU to retry.", flush=True)
                                 break
                         except Exception:
                             pass
-                    time.sleep(0.3)
+                    time.sleep(0.5)
                 last_llb = _short_info(info)
                 _log_raw(f"post-llb: {info}")
                 if got_ready:
                     break
-                if not saw_normal and not need_reset and last_reason != "post_llb_stayed_securerom":
-                    last_reason = "post_llb_timeout"
+                if not attempt_reason:
+                    attempt_reason = "post_llb_timeout"
+                last_reason = attempt_reason
+                attempt_reasons.append(attempt_reason)
                 if need_reset:
-                    _run_quiet([IRECOVERY, "-c", "reset"], timeout=10)
-                    time.sleep(1.0)
+                    fix_recovery_autoboot()
+                    time.sleep(1.5)
             else:
                 p1_ctx = f", p1_rc={p1_rc}, p1_tail={p1_tail!r}" if (p1_rc is not None or p1_tail) else ""
+                hist_ctx = f", history={attempt_reasons}" if attempt_reasons else ""
                 raise RuntimeError(
                     f"Failed to upload patched LLB after 3 attempts "
-                    f"(reason={last_reason}, s1_rc={last_s1_rc}, stage1={last_s1}, llb_rc={last_llb_rc}, "
+                    f"(reason={last_reason}{hist_ctx}, s1_rc={last_s1_rc}, stage1={last_s1}, llb_rc={last_llb_rc}, "
                     f"llb_out={last_llb_out!r}, post_llb={last_llb}{p1_ctx}, log: {BOOT_LOG_PATH})"
                 )
 
@@ -682,25 +862,33 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                     if is_pongo_connected():
                         break
                     time.sleep(1.0)
-            if not is_pongo_connected():
+            if not (is_pongo_connected() or _is_pongo_visible_sysfs()):
                 for p_try in range(1, 3):
                     print(f"  [3/5] Starting yigitzra1n A10 boot stage{'' if p_try == 1 else f' (retry {p_try}/2)'}...", flush=True)
                     print("        (If stuck >5s on Apple logo or black screen, briefly unplug & replug Lightning cable; use USB-A)", flush=True)
                     res, exp_to = _run_palera1n([PALERA1N, "-f", "-p", "-k", PONGO_BIN], timeout=90, check=False)
-                    p_deadline = time.time() + 6.0
+                    p_deadline = time.time() + 15.0
+                    p_found = False
+                    last_pe = 0
+                    last_ps = False
                     while time.time() < p_deadline:
-                        if is_pongo_connected():
+                        ok_p, err_p, seen_p = probe_pongo_usb()
+                        last_pe, last_ps = err_p, seen_p
+                        if ok_p:
+                            p_found = True
                             break
+                        if err_p == -3:
+                            raise RuntimeError("Permission denied opening PongoOS USB (0x05ac:0x4141). Install /etc/udev/rules.d/70-yigitzra1n.rules or run with sudo.")
                         time.sleep(0.25)
-                    if is_pongo_connected():
+                    if p_found or last_ps:
                         break
                     if p_try < 2:
                         if not exp_to:
-                            print("  [!] Boot stage USB did not enumerate (softboot glitch) — retrying...", flush=True)
+                            print(f"  [!] Boot stage USB did not enumerate (err={last_pe}) — retrying...", flush=True)
                         time.sleep(1.5)
                     else:
                         tail = "\n".join((res.stdout or "").splitlines()[-8:])
-                        raise RuntimeError(f"Boot stage failed to enter PongoOS USB (log: {BOOT_LOG_PATH})\n{tail}")
+                        raise RuntimeError(f"Boot stage failed to enter PongoOS USB (err={last_pe}, log: {BOOT_LOG_PATH})\n{tail}")
 
     pongo = PongoSession(timeout_sec=30.0)
     try:

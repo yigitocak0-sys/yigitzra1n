@@ -1,0 +1,47 @@
+{
+  "target_build": "20H392",
+  "donors": [
+    {
+      "donor": "com.apple.driver.AppleChestnutDisplayPMU",
+      "slot": "com.apple.driver.AppleUSBEthernetHost"
+    },
+    {
+      "donor": "com.apple.driver.ApplePinotLCD",
+      "slot": "com.apple.driver.AppleSPUSphere"
+    }
+  ],
+  "bindings": {
+    "0xfffffff005b2e318": "0xfffffff0059b6f48",
+    "0xfffffff005b2e358": "0xfffffff0059b6f88",
+    "0xfffffff005b2e4d0": "0xfffffff0059b7100",
+    "0xfffffff005b2e608": "0xfffffff0059b7238",
+    "0xfffffff005b2e9b4": "0xfffffff0059b75e4",
+    "0xfffffff006d1afa8": "0xfffffff006ce7620",
+    "0xfffffff006d1bb00": "0xfffffff006ce8178",
+    "0xfffffff006d266b0": "0xfffffff006cf3cc8",
+    "0xfffffff0079a6c00": "0xfffffff007a05c58",
+    "0xfffffff0079a6c08": "0xfffffff007a05c60",
+    "0xfffffff0079a6c10": "0xfffffff007a05c68"
+  },
+  "verified_vtables": [
+    {
+      "name": "AppleARMIICDevice",
+      "vtable15": "0xfffffff006d1bb10",
+      "vtable16": "0xfffffff006ce8188",
+      "expected_slots": 176
+    },
+    {
+      "name": "AppleARMMIPIDSIDevice",
+      "vtable15": "0xfffffff006d266c0",
+      "vtable16": "0xfffffff006cf3cd8",
+      "expected_slots": 179
+    }
+  ],
+  "verified_code_targets": [
+    "0xfffffff005b2e318",
+    "0xfffffff005b2e358",
+    "0xfffffff005b2e4d0",
+    "0xfffffff005b2e608",
+    "0xfffffff005b2e9b4"
+  ]
+}

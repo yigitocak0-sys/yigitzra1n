@@ -271,7 +271,31 @@ struct UpdatesView: View {
                         }
                         .listRowBackground(YGTheme.card)
                     } else if state.otaManifest == nil && !state.isA10Ios18 {
-                        Text("Pull down to check GitHub Releases for OTA patches.")
+                        if let localPatches = state.status?.installedPatches, !localPatches.isEmpty {
+                            DisclosureGroup(isExpanded: $showInstalledPatches) {
+                                ForEach(localPatches.keys.sorted(), id: \.self) { k in
+                                    HStack {
+                                        Text(k)
+                                            .font(.caption.monospaced())
+                                            .foregroundColor(YGTheme.primary)
+                                        Spacer()
+                                        Text("v\(localPatches[k] ?? "?")")
+                                            .font(.caption2.monospaced())
+                                            .foregroundColor(YGTheme.secondary)
+                                    }
+                                    .listRowBackground(YGTheme.card)
+                                }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    YGIconBadge(systemName: "checkmark.shield.fill", color: YGTheme.accent)
+                                    Text("Installed Patches (\(localPatches.count))")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundColor(YGTheme.primary)
+                                }
+                            }
+                            .listRowBackground(YGTheme.card)
+                        }
+                        Text("Pull down to check GitHub Releases for OTA updates.")
                             .font(.footnote)
                             .foregroundColor(YGTheme.secondary)
                             .listRowBackground(YGTheme.card)

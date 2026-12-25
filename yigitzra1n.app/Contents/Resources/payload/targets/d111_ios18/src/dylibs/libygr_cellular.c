@@ -4,6 +4,7 @@
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <mach/mach.h>
+#include <os/log.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -11,6 +12,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/sysctl.h>
+#include <syslog.h>
 #include <unistd.h>
 
 extern kern_return_t mach_vm_protect(vm_map_t, mach_vm_address_t, mach_vm_size_t, boolean_t, vm_prot_t);
@@ -55,6 +57,29 @@ static char g_board_short[24];
 static const char *g_target_radio = NULL;
 static bool g_kcd_done = false;
 static void (*g_vec_push_fn)(void *, void *) = NULL;
+static os_log_t g_cell_log = NULL;
+
+static void cell_log_warn(const char *msg, const char *a, const char *b) {
+    if (!g_cell_log) g_cell_log = os_log_create("com.yigitzra1n.cellular", "bundle");
+    if (g_cell_log) {
+        os_log_with_type(g_cell_log, OS_LOG_TYPE_ERROR, "%{public}s path=%{public}s fallback=%{public}s", msg, a ? a : "", b ? b : "");
+    }
+    syslog(LOG_WARNING, "libygr_cellular: %s path=%s fallback=%s", msg, a ? a : "", b ? b : "");
+}
+
+static void cell_log_info(const char *msg, const char *a, const char *b) {
+    if (!g_cell_log) g_cell_log = os_log_create("com.yigitzra1n.cellular", "bundle");
+    if (g_cell_log) {
+        os_log_with_type(g_cell_log, OS_LOG_TYPE_DEFAULT, "%{public}s src=%{public}s resolved=%{public}s", msg, a ? a : "", b ? b : "");
+    }
+}
+
+static void strip_trailing_slashes(char *buf) {
+    size_t len = strlen(buf);
+    while (len > 1 && buf[len - 1] == '/') {
+        buf[--len] = '\0';
+    }
+}
 
 static int (*g_orig_set_hw)(const char *) = NULL;
 static int (*g_orig_pri)(ygr_pri_out_t *, void *, void *, uint64_t, void *, void *) = NULL;
@@ -417,13 +442,19 @@ static int ygr_pri_hook(ygr_pri_out_t *out, void *k_name, void *k_ver, uint64_t 
 
     char canon[1024];
     const char *p = realpath(dir_c, canon) ? canon : dir_c;
-    const char *leaf = strrchr(p, '/');
-    leaf = (leaf && leaf[1]) ? leaf + 1 : p;
+    char pclean[1024];
+    snprintf(pclean, sizeof(pclean), "%s", p);
+    strip_trailing_slashes(pclean);
+    const char *leaf = strrchr(pclean, '/');
+    leaf = (leaf && leaf[1]) ? leaf + 1 : pclean;
 
     char sdir[256], mpath[300], pname[128], pver[128];
     snprintf(sdir, sizeof(sdir), YGR_CELL_DIR "/pri/%s", leaf);
     snprintf(mpath, sizeof(mpath), "%s/pri", sdir);
-    if (!load_pair_file(mpath, pname, sizeof(pname), pver, sizeof(pver))) return rc;
+    if (!load_pair_file(mpath, pname, sizeof(pname), pver, sizeof(pver))) {
+        cell_log_warn("pri lookup missing, keeping original/default PRI", pclean, mpath);
+        return rc;
+    }
 
     ensure_syms();
     if (!g_syms.cf_make || !g_syms.cf_rel || !g_syms.str_set) return rc;
@@ -434,6 +465,7 @@ static int ygr_pri_hook(ygr_pri_out_t *out, void *k_name, void *k_ver, uint64_t 
     *out->ver_cf = g_syms.cf_make(NULL, pver, YGR_UTF8);
     g_syms.str_set(out->dir_str, sdir);
     *out->kind_ptr = (uint8_t)kind;
+    cell_log_info("pri loaded", leaf, pname);
     return 1;
 }
 
@@ -442,7 +474,10 @@ static int ygr_gri_hook(void *ctx, void *k1, void *k2, int kind, int fmt, void *
     if ((rc & 1) || kind != 4 || fmt != 1 || !g_vec_push_fn) return rc;
 
     char gname[128], gver[128];
-    if (!load_pair_file(YGR_CELL_DIR "/gri", gname, sizeof(gname), gver, sizeof(gver))) return rc;
+    if (!load_pair_file(YGR_CELL_DIR "/gri", gname, sizeof(gname), gver, sizeof(gver))) {
+        cell_log_warn("gri lookup missing", YGR_CELL_DIR "/gri", "none");
+        return rc;
+    }
 
     ensure_syms();
     if (!g_syms.cf_make || !g_syms.cf_rel) return rc;
@@ -455,15 +490,67 @@ static int ygr_gri_hook(void *ctx, void *k1, void *k2, int kind, int fmt, void *
     g_vec_push_fn(vec, &rec);
     if (rec.name) g_syms.cf_rel(rec.name);
     if (rec.ver) g_syms.cf_rel(rec.ver);
+    cell_log_info("gri loaded", gname, gver);
     return 1;
+}
+
+static bool probe_bundle_alt(const char *orig, char *out_path, size_t out_sz) {
+    if (!orig || !orig[0]) return false;
+    char cleaned[1024];
+    snprintf(cleaned, sizeof(cleaned), "%s", orig);
+    strip_trailing_slashes(cleaned);
+
+    const char *leaf = strrchr(cleaned, '/');
+    leaf = (leaf && leaf[1]) ? leaf + 1 : cleaned;
+    if (!leaf[0]) return false;
+
+    const char *sp_hit = strstr(cleaned, "/Carrier Bundles/iPhone/");
+    if (sp_hit) {
+        size_t pre = (size_t)(sp_hit - cleaned);
+        snprintf(out_path, out_sz, "%.*s/CarrierBundles/iPhone/%s", (int)pre, cleaned, sp_hit + strlen("/Carrier Bundles/iPhone/"));
+        if (access(out_path, F_OK) == 0) return true;
+    }
+    const char *ns_hit = strstr(cleaned, "/CarrierBundles/iPhone/");
+    if (ns_hit) {
+        size_t pre = (size_t)(ns_hit - cleaned);
+        snprintf(out_path, out_sz, "%.*s/Carrier Bundles/iPhone/%s", (int)pre, cleaned, ns_hit + strlen("/CarrierBundles/iPhone/"));
+        if (access(out_path, F_OK) == 0) return true;
+    }
+
+    static const char *const kSearchRoots[] = {
+        "/System/Library/Carrier Bundles/iPhone",
+        "/System/Library/CarrierBundles/iPhone",
+        "/System/Library/CountryBundles/iPhone",
+        "/System/Library/Country Bundles/iPhone",
+        NULL,
+    };
+    for (int i = 0; kSearchRoots[i]; i++) {
+        snprintf(out_path, out_sz, "%s/%s", kSearchRoots[i], leaf);
+        if (access(out_path, F_OK) == 0) return true;
+    }
+    return false;
 }
 
 static ygr_cpp_str_t ensure_bundle_exists(ygr_cpp_str_t s, int kind) {
     if (kind != 4) return s;
     const char *p = ((int8_t)(s.c >> 56) < 0) ? (const char *)s.a : (const char *)&s;
-    if (access(p, F_OK) == 0) return s;
+    if (p && p[0] && access(p, F_OK) == 0) return s;
+
     ensure_syms();
-    if (g_syms.str_set) g_syms.str_set(&s, "/System/Library/Carrier Bundles/iPhone/Default.bundle");
+    if (!g_syms.str_set) return s;
+
+    char alt[1024];
+    if (probe_bundle_alt(p, alt, sizeof(alt))) {
+        g_syms.str_set(&s, alt);
+        cell_log_info("bundle path resolved via alternate root", p, alt);
+        return s;
+    }
+
+    static const char *kDefSpaced = "/System/Library/Carrier Bundles/iPhone/Default.bundle";
+    static const char *kDefCompact = "/System/Library/CarrierBundles/iPhone/Default.bundle";
+    const char *def_path = (access(kDefSpaced, F_OK) == 0) ? kDefSpaced : ((access(kDefCompact, F_OK) == 0) ? kDefCompact : kDefSpaced);
+    cell_log_warn("carrier bundle missing, falling back to Default.bundle", p, def_path);
+    g_syms.str_set(&s, def_path);
     return s;
 }
 

@@ -16,19 +16,33 @@ import fetch_deps as fd
 
 OTA_URL = "https://updates.cdn-apple.com/2026WinterFCS/patches/122-58490/E684DFDC-ADB9-4F8C-B10D-A2E05A324021/com_apple_MobileAsset_SoftwareUpdate/75ae41e13eb475497a4d2052576474246fb7fd8a.zip"
 OUT_ROOT = os.path.join(DEPS_DIR, "se2_18", "extracted")
-MARKER = os.path.join(DEPS_DIR, "se2_18", ".complete")
+MARKER = os.path.join(DEPS_DIR, "se2_18", ".complete.v3")
 
 INCLUDE_PREFIXES = [
     "Applications/MobilePhone.app",
+    "Applications/SIMSetupUIService.app/Localizable.loctable",
     "usr/sbin/fairplayd.H2",
+    "System/Library/Audio/Plug-Ins/HAL/CarPlayHalogen.driver",
     "Library/Wallpaper/Collections",
     "Library/Wallpaper/DefaultWallpapers~iphone.plist",
     "System/Library/AppPlaceholders/Passbook.app",
     "System/Library/Carrier Bundles/iPhone",
+    "System/Library/CountryBundles/iPhone",
     "System/Library/CoreServices/IconsetResources.bundle",
     "System/Library/CoreServices/SpringBoard.app",
     "System/Library/Frameworks/CoreTelephony.framework",
+    "System/Library/LocationBundles/Oos.bundle/InfoPlist.loctable",
+    "System/Library/LocationBundles/Wea.bundle/InfoPlist.loctable",
+    "System/Library/LocationBundles/WifiCalling.bundle/InfoPlist.loctable",
     "System/Library/PreferenceBundles/AccountSettings/AppleAccountSettings.bundle",
+    "System/Library/PreferenceBundles/AccountSettings/DAVSettings.bundle/DAVAdvancedSetup.loctable",
+    "System/Library/PreferenceBundles/AccountSettings/LDAPSettings.bundle/LDAPAccountSetup.loctable",
+    "System/Library/PreferenceBundles/AirPortSettings.bundle/AirPort.loctable",
+    "System/Library/PreferenceBundles/CallingLineIdRestrictionTelephonySettings.bundle/CallingLineIdRestriction.loctable",
+    "System/Library/PreferenceBundles/CarrierSettings.bundle/Carrier.loctable",
+    "System/Library/PreferenceBundles/KeyboardSettings.bundle/Keyboard.loctable",
+    "System/Library/PreferenceBundles/KeyboardSettings.bundle/Preferences_hwr.loctable",
+    "System/Library/PreferenceBundles/VPNPreferences.bundle/MobileVPN.loctable",
     "System/Library/PrivateFrameworks/BiometricKitUI.framework",
     "System/Library/PrivateFrameworks/MobileIcons.framework",
     "System/Library/PrivateFrameworks/MobileStoreUI.framework",
@@ -36,13 +50,23 @@ INCLUDE_PREFIXES = [
     "System/Library/PrivateFrameworks/NanoUniverse.framework",
     "System/Library/PrivateFrameworks/PhotoLibrary.framework",
     "System/Library/PrivateFrameworks/PhotoLibraryServices.framework",
+    "System/Library/PrivateFrameworks/Preferences.framework/Assets.car",
+    "System/Library/PrivateFrameworks/PreferencesUI.framework/Assets.car",
     "System/Library/PrivateFrameworks/ProgressUI.framework",
     "System/Library/PrivateFrameworks/PromotedContentUI.framework",
+    "System/Library/PrivateFrameworks/SIMSetupSupport.framework/Localizable.loctable",
     "System/Library/PrivateFrameworks/Settings/DisplayAndBrightnessSettings.framework",
+    "System/Library/PrivateFrameworks/SettingsCellularUI.framework/Aries.loctable",
+    "System/Library/PrivateFrameworks/SettingsCellularUI.framework/Assets.car",
+    "System/Library/PrivateFrameworks/SettingsCellularUI.framework/Cellular.loctable",
+    "System/Library/PrivateFrameworks/SettingsCellularUI.framework/VONR-D63.loctable",
     "System/Library/PrivateFrameworks/StoreKitUI.framework",
+    "System/Library/PrivateFrameworks/TelephonyPreferences.framework/SubscriptionLabel.loctable",
+    "System/Library/PrivateFrameworks/TelephonyUI.framework/Assets.car",
     "System/Library/PrivateFrameworks/TextInputUI.framework",
     "System/Library/PrivateFrameworks/WatchFacesWallpaperSupport.framework",
     "System/Library/PrivateFrameworks/Widgets.framework",
+    "System/Library/PrivateFrameworks/WirelessDiagnostics.framework/InfoPlist.loctable",
     "System/Library/PrivateFrameworks/iTunesStoreUI.framework",
     "System/Library/ProductDocuments/Notices/BuiltInApps.bundle",
     "System/Library/ProductDocuments/RegulatoryImages",
@@ -323,10 +347,17 @@ def main():
         "System/Library/PrivateFrameworks/TextInputUI.framework/KBLayouts_iPhone.dat",
         "System/Library/ThermalMonitor/D79AP-Info.plist",
         "System/Library/Carrier Bundles/iPhone/Default.bundle",
+        "System/Library/PrivateFrameworks/SettingsCellularUI.framework/Cellular.loctable",
+        "System/Library/Audio/Plug-Ins/HAL/CarPlayHalogen.driver/CarPlayHalogen",
     ]
     missing = [r for r in reqs if not os.path.exists(os.path.join(OUT_ROOT, r))]
     if missing:
         raise RuntimeError(f"Missing critical SE 2 files: {missing}")
+
+    ctry_dir = os.path.join(OUT_ROOT, "System/Library/CountryBundles/iPhone")
+    ctry_cnt = sum(len(fs) for _, _, fs in os.walk(ctry_dir)) if os.path.isdir(ctry_dir) else 0
+    if ctry_cnt == 0:
+        print("WARN SE 2 CountryBundles/iPhone not present in OTA", flush=True)
 
     iphone_cnt = 0
     for r, _, fs in os.walk(OUT_ROOT):
@@ -334,8 +365,8 @@ def main():
             rel = os.path.relpath(os.path.join(r, fn), OUT_ROOT)
             if "~iphone" in rel.lower() or "iphone" in fn.lower():
                 iphone_cnt += 1
-    print(f"OK SE 2 18.7.8 extraction complete! ({iphone_cnt} iPhone resources + MobilePhone + fairplayd.H2 + KBLayouts)", flush=True)
-    open(MARKER, "w").write("ok\n")
+    print(f"OK SE 2 18.7.8 extraction complete! ({iphone_cnt} iPhone resources + {ctry_cnt} CountryBundles + Cellular.loctable + MobilePhone + fairplayd.H2 + KBLayouts)", flush=True)
+    open(MARKER, "w").write("v2\n")
 
 if __name__ == "__main__":
     main()

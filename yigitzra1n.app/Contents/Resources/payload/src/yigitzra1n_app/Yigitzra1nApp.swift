@@ -68,7 +68,7 @@ struct Yigitzra1nApp: App {
             }
             .onChange(of: scenePhase) { phase in
                 if phase == .active {
-                    if state.status == nil && !state.isLoading {
+                    if !state.isLoading {
                         state.refreshStatus()
                     }
                     state.checkForAutoUpdate(force: false)
@@ -113,7 +113,7 @@ struct Yigitzra1nApp: App {
                 state.otaNeedsRespring = false
                 state.triggerRespring(withBackboard: false)
             }
-        } else if !state.pendingOtaPatches.isEmpty, state.otaZipAsset != nil, !state.hasPendingAppUpdate {
+        } else if state.status != nil, !state.isLoading, !state.pendingOtaPatches.isEmpty, state.otaZipAsset != nil, !state.hasPendingAppUpdate {
             bannerStrip(
                 icon: "arrow.down.circle.fill",
                 tint: YGTheme.accent,

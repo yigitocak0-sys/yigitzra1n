@@ -1,0 +1,617 @@
+{
+  "donor": "com.apple.driver.AppleSN2400Charger",
+  "slot": "com.apple.driver.usb.AppleUSBHostT7000",
+  "donor_sha256": "0a9b98d58c5c606030c394bee37b6ddd58e0d82468203f7de9ab3fe6c63a8b9a",
+  "bindings": {
+    "0xfffffff005b2e4d0": "0xfffffff0059b7100",
+    "0xfffffff005b2e608": "0xfffffff0059b7238",
+    "0xfffffff005b2e928": "0xfffffff0059b7558",
+    "0xfffffff005b2e9b4": "0xfffffff0059b75e4",
+    "0xfffffff005c801dc": "0xfffffff005f1d1dc",
+    "0xfffffff005d62348": "0xfffffff005f14370",
+    "0xfffffff005d62368": "0xfffffff005f14390",
+    "0xfffffff005d62430": "0xfffffff005f14458",
+    "0xfffffff005d62444": "0xfffffff005f1446c",
+    "0xfffffff005d6245c": "0xfffffff005f14484",
+    "0xfffffff005d62460": "0xfffffff005f14488",
+    "0xfffffff005d624a4": "0xfffffff005f144cc",
+    "0xfffffff005d624c8": "0xfffffff005f144f0",
+    "0xfffffff005d6252c": "0xfffffff005f14554",
+    "0xfffffff005d62548": "0xfffffff005f14570",
+    "0xfffffff006d1bb00": "0xfffffff006ce8178",
+    "0xfffffff0079a6c00": "0xfffffff007a05c58",
+    "0xfffffff0079a6c08": "0xfffffff007a05c60",
+    "0xfffffff0079b0720": "0xfffffff007a611e0",
+    "0xfffffff0079b07a0": "0xfffffff007a61260"
+  },
+  "private_got": {
+    "0x50": "0xfffffff005b2e608",
+    "0x58": "0xfffffff005b2e4d0",
+    "0x60": "0xfffffff006d1bb00",
+    "0x68": "0xfffffff005c801dc",
+    "0x80": "0xfffffff0079b0720",
+    "0x88": "0xfffffff005d624c8",
+    "0x90": "0xfffffff005d6252c",
+    "0x98": "0xfffffff005d62548",
+    "0xa0": "0xfffffff005d624a4",
+    "0xa8": "0xfffffff005d62348",
+    "0xb0": "0xfffffff005d62368",
+    "0x140": "0xfffffff0079a6c08",
+    "0x148": "0xfffffff0079a6c00",
+    "0x150": "0xfffffff0079b07a0"
+  },
+  "globals": {
+    "newAppleARMFunction": [
+      "0xfffffff0079a6c00",
+      "0xfffffff005b2efbc",
+      "0xfffffff0059b7bec"
+    ],
+    "callAppleARMFunction": [
+      "0xfffffff0079a6c08",
+      "0xfffffff005b2efd0",
+      "0xfffffff0059b7c00"
+    ],
+    "USB": [
+      "0xfffffff0079b07a0",
+      "0xfffffff005d666f0",
+      "0xfffffff005f18618"
+    ]
+  },
+  "private_vtables": {
+    "AppleARMFunction": [
+      "0xfffffff006d1afa8",
+      "0xfffffff006ce7620",
+      17
+    ],
+    "AppleARMFunctionCharger": [
+      "0xfffffff006dbf9e8",
+      "0xfffffff006e24ba8",
+      46
+    ],
+    "AppleARMIICDevice": [
+      "0xfffffff006d1bb10",
+      "0xfffffff006ce8188",
+      174
+    ],
+    "IOHIDDevice": [
+      "0xfffffff006d50fa0",
+      "0xfffffff006d2cf10",
+      229
+    ],
+    "AppleARMPMUSensor": [
+      "0xfffffff006d8a460",
+      "0xfffffff006e28b60",
+      230
+    ],
+    "AppleARMPMUTempSensor": [
+      "0xfffffff006d8ac40",
+      "0xfffffff006e29348",
+      230
+    ],
+    "AppleARMPMUPowerSensor": [
+      "0xfffffff006d8b420",
+      "0xfffffff006e29b30",
+      230
+    ],
+    "IOHIDEventService": [
+      "0xfffffff006d4f180",
+      "0xfffffff006d2b0d0",
+      217
+    ],
+    "AppleARMPMUCharger": [
+      "0xfffffff006dbf378",
+      "0xfffffff006e24538",
+      184
+    ],
+    "AppleARMPMUPowerSource": [
+      "0xfffffff006dbfe78",
+      "0xfffffff006e25038",
+      182
+    ]
+  },
+  "private_virtual_targets": {
+    "0xfffffff005b2e35c": "0xfffffff0059b6f8c",
+    "0xfffffff005b2e360": "0xfffffff0059b6f90",
+    "0xfffffff005b2e3a4": "0xfffffff0059b6fd4",
+    "0xfffffff005b2e9b4": "0xfffffff0059b75e4",
+    "0xfffffff005b2e928": "0xfffffff0059b7558",
+    "0xfffffff005b2e8fc": "0xfffffff0059b752c",
+    "0xfffffff005d6236c": "0xfffffff005f14394",
+    "0xfffffff005d62370": "0xfffffff005f14398",
+    "0xfffffff005d62374": "0xfffffff005f1439c",
+    "0xfffffff005d62430": "0xfffffff005f14458",
+    "0xfffffff005d62444": "0xfffffff005f1446c",
+    "0xfffffff005d6245c": "0xfffffff005f14484",
+    "0xfffffff005d62460": "0xfffffff005f14488",
+    "0xfffffff005d62480": "0xfffffff005f144a8",
+    "0xfffffff005d6247c": "0xfffffff005f144a4",
+    "0xfffffff005d62474": "0xfffffff005f1449c",
+    "0xfffffff005b300c4": "0xfffffff0059b8d0c",
+    "0xfffffff005b300c8": "0xfffffff0059b8d10",
+    "0xfffffff005b3010c": "0xfffffff0059b8d54",
+    "0xfffffff005b303d8": "0xfffffff0059b9078",
+    "0xfffffff005b30438": "0xfffffff0059b90d8",
+    "0xfffffff005b3043c": "0xfffffff0059b90dc",
+    "0xfffffff005b30238": "0xfffffff0059b8e80",
+    "0xfffffff005b3025c": "0xfffffff0059b8ea4",
+    "0xfffffff005b302c8": "0xfffffff0059b8f64",
+    "0xfffffff005b303c8": "0xfffffff0059b9068",
+    "0xfffffff005b302f4": "0xfffffff0059b8f90",
+    "0xfffffff005bf04e4": "0xfffffff005b1001c",
+    "0xfffffff005bf04e8": "0xfffffff005b10020",
+    "0xfffffff005bf052c": "0xfffffff005b10064",
+    "0xfffffff005bf82c0": "0xfffffff005b18f00",
+    "0xfffffff005bdadbc": "0xfffffff005afa094",
+    "0xfffffff005bd9438": "0xfffffff005af8614",
+    "0xfffffff005bdab38": "0xfffffff005af9e10",
+    "0xfffffff005bd94b0": "0xfffffff005af868c",
+    "0xfffffff005bda6b0": "0xfffffff005af9988",
+    "0xfffffff005bdc79c": "0xfffffff005afba30",
+    "0xfffffff005bdb0fc": "0xfffffff005afa3d4",
+    "0xfffffff005bdb1d0": "0xfffffff005afa4a8",
+    "0xfffffff005bdb268": "0xfffffff005afa540",
+    "0xfffffff005bda854": "0xfffffff005af9b2c",
+    "0xfffffff005bdcfdc": "0xfffffff005afc280",
+    "0xfffffff005bdce74": "0xfffffff005afc118",
+    "0xfffffff005bf0584": "0xfffffff005b100bc",
+    "0xfffffff005bdb2dc": "0xfffffff005afa5b4",
+    "0xfffffff005bdb2e0": "0xfffffff005afa5b8",
+    "0xfffffff005bdb3f0": "0xfffffff005afa6c8",
+    "0xfffffff005bdb47c": "0xfffffff005afa754",
+    "0xfffffff005bdb508": "0xfffffff005afa7e0",
+    "0xfffffff005bdb594": "0xfffffff005afa86c",
+    "0xfffffff005bdb620": "0xfffffff005afa8f8",
+    "0xfffffff005bdb6ac": "0xfffffff005afa984",
+    "0xfffffff005bdb324": "0xfffffff005afa5fc",
+    "0xfffffff005bdb368": "0xfffffff005afa640",
+    "0xfffffff005bdb3ac": "0xfffffff005afa684",
+    "0xfffffff005bdb738": "0xfffffff005afaa10",
+    "0xfffffff005bdb740": "0xfffffff005afaa18",
+    "0xfffffff005bdb74c": "0xfffffff005afaa24",
+    "0xfffffff005bdb84c": "0xfffffff005afab54",
+    "0xfffffff005bdb968": "0xfffffff005afac70",
+    "0xfffffff005bdb974": "0xfffffff005afac7c",
+    "0xfffffff005bdba20": "0xfffffff005afad28",
+    "0xfffffff005bdba38": "0xfffffff005afad40",
+    "0xfffffff005bdba74": "0xfffffff005afad7c",
+    "0xfffffff005bda8ec": "0xfffffff005af9bc4",
+    "0xfffffff005bdbab4": "0xfffffff005afadbc",
+    "0xfffffff005bf0b1c": "0xfffffff005b10654",
+    "0xfffffff005bdbd14": "0xfffffff005afb01c",
+    "0xfffffff005bdc490": "0xfffffff005afb724",
+    "0xfffffff005bdc4c0": "0xfffffff005afb754",
+    "0xfffffff005bdc52c": "0xfffffff005afb7c0",
+    "0xfffffff005bdc598": "0xfffffff005afb82c",
+    "0xfffffff005bdcabc": "0xfffffff005afbd50",
+    "0xfffffff005bdcb38": "0xfffffff005afbdcc",
+    "0xfffffff005bdcd24": "0xfffffff005afbfc8",
+    "0xfffffff005bdcdc8": "0xfffffff005afc06c",
+    "0xfffffff005bdce6c": "0xfffffff005afc110",
+    "0xfffffff005bdc608": "0xfffffff005afb89c",
+    "0xfffffff005bdc698": "0xfffffff005afb92c",
+    "0xfffffff005bf0a3c": "0xfffffff005b10574",
+    "0xfffffff005bdd058": "0xfffffff005afc2b4",
+    "0xfffffff005bdd060": "0xfffffff005afc2bc",
+    "0xfffffff005bdd068": "0xfffffff005afc2c4",
+    "0xfffffff005bdd074": "0xfffffff005afc2d0",
+    "0xfffffff005bdd07c": "0xfffffff005afc2d8",
+    "0xfffffff005bdd080": "0xfffffff005afc2dc",
+    "0xfffffff005bdd16c": "0xfffffff005afc3c8",
+    "0xfffffff005bdd174": "0xfffffff005afc3d0",
+    "0xfffffff005bdd29c": "0xfffffff005afc4f8",
+    "0xfffffff005bdd88c": "0xfffffff005afce44",
+    "0xfffffff005bdd890": "0xfffffff005afce48",
+    "0xfffffff005bdd894": "0xfffffff005afce4c",
+    "0xfffffff005bf0640": "0xfffffff005b10178",
+    "0xfffffff005bf06bc": "0xfffffff005b101f4",
+    "0xfffffff005bf0738": "0xfffffff005b10270",
+    "0xfffffff005bf07b4": "0xfffffff005b102ec",
+    "0xfffffff005bf081c": "0xfffffff005b10354",
+    "0xfffffff005bf08f8": "0xfffffff005b10430",
+    "0xfffffff005bf095c": "0xfffffff005b10494",
+    "0xfffffff005bf09c8": "0xfffffff005b10500",
+    "0xfffffff005bf0aa4": "0xfffffff005b105dc",
+    "0xfffffff005bf0b0c": "0xfffffff005b10644",
+    "0xfffffff005bf0b14": "0xfffffff005b1064c",
+    "0xfffffff005bf0890": "0xfffffff005b103c8",
+    "0xfffffff005c80168": "0xfffffff005f1d168",
+    "0xfffffff005c8016c": "0xfffffff005f1d16c",
+    "0xfffffff005c80170": "0xfffffff005f1d170",
+    "0xfffffff005c80568": "0xfffffff005f1d568",
+    "0xfffffff005c805a8": "0xfffffff005f1d5a8",
+    "0xfffffff005c805b0": "0xfffffff005f1d5b0",
+    "0xfffffff005c803c0": "0xfffffff005f1d3c0",
+    "0xfffffff005c80634": "0xfffffff005f1d634",
+    "0xfffffff005c80638": "0xfffffff005f1d638",
+    "0xfffffff005c8067c": "0xfffffff005f1d67c",
+    "0xfffffff005c80754": "0xfffffff005f1d754",
+    "0xfffffff005c8075c": "0xfffffff005f1d75c",
+    "0xfffffff005c80764": "0xfffffff005f1d764",
+    "0xfffffff005c80870": "0xfffffff005f1d870",
+    "0xfffffff005c80874": "0xfffffff005f1d874",
+    "0xfffffff005c808b8": "0xfffffff005f1d8b8",
+    "0xfffffff005c80a54": "0xfffffff005f1da54",
+    "0xfffffff005c80a4c": "0xfffffff005f1da4c",
+    "0xfffffff005c80a5c": "0xfffffff005f1da5c",
+    "0xfffffff005c80990": "0xfffffff005f1d990",
+    "0xfffffff005bd9398": "0xfffffff005af8574",
+    "0xfffffff005bd939c": "0xfffffff005af8578",
+    "0xfffffff005bd93e0": "0xfffffff005af85bc",
+    "0xfffffff005bdb2d4": "0xfffffff005afa5ac",
+    "0xfffffff005bdbc8c": "0xfffffff005afaf94",
+    "0xfffffff005bdc734": "0xfffffff005afb9c8",
+    "0xfffffff005d5807c": "0xfffffff005f0a07c",
+    "0xfffffff005d58080": "0xfffffff005f0a080",
+    "0xfffffff005d580c4": "0xfffffff005f0a0c4",
+    "0xfffffff005d635c0": "0xfffffff005f154b4",
+    "0xfffffff005d5e848": "0xfffffff005f1088c",
+    "0xfffffff005d64adc": "0xfffffff005f16a00",
+    "0xfffffff005d58b00": "0xfffffff005f0ab00",
+    "0xfffffff005d58b20": "0xfffffff005f0ab20",
+    "0xfffffff005d58220": "0xfffffff005f0a220",
+    "0xfffffff005d64268": "0xfffffff005f1618c",
+    "0xfffffff005d64800": "0xfffffff005f16724",
+    "0xfffffff005d647d4": "0xfffffff005f166f8",
+    "0xfffffff005d58b40": "0xfffffff005f0ab40",
+    "0xfffffff005d5a214": "0xfffffff005f0c274",
+    "0xfffffff005d5aa14": "0xfffffff005f0ca74",
+    "0xfffffff005d5cdb8": "0xfffffff005f0ee18",
+    "0xfffffff005d5ead4": "0xfffffff005f10b18",
+    "0xfffffff005d5fda8": "0xfffffff005f11e28",
+    "0xfffffff005d605e0": "0xfffffff005f125d8",
+    "0xfffffff005d5ebf8": "0xfffffff005f10c3c",
+    "0xfffffff005d60d54": "0xfffffff005f12d78",
+    "0xfffffff005d5a42c": "0xfffffff005f0c48c",
+    "0xfffffff005d5f5a4": "0xfffffff005f11620",
+    "0xfffffff005d62100": "0xfffffff005f14128",
+    "0xfffffff005d60c90": "0xfffffff005f12cb4",
+    "0xfffffff005d5f978": "0xfffffff005f119f8",
+    "0xfffffff005d620f8": "0xfffffff005f14120",
+    "0xfffffff005d6354c": "0xfffffff005f15440",
+    "0xfffffff005d63550": "0xfffffff005f15444",
+    "0xfffffff005d63554": "0xfffffff005f15448",
+    "0xfffffff005d63610": "0xfffffff005f15504",
+    "0xfffffff005d64258": "0xfffffff005f1617c",
+    "0xfffffff005d64260": "0xfffffff005f16184",
+    "0xfffffff005d64b08": "0xfffffff005f16a2c",
+    "0xfffffff005d64cf0": "0xfffffff005f16c14",
+    "0xfffffff005d65018": "0xfffffff005f16f3c",
+    "0xfffffff005d65d58": "0xfffffff005f17c80",
+    "0xfffffff005d647fc": "0xfffffff005f16720",
+    "0xfffffff005d65b54": "0xfffffff005f17a7c",
+    "0xfffffff005d65d64": "0xfffffff005f17c8c",
+    "0xfffffff005d65034": "0xfffffff005f16f58"
+  },
+  "layouts": {
+    "AppleARMFunction": [
+      "0xfffffff006d2d170",
+      "0xfffffff006cfbcc8",
+      40,
+      "12111"
+    ],
+    "AppleARMIICController": [
+      "0xfffffff006d2d270",
+      "0xfffffff006cfbdc8",
+      216,
+      "121111121222121211222111112"
+    ],
+    "AppleARMIICDevice": [
+      "0xfffffff006d2d2b0",
+      "0xfffffff006cfbe08",
+      160,
+      "12111112122212121122"
+    ],
+    "AppleARMFunctionCharger": [
+      "0xfffffff006dc11f8",
+      "0xfffffff006e26438",
+      64,
+      "12111111"
+    ],
+    "AppleARMPMUSensor": [
+      "0xfffffff006d8fc40",
+      "0xfffffff006e2e370",
+      240,
+      "121111121222121211111112111121"
+    ],
+    "AppleARMPMUTempSensor": [
+      "0xfffffff006d8fc80",
+      "0xfffffff006e2e3b0",
+      240,
+      "121111121222121211111112111121"
+    ],
+    "AppleARMPMUPowerSensor": [
+      "0xfffffff006d8fcc0",
+      "0xfffffff006e2e3f0",
+      256,
+      "12111112122212121111111211112122"
+    ],
+    "IOHIDDevice": [
+      "0xfffffff006d547d8",
+      "0xfffffff006d308d8",
+      208,
+      "12111112122212121121112221"
+    ],
+    "IORegistryEntry": [
+      "0xfffffff007141730",
+      "0xfffffff00716f6f0",
+      40,
+      "12111"
+    ],
+    "IOService": [
+      "0xfffffff007141930",
+      "0xfffffff00716f8f0",
+      136,
+      "12111112122212121"
+    ],
+    "IOWorkLoop": [
+      "0xfffffff0071421b0",
+      "0xfffffff0071700f0",
+      72,
+      "121111121"
+    ],
+    "IOEventSource": [
+      "0xfffffff0071422b0",
+      "0xfffffff0071701f0",
+      72,
+      "121112111"
+    ],
+    "IOInterruptEventSource": [
+      "0xfffffff007142370",
+      "0xfffffff0071702b0",
+      104,
+      "1211121111221"
+    ],
+    "IOTimerEventSource": [
+      "0xfffffff0071425b0",
+      "0xfffffff0071704f0",
+      96,
+      "121112111121"
+    ],
+    "IOHIDEventService": [
+      "0xfffffff006d54b98",
+      "0xfffffff006d30f18",
+      200,
+      "1211111212221212111111121"
+    ],
+    "AppleARMPMUCharger": [
+      "0xfffffff006dc11b8",
+      "0xfffffff006e26378",
+      1192,
+      "12111112122212121211111111111111111111112111111111111222112222222211112212111111111112222121222222222222211222221222121222222221111122222212121111212"
+    ],
+    "AppleARMPMUPowerSource": [
+      "0xfffffff006dc1278",
+      "0xfffffff006e26578",
+      600,
+      "121111121222121212111111111111111111111121111111111112221122222222111122121"
+    ],
+    "IOPMPowerSource": [
+      "0xfffffff007141ff0",
+      "0xfffffff00716ffb0",
+      312,
+      "121111121222121212111111111111111111111"
+    ]
+  },
+  "code_sha256": {
+    "com.apple.driver.AppleARMPlatform": [
+      [
+        "0xfffffff005b2a000",
+        212848,
+        "c80a6e6cbb565ae2ab967229988169f292da4a9878c098faf3bf846bec498c2a"
+      ],
+      [
+        "0xfffffff0059b3000",
+        230100,
+        "b5828332c0a318285e85cb848fd5065cee253a63561053344587c461b95478e7"
+      ]
+    ],
+    "com.apple.driver.AppleARMPMU": [
+      [
+        "0xfffffff005d62348",
+        540,
+        "74ab80d575fbba37e8310d8d810d3da19c90f48008a50182b0e58e61d734236b"
+      ],
+      [
+        "0xfffffff005f14370",
+        540,
+        "e20c8177028a98b3c66bd67498dd4eb7cfb1acb77adf7dd0296da6c0fcffbf27"
+      ]
+    ],
+    "com.apple.driver.AppleEmbeddedTempSensor": [
+      [
+        "0xfffffff005c7c000",
+        69808,
+        "081692961d7be233f4bd016bc000e2133bf20131ce24eaa2b64c80bd7cfffb77"
+      ],
+      [
+        "0xfffffff005f19000",
+        69864,
+        "337b12bc8fc05461e27cf86373d87258e26a3c0f7d525870b8ea07c00e7fc5c8"
+      ]
+    ],
+    "com.apple.iokit.IOHIDFamily": [
+      [
+        "0xfffffff005bbc000",
+        258776,
+        "6f8ae05f4ee9b7ba7e66d1b0b9b6d0a5ea5857aa5b3910a6be2769f778305e4a"
+      ],
+      [
+        "0xfffffff005ad9000",
+        276644,
+        "655faefae29c0596f81130859951070b9096d672c6ddd3312522b8b2f126ca37"
+      ]
+    ]
+  },
+  "calls": {
+    "IOService::super": {
+      "0x2c0": [
+        "021c/0220"
+      ],
+      "0x3b8": [
+        "09b0/09e8"
+      ]
+    },
+    "IOService": {
+      "0x378": [
+        "0288/0290",
+        "0ac0/0ac8",
+        "0bbc/0bc4",
+        "0bec/0bf4",
+        "0cac/0cb0",
+        "0d10/0d14",
+        "0ef8/0efc",
+        "1634/1638",
+        "1a84/1a88",
+        "1ac0/1ac4",
+        "2e1c/2e20",
+        "3460/3464"
+      ],
+      "0x2a0": [
+        "032c/0338"
+      ],
+      "0x118": [
+        "1b48/1b58",
+        "1bd0/1be0",
+        "1c30/1c40"
+      ]
+    },
+    "IOWorkLoop": {
+      "0xa0": [
+        "029c/02a0",
+        "1a94/1a98",
+        "1ad0/1ad4"
+      ],
+      "0x100": [
+        "0bfc/0c34",
+        "0ad0/0c34",
+        "0bcc/0c34",
+        "0cc0/0ce4",
+        "0d20/0d40",
+        "0f04/0f24",
+        "1644/1660",
+        "2e40/2e70",
+        "346c/348c"
+      ]
+    },
+    "AppleARMIICDevice": {
+      "0x118": [
+        "02ac/02bc"
+      ],
+      "0x560": [
+        "02fc/0318",
+        "0518/0530",
+        "0808/081c",
+        "0884/0894",
+        "0fcc/0fe4",
+        "1384/139c",
+        "1410/1428",
+        "14a4/14b4",
+        "2cb4/2cd0",
+        "2cf4/2d08"
+      ]
+    },
+    "IOInterruptEventSource": {
+      "0xb0": [
+        "0344/0348"
+      ],
+      "0xf8": [
+        "152c/153c"
+      ]
+    },
+    "AppleARMFunction": {
+      "0x80": [
+        "06a0/06b0",
+        "31c8/31e8"
+      ]
+    },
+    "OSData": {
+      "0xd8": [
+        "0a10/0a14",
+        "0a64/0a68",
+        "0b54/0b5c",
+        "1b84/1b8c",
+        "1c10/1c18"
+      ],
+      "0xa0": [
+        "0b3c/0b44",
+        "1b70/1b74",
+        "1bfc/1c00",
+        "1c58/1c5c"
+      ],
+      "0xe0": [
+        "1c6c/1c7c"
+      ]
+    },
+    "IOTimerEventSource": {
+      "0xf0": [
+        "15dc/15e4",
+        "1fb8/1fd0",
+        "1fc8/1fd0",
+        "2410/2414"
+      ],
+      "0x100": [
+        "2b10/2b20"
+      ]
+    },
+    "OSSet": {
+      "0xf0": [
+        "21a0/21a8"
+      ]
+    },
+    "AppleARMFunctionCharger": {
+      "0x130": [
+        "224c/2258"
+      ],
+      "0x138": [
+        "2264/2270"
+      ],
+      "0xe8": [
+        "28a8/28ac"
+      ],
+      "0x108": [
+        "2f70/2f78"
+      ],
+      "0x160": [
+        "34b0/34c8"
+      ]
+    },
+    "OSDictionary": {
+      "0x138": [
+        "2da4/2db4",
+        "2e78/2e88",
+        "2ef8/2f08",
+        "2fb0/2fc0",
+        "3090/30a0",
+        "30d8/30e8",
+        "3174/3184",
+        "3260/3270",
+        "32dc/32ec",
+        "3348/3368",
+        "33ec/33fc",
+        "3420/342c",
+        "3498/34a8"
+      ]
+    },
+    "OSBoolean": {
+      "0x88": [
+        "2de8/2df0",
+        "2e2c/2e34",
+        "30c4/30c8",
+        "310c/320c",
+        "344c/3450"
+      ]
+    },
+    "OSNumber": {
+      "0xa8": [
+        "2ea8/2eac",
+        "2f28/2f2c",
+        "2fe8/2fec",
+        "3130/3134",
+        "3208/320c",
+        "3290/3294",
+        "330c/3310"
+      ]
+    }
+  },
+  "output_exec_sha256": "905ed2a4a2b6294183c86ac8a960aec645876f4aee2edc9007efa7ff796da951"
+}

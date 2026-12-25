@@ -145,6 +145,7 @@ def main() -> None:
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--skip-thermal", action="store_true")
+    ap.add_argument("--disable-thermal", action="store_true")
     args = ap.parse_args()
 
     root = Path(args.root_dir).resolve()
@@ -272,7 +273,7 @@ def main() -> None:
 
         _, is_ios18_out, _ = sh("uname -r 2>/dev/null || true")
         is_ios18 = is_ios18_out.strip().startswith(("24.", "25."))
-        if not args.skip_thermal and not is_ios18:
+        if args.disable_thermal and not args.skip_thermal and not is_ios18:
             for board in ("N71mAP", "N71AP"):
                 p = f"/System/Library/ThermalMonitor/{board}-Info.plist"
                 bak = f"/usr/local/share/backups/{board}-Info.plist.orig"

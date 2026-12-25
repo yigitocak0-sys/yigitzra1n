@@ -1,3 +1,4 @@
+#include <copyfile.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -57,13 +58,6 @@ int main(void) {
         "    chown 0:0 \"/System/Library/LaunchDaemons/com.apple.jetsamproperties.${jt}.plist\" 2>/dev/null || true; "
         "    chmod 644 \"/System/Library/LaunchDaemons/com.apple.jetsamproperties.${jt}.plist\" 2>/dev/null || true; "
         "  done; "
-        "fi; "
-
-        "if [ ! -e /usr/local/share/yigitzra1n/.statusbar_disabled ] && [ -f /usr/local/share/yigitzra1n/statusBarOverrides ]; then "
-        "  mkdir -p /private/var/mobile/Library/SpringBoard; "
-        "  cp -f /usr/local/share/yigitzra1n/statusBarOverrides /private/var/mobile/Library/SpringBoard/statusBarOverrides; "
-        "  chown 501:501 /private/var/mobile/Library/SpringBoard/statusBarOverrides 2>/dev/null || true; "
-        "  chmod 644 /private/var/mobile/Library/SpringBoard/statusBarOverrides; "
         "fi; "
 
         "FB_MARK=/private/var/mobile/Library/Preferences/.ygr_a10_firstboot_done; "
@@ -134,6 +128,38 @@ int main(void) {
     );
     if (rc != 0) {
         fprintf(stderr, "ygr_a10_daemon: boot script returned %d\n", rc);
+    }
+
+    {
+        int sim_present = 0;
+        FILE *sf = fopen("/var/mobile/Library/Preferences/com.yigitzra1n.sim_state", "r");
+        if (sf) {
+            int ch = fgetc(sf);
+            if (ch == '1') sim_present = 1;
+            fclose(sf);
+        }
+        struct stat st_mob, st_sb;
+        if (!sim_present &&
+            stat("/private/var/mobile", &st_mob) == 0 && S_ISDIR(st_mob.st_mode) &&
+            access("/usr/local/share/yigitzra1n/.statusbar_disabled", F_OK) != 0 &&
+            access("/usr/local/share/yigitzra1n/statusBarOverrides", R_OK) == 0 &&
+            (stat("/private/var/mobile/Library/SpringBoard/statusBarOverrides", &st_sb) != 0 ||
+             st_sb.st_size != 3944)) {
+            struct stat st_lib;
+            if (stat("/private/var/mobile/Library", &st_lib) != 0) {
+                mkdir("/private/var/mobile/Library", 0755);
+                chown("/private/var/mobile/Library", 501, 501);
+            }
+            if (stat("/private/var/mobile/Library/SpringBoard", &st_lib) != 0) {
+                mkdir("/private/var/mobile/Library/SpringBoard", 0755);
+                chown("/private/var/mobile/Library/SpringBoard", 501, 501);
+            }
+            copyfile("/usr/local/share/yigitzra1n/statusBarOverrides",
+                     "/private/var/mobile/Library/SpringBoard/statusBarOverrides",
+                     NULL, COPYFILE_DATA);
+            chmod("/private/var/mobile/Library/SpringBoard/statusBarOverrides", 0644);
+            chown("/private/var/mobile/Library/SpringBoard/statusBarOverrides", 501, 501);
+        }
     }
 
     return 0;

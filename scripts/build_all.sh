@@ -170,7 +170,7 @@ CURRENT_STEP="3/20 sn2400_charger_daemon"
 if is_up_to_date "$BIN_DIR/sn2400_charger_daemon" "$ROOT_DIR/src/sn2400_charger_daemon.c" "$ROOT_DIR/entitlements/sn2400_charger_daemon.entitlements.plist"; then
   echo "[3/20] sn2400_charger_daemon up to date."
 else
-  echo "[3/20] Building sn2400_charger_daemon (v10: boot clock, D2255 rails, AOP, thermal-aware adaptive 1.5A, low-wakeup)..."
+  echo "[3/20] Building sn2400_charger_daemon (v11: boot clock, D2255 rails, AOP, 500mA default, 1000mA opt-in)..."
   run_logged "$LINENO" "${CLANG[@]}" -framework CoreFoundation \
     "$ROOT_DIR/src/sn2400_charger_daemon.c" \
     -o "$BIN_DIR/sn2400_charger_daemon"

@@ -41,7 +41,12 @@ SEP_LESS_PATCH_OFFSETS = {
     0x1DF08F8,
     0x0656E88,
 }
-LATE_SKIP_OFFSETS = set()
+LATE_SKIP_OFFSETS = {
+    0x15EC24C,  # Site1: native AppleSN2400Charger provides real IsCharging
+    0x15F2A88,  # Site2: native AppleSN2400Charger provides real ExternalConnected/InflowInhibit
+    0x15EAF60,  # Site4: native AppleSN2400Charger restores adapterInfo() for _smoothSOC
+    0x07E1E00,  # IOPMrootDomain::checkSleepAllowed: allow real hardware S2R deep sleep
+}
 APFS_SSV_LIVEFS_PATCHES = [
     (
         0x1C9B364,
@@ -362,7 +367,7 @@ def main() -> None:
             check=True,
         )
 
-        print("[6/9] Relinking AppleD2255PMU (PMU + RTC + clean shutdown) from 15.8.8 -> 16.7.16 (in-place)...")
+        print("[6/11] Relinking AppleD2255PMU (PMU + RTC + clean shutdown) from 15.8.8 -> 16.7.16 (in-place)...")
         kc_pmu = tmp / "kc16_pmu.dec"
         subprocess.run(
             [
@@ -376,14 +381,42 @@ def main() -> None:
             check=True,
         )
 
-        print("[7/9] Applying proven AppleARMPMU Site1/2/3/4 (num-docks==0 guard) & AOP v6 patches...")
-        aop_buf = bytearray(kc_pmu.read_bytes())
+        print("[7/11] Relinking AppleChestnutDisplayPMU + ApplePinotLCD (S2R display/touch resume) from 15.8.8 -> 16.7.16...")
+        kc_disp = tmp / "kc16_disp.dec"
+        subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT_DIR / "relink_display_s2r.py"),
+                "--kc15", str(kc15_dec),
+                "--kc16", str(kc_pmu),
+                "--out", str(kc_disp),
+                "--bindings", str(SCRIPT_DIR / "display_s2r_bindings_20h392.json"),
+            ],
+            check=True,
+        )
+
+        print("[8/11] Relinking AppleSN2400Charger (native charging + S2R IRQ/HDQ arbitration) from 15.8.8 -> 16.7.16...")
+        kc_chg = tmp / "kc16_chg.dec"
+        subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT_DIR / "relink_sn2400.py"),
+                "--kc15", str(kc15_dec),
+                "--kc16", str(kc_disp),
+                "--out", str(kc_chg),
+                "--bindings", str(SCRIPT_DIR / "sn2400_bindings_20h392.json"),
+            ],
+            check=True,
+        )
+
+        print("[9/11] Applying AppleARMPMU Site3/Site5 NULL guards, SEP sleep bypass & AOP v6 patches (S2R enabled)...")
+        aop_buf = bytearray(kc_chg.read_bytes())
         active_late = [p for p in LATE_KERNEL_PATCHES if p[0] not in LATE_SKIP_OFFSETS]
         apply_patches(aop_buf, active_late)
         kc_aop = tmp / "kc16_aop.dec"
         kc_aop.write_bytes(aop_buf)
 
-        print("[8/9] Applying Kernel64Patcher (-e -h: SSV seal & iOS 16 root-hash bypass)...")
+        print("[10/11] Applying Kernel64Patcher (-e -h: SSV seal & iOS 16 root-hash bypass)...")
         kc_k64 = tmp / "kc16_k64.dec"
         subprocess.run(
             [str(HOST_BIN_DIR / "Kernel64Patcher"), str(kc_aop), str(kc_k64), "-e", "-h"],
@@ -392,10 +425,10 @@ def main() -> None:
 
         final_buf = bytearray(kc_k64.read_bytes())
         if args.skip_ssv:
-            print("[9/9] Applying targeted APFS livefs/root-hash patches (--skip-ssv static)...")
+            print("[11/11] Applying targeted APFS livefs/root-hash patches (--skip-ssv static)...")
             apply_patches(final_buf, APFS_SSV_LIVEFS_PATCHES)
         else:
-            print("[9/9] Keeping dynamic APFS SSV hooks (default boot mounts livefs R/W; pass '--sealed-ssv' for sealed snapshot)...")
+            print("[11/11] Keeping dynamic APFS SSV hooks (default boot mounts livefs R/W; pass '--sealed-ssv' for sealed snapshot)...")
 
         print("[+] Packing LZSS IM4P with 49152-byte KPP extra and verifying round-trip...")
         out_im4p = pyimg4.IM4P(fourcc=fourcc, description=desc, payload=bytes(final_buf))

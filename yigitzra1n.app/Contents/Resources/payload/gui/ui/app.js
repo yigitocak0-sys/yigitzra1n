@@ -26,6 +26,8 @@
   let scriptInDfuCountdown = false;
   let selectedTarget = "auto";
   let lastDetectedTarget = "";
+  let pendingImage = null;
+  let logExpanded = false;
   try { selectedTarget = localStorage.getItem("yigitz_gui_target") || "auto"; } catch {}
 
   const KNOWN_TARGETS = new Set(["n71_ios16", "d111_ios18", "d101_ios18"]);
@@ -186,12 +188,16 @@
 
   const switchTab = (tab) => {
     activeTab = tab;
-    document.querySelectorAll(".seg-btn").forEach((b) => {
+    document.querySelectorAll(".nav-btn").forEach((b) => {
       b.setAttribute("aria-selected", b.dataset.tab === tab ? "true" : "false");
     });
     document.querySelectorAll(".pane").forEach((p) => {
       p.hidden = p.id !== `tab-${tab}`;
     });
+    const sb = document.getElementById("app-sidebar");
+    const mobBtn = document.getElementById("sb-mobile-btn");
+    if (sb) sb.classList.remove("open");
+    if (mobBtn) mobBtn.setAttribute("aria-expanded", "false");
     if (tab === "messages") {
       loadMessages(false);
       syncCrashDrawer(true);
@@ -206,9 +212,56 @@
     }
   };
 
-  document.querySelectorAll(".seg-btn").forEach((b) => {
+  document.querySelectorAll(".nav-btn").forEach((b) => {
     b.addEventListener("click", () => switchTab(b.dataset.tab));
   });
+
+  const sbEl = document.getElementById("app-sidebar");
+  const sbMobBtn = document.getElementById("sb-mobile-btn");
+  if (sbMobBtn && sbEl) {
+    sbMobBtn.addEventListener("click", () => {
+      const open = sbEl.classList.toggle("open");
+      sbMobBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && sbEl.classList.contains("open")) {
+        sbEl.classList.remove("open");
+        sbMobBtn.setAttribute("aria-expanded", "false");
+        sbMobBtn.focus();
+      }
+    });
+  }
+
+  const lightboxDlg = document.getElementById("img-lightbox-dialog");
+  const lightboxImg = document.getElementById("img-lightbox-el");
+  const lightboxName = document.getElementById("img-lightbox-name");
+  const openLightbox = (src, name) => {
+    if (!lightboxDlg || !lightboxImg) return;
+    lightboxImg.src = src;
+    lightboxImg.alt = name || "Attachment preview";
+    if (lightboxName) lightboxName.textContent = name || "";
+    if (!lightboxDlg.open) lightboxDlg.showModal();
+  };
+  document.getElementById("img-lightbox-close")?.addEventListener("click", () => lightboxDlg?.close());
+  lightboxDlg?.addEventListener("click", (e) => {
+    if (e.target === lightboxDlg) lightboxDlg.close();
+  });
+
+  const logDockEl = document.getElementById("log-dock");
+  const logBodyEl = document.getElementById("log-body");
+  const logSplitterEl = document.getElementById("splitter");
+  const logToggleBtn = document.getElementById("log-toggle-btn");
+  const setLogExpanded = (open) => {
+    logExpanded = Boolean(open);
+    if (logDockEl) logDockEl.classList.toggle("collapsed", !logExpanded);
+    if (logBodyEl) logBodyEl.hidden = !logExpanded;
+    if (logSplitterEl) logSplitterEl.hidden = !logExpanded;
+    if (logToggleBtn) logToggleBtn.setAttribute("aria-expanded", logExpanded ? "true" : "false");
+    if (logExpanded && consoleFollow) {
+      requestAnimationFrame(scrollConsoleToBottom);
+    }
+  };
+  logToggleBtn?.addEventListener("click", () => setLogExpanded(!logExpanded));
 
   const themeBtn = document.getElementById("theme-toggle");
   let isLight = false;
@@ -281,12 +334,17 @@
     const sec = secBtnLabel();
     const devNm = targetDeviceName();
     const fTgt = document.getElementById("fact-target");
+    const heroTitle = document.getElementById("hero-device-title");
+    const heroIos = document.getElementById("hero-ios-ver");
+    const baseLbl = isD101Target()
+      ? "iPhone 7 (Exp.)"
+      : (a10 ? "iPhone 7 Plus" : "iPhone 6s");
+    const iosLbl = a10 ? "iOS 18.7.12" : "iOS 16.7.16";
     if (fTgt) {
-      const baseLbl = isD101Target()
-        ? "iPhone 7 · iOS 18.7.12 (Experimental)"
-        : (a10 ? "iPhone 7 Plus · iOS 18.7.12" : "iPhone 6s · iOS 16.7.16");
       fTgt.textContent = selectedTarget === "auto" ? `${baseLbl} (auto)` : baseLbl;
     }
+    if (heroTitle) heroTitle.textContent = devNm;
+    if (heroIos) heroIos.textContent = iosLbl;
     const dPrep = document.getElementById("desc-prepare");
     const dInst = document.getElementById("desc-install");
     const dBoot = document.getElementById("desc-boot");
@@ -380,9 +438,9 @@
       }
     };
 
-    setStep(1, s1, s1 === "done" ? "Ready" : "Step 1 · Next");
-    setStep(2, s2, s2 === "done" ? "Done" : (s2 === "next" ? (step1DoneA10 ? "Step 2/2 · Next" : "Step 2 · Next") : "Step 2"));
-    setStep(3, s3, s3 === "next" ? "Step 3 · Next" : "Step 3");
+    setStep(1, s1, s1 === "done" ? "Ready" : "Next");
+    setStep(2, s2, s2 === "done" ? "Done" : (s2 === "next" ? (step1DoneA10 ? "Step 2/2" : "Next") : "Step 2"));
+    setStep(3, s3, s3 === "next" ? "Next" : "Step 3");
 
     const hintEl = document.getElementById("guide-hint");
     if (hintEl) hintEl.textContent = hint;
@@ -641,6 +699,7 @@
     logLines = [{ text: `$ yigitzra1n ${command} ${args.join(" ")}`.trim(), isErr: false }];
     liveLine = null;
     consoleFollow = true;
+    setLogExpanded(true);
     renderConsole();
     const r = await api("/api/run", {
       method: "POST",
@@ -979,20 +1038,35 @@
       appendLinkified(body, it.text);
       bubble.append(body);
       if (it.attachment && it.attachment.name) {
-        const pill = el("div", "chat-attach-pill mono");
-        const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-        icon.setAttribute("viewBox", "0 0 16 16");
-        icon.setAttribute("width", "12");
-        icon.setAttribute("height", "12");
-        icon.setAttribute("fill", "none");
-        icon.setAttribute("stroke", "currentColor");
-        icon.setAttribute("stroke-width", "1.4");
-        icon.setAttribute("aria-hidden", "true");
-        const pth = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        pth.setAttribute("d", "M4 2.25h5.25L12.5 5.5v8.25a.75.75 0 0 1-.75.75H4a.75.75 0 0 1-.75-.75V3A.75.75 0 0 1 4 2.25Z");
-        icon.append(pth);
-        pill.append(icon, el("span", "chat-attach-name", `${it.attachment.name} (${fmtSize(it.attachment.size)})`));
-        bubble.append(pill);
+        const isImg = Boolean(it.attachment.is_image) || /\.(png|jpe?g|webp|gif)$/i.test(String(it.attachment.name || ""));
+        if (isImg && it.attachment.id) {
+          const imgSrc = `/api/my_attachment?id=${encodeURIComponent(String(it.attachment.id))}&token=${encodeURIComponent(TOKEN)}`;
+          const imgBtn = el("button", "chat-img-btn");
+          imgBtn.type = "button";
+          imgBtn.setAttribute("aria-label", `Open image ${it.attachment.name}`);
+          const imgEl = el("img", "chat-img-thumb");
+          imgEl.src = imgSrc;
+          imgEl.alt = it.attachment.name;
+          imgEl.loading = "lazy";
+          imgBtn.append(imgEl);
+          imgBtn.addEventListener("click", () => openLightbox(imgSrc, it.attachment.name));
+          bubble.append(imgBtn);
+        } else {
+          const pill = el("div", "chat-attach-pill mono");
+          const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+          icon.setAttribute("viewBox", "0 0 16 16");
+          icon.setAttribute("width", "12");
+          icon.setAttribute("height", "12");
+          icon.setAttribute("fill", "none");
+          icon.setAttribute("stroke", "currentColor");
+          icon.setAttribute("stroke-width", "1.4");
+          icon.setAttribute("aria-hidden", "true");
+          const pth = document.createElementNS("http://www.w3.org/2000/svg", "path");
+          pth.setAttribute("d", "M4 2.25h5.25L12.5 5.5v8.25a.75.75 0 0 1-.75.75H4a.75.75 0 0 1-.75-.75V3A.75.75 0 0 1 4 2.25Z");
+          icon.append(pth);
+          pill.append(icon, el("span", "chat-attach-name", `${it.attachment.name} (${fmtSize(it.attachment.size)})`));
+          bubble.append(pill);
+        }
       }
       stack.append(bubble);
       if (ts) {
@@ -1042,6 +1116,118 @@
   const msgInput = document.getElementById("msg-input");
   const msgForm = document.getElementById("msg-form");
   const msgSendBtn = document.getElementById("msg-send-btn");
+  const msgFileInput = document.getElementById("msg-file-input");
+  const msgAttachBtn = document.getElementById("msg-attach-btn");
+  const msgImgPreview = document.getElementById("msg-img-preview");
+  const msgImgThumb = document.getElementById("msg-img-thumb");
+  const msgImgName = document.getElementById("msg-img-name");
+  const msgImgSize = document.getElementById("msg-img-size");
+  const msgImgClear = document.getElementById("msg-img-clear");
+  const chatDropZone = document.getElementById("chat-drop-zone");
+
+  const clearPendingImage = () => {
+    pendingImage = null;
+    if (msgFileInput) msgFileInput.value = "";
+    if (msgImgPreview) msgImgPreview.hidden = true;
+    if (msgImgThumb) msgImgThumb.src = "";
+  };
+
+  const setPendingImageFile = (file) => {
+    const errEl = document.getElementById("msg-error");
+    if (!file) return;
+    if (!/^image\/(png|jpeg|webp|gif)$/i.test(file.type || "")) {
+      errEl.textContent = "Supported image types: PNG, JPG, WebP, GIF.";
+      errEl.hidden = false;
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      errEl.textContent = "Image exceeds 5 MB limit.";
+      errEl.hidden = false;
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || "");
+      pendingImage = { dataUrl, filename: file.name || "screenshot.png", size: file.size };
+      if (msgImgThumb) msgImgThumb.src = dataUrl;
+      if (msgImgName) msgImgName.textContent = pendingImage.filename;
+      if (msgImgSize) msgImgSize.textContent = fmtSize(pendingImage.size);
+      if (msgImgPreview) msgImgPreview.hidden = false;
+      errEl.hidden = true;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  msgAttachBtn?.addEventListener("click", async () => {
+    const errEl = document.getElementById("msg-error");
+    try {
+      const r = await api("/api/pick_file", { method: "POST", body: JSON.stringify({ ext: "image" }) });
+      if (r.ok && r.data) {
+        if (r.data.data_url) {
+          pendingImage = {
+            dataUrl: r.data.data_url,
+            filename: r.data.name || "image.png",
+            size: Number(r.data.size || 0),
+          };
+          if (msgImgThumb) msgImgThumb.src = pendingImage.dataUrl;
+          if (msgImgName) msgImgName.textContent = pendingImage.filename;
+          if (msgImgSize) msgImgSize.textContent = fmtSize(pendingImage.size);
+          if (msgImgPreview) msgImgPreview.hidden = false;
+          errEl.hidden = true;
+          return;
+        }
+        if (r.data.path) {
+          pendingImage = { path: r.data.path, filename: r.data.path.split(/[\\/]/).pop() || "image.png", size: 0 };
+          if (msgImgName) msgImgName.textContent = pendingImage.filename;
+          if (msgImgSize) msgImgSize.textContent = "Selected";
+          if (msgImgPreview) msgImgPreview.hidden = false;
+          errEl.hidden = true;
+          return;
+        }
+        return;
+      }
+    } catch {}
+    if (msgFileInput) msgFileInput.click();
+  });
+  msgFileInput?.addEventListener("change", () => {
+    const f = msgFileInput.files && msgFileInput.files[0];
+    if (f) setPendingImageFile(f);
+  });
+  msgImgClear?.addEventListener("click", clearPendingImage);
+  msgInput.addEventListener("paste", (e) => {
+    const items = (e.clipboardData && e.clipboardData.items) || [];
+    for (const it of items) {
+      if (it.kind === "file" && /^image\/(png|jpeg|webp|gif)$/i.test(it.type || "")) {
+        const f = it.getAsFile();
+        if (f) {
+          e.preventDefault();
+          setPendingImageFile(f);
+          break;
+        }
+      }
+    }
+  });
+  if (chatDropZone) {
+    ["dragenter", "dragover"].forEach((ev) => {
+      chatDropZone.addEventListener(ev, (e) => {
+        e.preventDefault();
+        chatDropZone.classList.add("drag-over");
+      });
+    });
+    ["dragleave", "drop"].forEach((ev) => {
+      chatDropZone.addEventListener(ev, (e) => {
+        e.preventDefault();
+        if (ev === "drop" || !chatDropZone.contains(e.relatedTarget)) {
+          chatDropZone.classList.remove("drag-over");
+        }
+      });
+    });
+    chatDropZone.addEventListener("drop", (e) => {
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) setPendingImageFile(f);
+    });
+  }
+
   msgInput.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
@@ -1052,21 +1238,38 @@
   msgForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const txt = msgInput.value.trim();
-    if (txt.length < 2) return;
+    const errEl = document.getElementById("msg-error");
+    if (!pendingImage && txt.length < 2) {
+      errEl.textContent = "Write a message or attach an image.";
+      errEl.hidden = false;
+      return;
+    }
     msgSendBtn.disabled = true;
-    const r = await api("/api/message", {
-      method: "POST",
-      body: JSON.stringify({
-        message: txt,
-        sender_name: document.getElementById("msg-name-input").value.trim(),
-      }),
-    });
+    const sname = document.getElementById("msg-name-input").value.trim();
+    const r = pendingImage
+      ? await api("/api/send_image", {
+          method: "POST",
+          body: JSON.stringify({
+            data_url: pendingImage.dataUrl,
+            filename: pendingImage.filename,
+            message: txt,
+            sender_name: sname,
+          }),
+        })
+      : await api("/api/message", {
+          method: "POST",
+          body: JSON.stringify({
+            message: txt,
+            sender_name: sname,
+          }),
+        });
     msgSendBtn.disabled = false;
     if (r.ok) {
       msgInput.value = "";
+      clearPendingImage();
+      errEl.hidden = true;
       await loadMessages(false);
     } else {
-      const errEl = document.getElementById("msg-error");
       errEl.textContent = r.data.error || `Send failed (HTTP ${r.status})`;
       errEl.hidden = false;
     }
@@ -1141,6 +1344,7 @@
         runningCmd = msg.command;
         document.getElementById("con-status").textContent = `Running: yigitzra1n ${runningCmd}`;
         dfuSyncState.textContent = `Attached: yigitzra1n ${runningCmd}`;
+        setLogExpanded(true);
         syncRunUI();
       } else if (msg.type === "finished") {
         if (liveLine !== null && liveLine !== "") {

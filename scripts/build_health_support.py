@@ -1854,6 +1854,7 @@ HEALTH_BASE_FRAMEWORKS: tuple[str, ...] = (
     "/System/Library/PrivateFrameworks/HealthVisualization.framework/HealthVisualization",
     "/System/Library/PrivateFrameworks/RespiratoryHealthUI.framework/RespiratoryHealthUI",
     "/System/Library/Health/Plugins/HealthAppPlugin.bundle/HealthAppPlugin",
+    "/System/Library/PrivateFrameworks/DashBoard.framework/DashBoard",
 )
 
 # PrivateFrameworks whose disk resources (HealthApp.momd, MLModels, Launch Screen.storyboardc, Assets.car, healthappd, etc.)
@@ -1885,17 +1886,35 @@ HEALTH_RESOURCE_FRAMEWORKS: tuple[str, ...] = (
     "RespiratoryHealthUI.framework",
     "SleepDaemon.framework",
     "SleepWidgetUI.framework",
+    "DashBoard.framework",
+)
+
+CARPLAY_IP8_RESOURCE_DIRS: tuple[str, ...] = (
+    "Applications/CarPlaySettings.app",
+    "Applications/CarPlaySplashScreen.app",
+    "Applications/CarPlayWallpaper.app",
+    "System/Library/CoreServices/CarPlay.app",
+    "System/Library/CoreServices/CarPlayTemplateUIHost.app",
+    "System/Library/PreferenceBundles/CarKitSettings.bundle",
+    "private/var/MobileAsset/PreinstalledAssetsV2/InstallWithOs/com_apple_MobileAsset_CarExperienceAssets",
+)
+
+CARPLAY_IP8_LAUNCHDAEMONS: tuple[str, ...] = (
+    "com.apple.CarPlayApp.plist",
+    "com.apple.carkitd.plist",
 )
 
 HEALTH_IP8_RESOURCE_PREFIXES: tuple[str, ...] = (
     "System/Library/Health/FeedItemPlugins/",
     "System/Library/Health/Plugins/HealthAppPlugin.bundle/",
     "System/Library/Health/Assets/ActivitySharingAssets.bundle/",
+    *(f"{d}/" for d in CARPLAY_IP8_RESOURCE_DIRS),
     *(f"System/Library/PrivateFrameworks/{fw}/" for fw in HEALTH_RESOURCE_FRAMEWORKS),
 )
 
 HEALTH_IP8_RESOURCE_EXACT: tuple[str, ...] = (
     "System/Library/LaunchDaemons/com.apple.healthappd.plist",
+    *(f"System/Library/LaunchDaemons/{pl}" for pl in CARPLAY_IP8_LAUNCHDAEMONS),
 )
 
 def _copy_entry(src: Path, dst: Path, overwrite: bool = False) -> None:
@@ -1986,19 +2005,29 @@ def stage_health_resources(
             _ensure_macho_exec_bits(dst_p)
             copied_groups += 1
 
-    # 3. healthappd LaunchDaemon (install in both /System/Library/LaunchDaemons and /Library/LaunchDaemons
-    #    so launchd loads it automatically on boot and via live launchctl load without service-cache errors)
-    src_plist = ip8_rootfs / "System/Library/LaunchDaemons/com.apple.healthappd.plist"
-    if src_plist.is_file():
-        for dst_rel in (
-            "System/Library/LaunchDaemons/com.apple.healthappd.plist",
-            "Library/LaunchDaemons/com.apple.healthappd.plist",
-        ):
-            dst_p = out_root / dst_rel
-            dst_p.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src_plist, dst_p)
-            os.chmod(dst_p, 0o644)
-        copied_groups += 1
+    # 3. healthappd & CarPlay LaunchDaemons (install in both /System/Library/LaunchDaemons and
+    #    /Library/LaunchDaemons so launchd loads them on boot and via live launchctl load)
+    for pl_name in ("com.apple.healthappd.plist", *CARPLAY_IP8_LAUNCHDAEMONS):
+        src_plist = ip8_rootfs / "System/Library/LaunchDaemons" / pl_name
+        if src_plist.is_file():
+            for dst_rel in (
+                f"System/Library/LaunchDaemons/{pl_name}",
+                f"Library/LaunchDaemons/{pl_name}",
+            ):
+                dst_p = out_root / dst_rel
+                dst_p.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_plist, dst_p)
+                os.chmod(dst_p, 0o644)
+            copied_groups += 1
+
+    # 4. CarPlay apps, preference bundle and MobileAsset payload
+    for rel in CARPLAY_IP8_RESOURCE_DIRS:
+        s_p = ip8_rootfs / rel
+        if s_p.is_dir():
+            dst_p = out_root / rel
+            _copy_entry(s_p, dst_p, overwrite=True)
+            _ensure_macho_exec_bits(dst_p)
+            copied_groups += 1
 
     # Ensure executable bits on copied helper daemons
     for exec_rel in (
@@ -2023,7 +2052,7 @@ def write_clean_tgz(stage_root: Path, out_tgz: Path) -> None:
         return ti
 
     with tarfile.open(tmp_tgz, "w:gz", compresslevel=6) as tf:
-        for top in ("System", "Library"):
+        for top in ("Applications", "System", "Library", "private"):
             tp = stage_root / top
             if tp.exists():
                 tf.add(tp, arcname=top, filter=_norm)
@@ -2121,6 +2150,7 @@ def _linux_extract_ip8_health_resources(apfs_tool: str, dmg_path: Path, out_root
         "System/Library/Health/FeedItemPlugins",
         "System/Library/Health/Plugins/HealthAppPlugin.bundle",
         "System/Library/Health/Assets/ActivitySharingAssets.bundle",
+        *CARPLAY_IP8_RESOURCE_DIRS,
     ):
         dst = out_rootfs / rel
         dst.mkdir(parents=True, exist_ok=True)
@@ -2130,9 +2160,10 @@ def _linux_extract_ip8_health_resources(apfs_tool: str, dmg_path: Path, out_root
         dst = out_rootfs / rel
         dst.mkdir(parents=True, exist_ok=True)
         subprocess.run([apfs_tool, str(dmg_path), "extractall", f"/{rel}", str(dst)], check=False)
-    pl_dst = out_rootfs / "System/Library/LaunchDaemons/com.apple.healthappd.plist"
-    pl_dst.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run([apfs_tool, str(dmg_path), "extract", "/System/Library/LaunchDaemons/com.apple.healthappd.plist", str(pl_dst)], check=False)
+    for pl_name in ("com.apple.healthappd.plist", *CARPLAY_IP8_LAUNCHDAEMONS):
+        pl_dst = out_rootfs / "System/Library/LaunchDaemons" / pl_name
+        pl_dst.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run([apfs_tool, str(dmg_path), "extract", f"/System/Library/LaunchDaemons/{pl_name}", str(pl_dst)], check=False)
 
 def build_from_ipsws(ip8_ipsw: Path, ipad_ipsw: Path, out_tgz: Path, apfs_tool_arg: str = "") -> None:
     ip8_rfs_name, ip8_sys_name = _resolve_ipsw_dmgs(ip8_ipsw)

@@ -56,8 +56,6 @@ struct pongo_exports exported_symbols[1];
 
 #define I2C0_OFF        0x0a110000ULL
 #define PMGR_I2C0_OFF   0x0e080198ULL
-#define I2C1_OFF        0x0a111000ULL
-#define PMGR_I2C1_OFF   0x0e0801a0ULL
 
 #define REG_MTXFIFO     0x00
 #define REG_MRXFIFO     0x04
@@ -93,16 +91,6 @@ struct pongo_exports exported_symbols[1];
 #define D2255_WLAN_REG               0x0914u
 #define D2255_CAM_AVDD_LDO_CTRL_REG  0x0311u
 #define D2255_CAM0_LDO_CTRL_REG      0x0306u
-
-#define SN2400_ADDR      0x75u
-#define SN2400_MASK1     0x01u
-#define SN2400_MASK2     0x02u
-#define SN2400_MASK3     0x03u
-#define SN2400_IINLIM    0x09u
-#define SN2400_ICHG      0x0du
-#define SN2400_VREG_RD   0x0fu
-#define SN2400_CTL       0x10u
-#define SN2400_HDQ_REG   0x1du
 
 static inline uint32_t mmio_read32(uint64_t addr) {
     uint32_t v = *(volatile uint32_t *)addr;
@@ -318,54 +306,6 @@ static void hwinit_op(int do_enable) {
                     uint8_t lnew = 0;
                     if (i2c0_read_reg16be(base, rev, clk_div, D2255_ADDR, cam_regs[i], &lnew) == 0) {
                         printf("[HWINIT] D2255 (0x74) reg 0x%04x (%s) AFTER  = 0x%02x\n", cam_regs[i], cam_names[i], lnew);
-                    }
-                }
-            }
-        }
-    }
-
-    if (i2c_ensure_clock(PMGR_I2C1_OFF, "I2C1") == 0) {
-        uint64_t base1 = gIOBase + I2C1_OFF;
-        uint32_t rev1 = mmio_read32(base1 + REG_REV);
-        uint32_t ctl1 = mmio_read32(base1 + REG_CTL);
-        uint32_t clk_div1 = ctl1 & CTL_CLK_M;
-        if (clk_div1 == 0) clk_div1 = 0x04;
-        printf("[HWINIT] i2c1=0x%llx REV=0x%x CTL=0x%08x clk_div=0x%02x\n",
-               (unsigned long long)base1, rev1, ctl1, clk_div1);
-
-        if (do_enable) {
-            uint8_t vreg = 0, r10 = 0;
-            int vreg_ok = 1;
-            if (i2c0_read_reg8(base1, rev1, clk_div1, SN2400_ADDR, SN2400_VREG_RD, &vreg) == 0) {
-                unsigned vreg_mv = 3000u + (unsigned)vreg * 10u;
-                printf("[HWINIT] SN2400 VREG=0x%02x (%umV)\n", vreg, vreg_mv);
-                if (vreg_mv > 4380u) vreg_ok = 0;
-            }
-            if (vreg_ok) {
-                i2c0_write_reg8(base1, rev1, clk_div1, SN2400_ADDR, SN2400_MASK1, 0xffu);
-                i2c0_write_reg8(base1, rev1, clk_div1, SN2400_ADDR, SN2400_MASK2, 0xffu);
-                i2c0_write_reg8(base1, rev1, clk_div1, SN2400_ADDR, SN2400_MASK3, 0xffu);
-                if (i2c0_read_reg8(base1, rev1, clk_div1, SN2400_ADDR, SN2400_CTL, &r10) == 0) {
-                    i2c0_write_reg8(base1, rev1, clk_div1, SN2400_ADDR, SN2400_CTL, (uint8_t)((r10 & ~0x08u) | 0x04u));
-                }
-                i2c0_write_reg8(base1, rev1, clk_div1, SN2400_ADDR, SN2400_ICHG, 0x32u);
-                i2c0_write_reg8(base1, rev1, clk_div1, SN2400_ADDR, SN2400_IINLIM, 0x29u);
-                printf("[HWINIT] SN2400 boot input limit set to 500mA (0x29/0x32)\n");
-            }
-        }
-
-        uint8_t sn_old = 0;
-        if (i2c0_read_reg8(base1, rev1, clk_div1, SN2400_ADDR, SN2400_HDQ_REG, &sn_old) == 0) {
-            printf("[HWINIT] SN2400 (0x75) reg 0x1d (HDQ_MUX) BEFORE = 0x%02x\n", sn_old);
-            if (do_enable) {
-                if (i2c0_write_reg8(base1, rev1, clk_div1, SN2400_ADDR, SN2400_HDQ_REG, 0x04u) == 0) {
-                    spin(15000);
-                    if (i2c0_write_reg8(base1, rev1, clk_div1, SN2400_ADDR, SN2400_HDQ_REG, 0x06u) == 0) {
-                        spin(5000);
-                        uint8_t sn_new = 0;
-                        if (i2c0_read_reg8(base1, rev1, clk_div1, SN2400_ADDR, SN2400_HDQ_REG, &sn_new) == 0) {
-                            printf("[HWINIT] SN2400 (0x75) reg 0x1d (HDQ_MUX) AFTER  = 0x%02x (wrote 0x04->0x06)\n", sn_new);
-                        }
                     }
                 }
             }
@@ -616,7 +556,7 @@ static void cmd_hwinit(const char *cmd, char *args) {
 }
 
 void module_entry(void) {
-    command_register("hwinit", "N71m hwinit: Touch + WLAN + BT + CamLDO + SN2400 (usage: hwinit [read|enable])", cmd_hwinit);
+    command_register("hwinit", "N71m hwinit: Touch + WLAN + BT + CamLDO (usage: hwinit [read|enable])", cmd_hwinit);
     command_register("bootlogo", "Draw custom yigitzra1n framebuffer boot logo", cmd_bootlogo);
     command_register("ssv", "Toggle APFS SSV vs livefs R/W in RAM (usage: ssv [enable|skip])", cmd_ssv);
     command_register("boothash", "Read or override /chosen/boot-manifest-hash (usage: boothash [40-char-hex])", cmd_boothash);
