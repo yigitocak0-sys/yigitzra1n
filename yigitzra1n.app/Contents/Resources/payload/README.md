@@ -1,8 +1,8 @@
-# yigitzra1n v5.4.5
+# yigitzra1n v5.4.6
 
 **iOS 16.7.16 for iPhone 6s and iOS 18.7.12 for iPhone 7 Plus & iPhone 7 (Experimental) — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
-> [English](#whats-new-in-v545) · [Türkçe](#türkçe)
+> [English](#whats-new-in-v546) · [Türkçe](#türkçe)
 
 I built yigitzra1n to install and tethered-boot newer iOS releases on devices Apple dropped after iOS 15:
 - **iPhone 6s (`N71` Samsung & `N71m` TSMC · A9):** iOS **16.7.16** (`20H392`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
@@ -11,7 +11,12 @@ I built yigitzra1n to install and tethered-boot newer iOS releases on devices Ap
 
 All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n.app` are built into the image during `prepare`.
 
-## What's new in v5.4.5
+## What's new in v5.4.6
+
+- **Fixed macOS A10 `libusb_exit` deadlock after `bootx` (`a10_boot.py`):** During `Install Step 1/2` (and any A10 `bootx` handoff), when the device re-enumerated on USB right as `PongoSession.close()` called `libusb_exit()`, macOS `libusb-1.0.dylib` could deadlock against its `org.libusb.device-hotplug` thread, hanging `a10_boot.py` forever before `ygr_a10_install.py` could start. Added `_safe_libusb_exit()` (daemon thread with 0.5 s timeout) and skipped `libusb_exit()` after `bootx`.
+- **Increased `patch_pmu.py` device Preboot backup timeout:** Raised `timeout=30` to `timeout=180` for the on-device `cp` + `sync` backup step (`id=10510`).
+
+### Earlier in v5.4.5
 
 - **Password-verified `sudo` bridge for `nosuid` RootFS (iPhone 6s & 7/7 Plus):** Added `ygr_sudo_shim` and updated the `ios16_sshd_launcher` GMR root daemon (`v7_5_sudo_bridge`) so `sudo` works inside NewTerm on `nosuid` mounts (`sudo_bridge 1.0.0` / `a10_sudo_bridge 1.0.0` / `a10_gmr_launcher 1.1.3`). Uses built-in `CommonCrypto` SHA-512 crypt (`$6$`) verification against `master.passwd`, constant-time comparisons, 60 s / 5-attempt rate limiting, 5-min `tty`+`sid`+`ppid` timestamp cache, environment sanitization, and root passthrough to `sudo.real`.
 - **Interactive PTY relay & `sudo su -` compatibility:** Added `openpty` raw PTY forwarding with `SIGWINCH` window-size sync and child `setsid`/`TIOCSCTTY` so `sudo -i` runs with full job control (no `cannot set terminal process group` warnings) and clean `Ctrl-C`, and mapped `sudo su` / `sudo su -` / `sudo su -c` to root shell execution to avoid iOS's unsupported `_setaudit_addr` session failure in Procursus `su`.
@@ -84,7 +89,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v5.4.5.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v5.4.6.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -188,7 +193,12 @@ Apple'ın iOS 15'ten sonra desteğini kestiği cihazlara güncel iOS sürümleri
 
 Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yigitzra1n.app` `prepare` aşamasında imaja gömülür.
 
-## v5.4.5 ile neler yeni?
+## v5.4.6 ile neler yeni?
+
+- **macOS A10 `bootx` sonrası `libusb_exit` deadlock düzeltmesi (`a10_boot.py`):** `Install Step 1/2` ve diğer A10 `bootx` geçişlerinde cihaz tam USB'ye geri gelirken `PongoSession.close()` içindeki `libusb_exit()` çağrısı, macOS `libusb-1.0.dylib` `org.libusb.device-hotplug` thread'iyle kilitlenip `a10_boot.py` sürecini asılı bırakıyordu. `_safe_libusb_exit()` (daemon thread + 0.5 sn zaman aşımı) eklendi ve `bootx` sonrasında `libusb_exit()` atlandı.
+- **`patch_pmu.py` cihaz Preboot yedekleme zaman aşımı:** Cihaz içi `cp` + `sync` yedeği için `timeout=30` değeri `timeout=180` sn yapıldı (`id=10510`).
+
+### v5.4.5 ile gelenler
 
 - **`nosuid` RootFS için parola doğrulamalı `sudo` köprüsü (iPhone 6s ve 7/7 Plus):** `ygr_sudo_shim` eklendi ve `ios16_sshd_launcher` GMR root daemon'ı (`v7_5_sudo_bridge`) güncellendi (`sudo_bridge 1.0.0` / `a10_sudo_bridge 1.0.0` / `a10_gmr_launcher 1.1.3`). `master.passwd` üzerindeki `$6$` hash'lerini yerleşik `CommonCrypto` SHA-512 crypt ile doğrular; sabit zamanlı karşılaştırma, 60 sn / 5 hata kilidi, 5 dk `tty`+`sid`+`ppid` önbelleği, ortam değişkeni temizliği ve `root` için `sudo.real` geçişi içerir.
 - **Etkileşimli PTY aktarımı ve `sudo su -` uyumluluğu:** `openpty` + `SIGWINCH` boyut aktarımı ve `setsid`/`TIOCSCTTY` desteğiyle `sudo -i` tam job control ve düzgün `Ctrl-C` ile çalışır (`cannot set terminal process group` uyarısı yok). Procursus `su` iOS'ta desteklenmeyen `_setaudit_addr` yüzünden oturum açamadığı için `sudo su`, `sudo su -` ve `sudo su -c` komutları doğrudan root shell olarak çalıştırılır.
@@ -261,7 +271,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v5.4.5.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v5.4.6.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash

@@ -138,7 +138,7 @@ def read_tool_version(root_dir: Path) -> str:
         val = vf.read_text(encoding="utf-8", errors="ignore").strip()
         if val:
             return val
-    return "5.4.5"
+    return "5.4.6"
 
 def utc_now_iso() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -1626,7 +1626,7 @@ def apply_pmu_patch(args: argparse.Namespace) -> None:
                     [ -f /var/root/preboot_bak_pmu/devicetree.orig ] || cp -p {dt_dst} /var/root/preboot_bak_pmu/devicetree.orig
                     sync
                     """,
-                    timeout=30,
+                    timeout=180,
                 )
                 if r_bak.returncode != 0:
                     raise RuntimeError(f"Failed to back up Preboot on device: {r_bak.stderr.strip()}")

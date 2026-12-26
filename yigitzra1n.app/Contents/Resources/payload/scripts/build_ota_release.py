@@ -514,7 +514,7 @@ def main() -> None:
     ver = args.version.strip()
     if not ver:
         vf = root / "VERSION"
-        ver = vf.read_text(encoding="utf-8", errors="ignore").strip() if vf.is_file() else "5.4.5"
+        ver = vf.read_text(encoding="utf-8", errors="ignore").strip() if vf.is_file() else "5.4.6"
 
     app_zip = out_dir / "yigitzra1n-app.zip"
     app_out = root / "build/yigitzra1n.app"

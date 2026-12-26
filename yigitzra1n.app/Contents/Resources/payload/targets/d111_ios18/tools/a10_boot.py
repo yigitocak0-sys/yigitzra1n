@@ -11,6 +11,7 @@ import signal
 import struct
 import subprocess
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -411,6 +412,13 @@ def _open_usb_vid_pid(lib, ctx, vid: int, pid: int) -> tuple[ctypes.c_void_p | N
         lib.libusb_free_device_list(devs, 1)
     return None, last_err
 
+def _safe_libusb_exit(lib, ctx, timeout: float = 0.5) -> None:
+    if not ctx:
+        return
+    t = threading.Thread(target=lib.libusb_exit, args=(ctx,), daemon=True)
+    t.start()
+    t.join(timeout=timeout)
+
 class PongoSession:
     def __init__(self, timeout_sec: float = 25.0):
         self.lib = load_libusb()
@@ -426,7 +434,8 @@ class PongoSession:
             if err != 0:
                 last_err = err
             if err == -3:
-                self.lib.libusb_exit(self.ctx)
+                _safe_libusb_exit(self.lib, self.ctx)
+                self.ctx = None
                 raise RuntimeError("Permission denied opening PongoOS USB (0x05ac:0x4141). Install /etc/udev/rules.d/70-yigitzra1n.rules or run with sudo.")
             if d:
                 try:
@@ -440,7 +449,8 @@ class PongoSession:
                 last_claim_err = crc
                 self.lib.libusb_close(d)
             time.sleep(0.25)
-        self.lib.libusb_exit(self.ctx)
+        _safe_libusb_exit(self.lib, self.ctx)
+        self.ctx = None
         detail = ""
         if last_claim_err == -6:
             detail = " (interface busy: another process/GUI holds USB interface 0)"
@@ -450,16 +460,23 @@ class PongoSession:
             detail = f" (libusb_open rc={last_err})"
         raise RuntimeError(f"Timed out waiting for PongoOS USB (0x05ac:0x4141){detail}")
 
-    def close(self):
+    def close(self, after_bootx: bool = False):
+        if after_bootx:
+            self.dev = None
+            self.ctx = None
+            return
         if self.dev:
             try:
                 self.lib.libusb_release_interface(self.dev, 0)
             except Exception:
                 pass
-            self.lib.libusb_close(self.dev)
+            try:
+                self.lib.libusb_close(self.dev)
+            except Exception:
+                pass
             self.dev = None
         if self.ctx:
-            self.lib.libusb_exit(self.ctx)
+            _safe_libusb_exit(self.lib, self.ctx)
             self.ctx = None
 
     def drain(self, verbose: bool = False):
@@ -559,7 +576,7 @@ def probe_pongo_usb() -> tuple[bool, int, bool]:
                 _log_raw(f"[pongo_probe] open_err={err} sysfs={sysfs_seen}")
             return False, int(err), sysfs_seen
         finally:
-            lib.libusb_exit(ctx)
+            _safe_libusb_exit(lib, ctx)
     except Exception as exc:
         _log_raw(f"[pongo_probe] exception={exc!r} sysfs={sysfs_seen}")
         return False, -99, sysfs_seen
@@ -906,6 +923,7 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                         raise RuntimeError(f"Boot stage failed to enter PongoOS USB (err={last_pe}, log: {BOOT_LOG_PATH})\n{tail}")
 
     pongo = PongoSession(timeout_sec=30.0)
+    bootx_sent = False
     try:
         has_bootlogo = False
         if os.path.isfile(A10_BOOTLOGO_MOD):
@@ -930,6 +948,7 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
             elif has_bootlogo:
                 pongo.cmd("bootlogo")
             pongo.cmd("bootx", wait=False)
+            bootx_sent = True
             print("[*] Stage 1 bootstrap ramdisk handoff sent. Waiting for USB stream...", flush=True)
             return
 
@@ -965,13 +984,14 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
         elif has_bootlogo:
             pongo.cmd("bootlogo")
         pongo.cmd("bootx", wait=False)
+        bootx_sent = True
         if with_overlay:
             dev_short = "iPhone 7" if board == "d101ap" else "iPhone 7 Plus"
             print(f"[+] Boot handoff complete! {dev_short} is starting iOS 18.7.12.", flush=True)
         else:
             print("[+] Installer ramdisk booted. Waiting for USB...", flush=True)
     finally:
-        pongo.close()
+        pongo.close(after_bootx=bootx_sent)
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
