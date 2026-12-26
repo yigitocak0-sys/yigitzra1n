@@ -1,8 +1,8 @@
-# yigitzra1n v5.4.4
+# yigitzra1n v5.4.5
 
 **iOS 16.7.16 for iPhone 6s and iOS 18.7.12 for iPhone 7 Plus & iPhone 7 (Experimental) — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
-> [English](#whats-new-in-v544) · [Türkçe](#türkçe)
+> [English](#whats-new-in-v545) · [Türkçe](#türkçe)
 
 I built yigitzra1n to install and tethered-boot newer iOS releases on devices Apple dropped after iOS 15:
 - **iPhone 6s (`N71` Samsung & `N71m` TSMC · A9):** iOS **16.7.16** (`20H392`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
@@ -11,7 +11,12 @@ I built yigitzra1n to install and tethered-boot newer iOS releases on devices Ap
 
 All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n.app` are built into the image during `prepare`.
 
-## What's new in v5.4.4
+## What's new in v5.4.5
+
+- **Password-verified `sudo` bridge for `nosuid` RootFS (iPhone 6s & 7/7 Plus):** Added `ygr_sudo_shim` and updated the `ios16_sshd_launcher` GMR root daemon (`v7_5_sudo_bridge`) so `sudo` works inside NewTerm on `nosuid` mounts (`sudo_bridge 1.0.0` / `a10_sudo_bridge 1.0.0` / `a10_gmr_launcher 1.1.3`). Uses built-in `CommonCrypto` SHA-512 crypt (`$6$`) verification against `master.passwd`, constant-time comparisons, 60 s / 5-attempt rate limiting, 5-min `tty`+`sid`+`ppid` timestamp cache, environment sanitization, and root passthrough to `sudo.real`.
+- **Interactive PTY relay & `sudo su -` compatibility:** Added `openpty` raw PTY forwarding with `SIGWINCH` window-size sync and child `setsid`/`TIOCSCTTY` so `sudo -i` runs with full job control (no `cannot set terminal process group` warnings) and clean `Ctrl-C`, and mapped `sudo su` / `sudo su -` / `sudo su -c` to root shell execution to avoid iOS's unsupported `_setaudit_addr` session failure in Procursus `su`.
+
+### Earlier in v5.4.4
 
 - **NewTerm / terminal `"session ended"` permanent fix (iPhone 6s & 7/7 Plus):** Added `ygr_login_shim` (`setsid`, `TIOCSCTTY`, `tcsetpgrp`, and safe `LANG=C`/`LC_ALL=C` to avoid the unpatched `libreadline8 8.2.0-1` `readline82-001` `SIGSEGV` when `setlocale()` returns `NULL` for locales like `tr_TR.UTF-8` or `C.UTF-8`), delivered in both RootFS builds and OTA (`newterm_login_fix` / `a10_newterm_fix`).
 - **App helper signing & root ownership safety:** Updated `fix_jb_apps_and_tweaks()` in `yigitzra1n-helper` to also ad-hoc/DER-sign helper executables at the root of `.app` bundles (such as `NewTermLoginHelper`), and added `chown 0:0` safety checks for system root directories in `06_build_rootfs.sh` and `fix_newterm_login`.
@@ -79,7 +84,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v5.4.4.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v5.4.5.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -183,7 +188,12 @@ Apple'ın iOS 15'ten sonra desteğini kestiği cihazlara güncel iOS sürümleri
 
 Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yigitzra1n.app` `prepare` aşamasında imaja gömülür.
 
-## v5.4.4 ile neler yeni?
+## v5.4.5 ile neler yeni?
+
+- **`nosuid` RootFS için parola doğrulamalı `sudo` köprüsü (iPhone 6s ve 7/7 Plus):** `ygr_sudo_shim` eklendi ve `ios16_sshd_launcher` GMR root daemon'ı (`v7_5_sudo_bridge`) güncellendi (`sudo_bridge 1.0.0` / `a10_sudo_bridge 1.0.0` / `a10_gmr_launcher 1.1.3`). `master.passwd` üzerindeki `$6$` hash'lerini yerleşik `CommonCrypto` SHA-512 crypt ile doğrular; sabit zamanlı karşılaştırma, 60 sn / 5 hata kilidi, 5 dk `tty`+`sid`+`ppid` önbelleği, ortam değişkeni temizliği ve `root` için `sudo.real` geçişi içerir.
+- **Etkileşimli PTY aktarımı ve `sudo su -` uyumluluğu:** `openpty` + `SIGWINCH` boyut aktarımı ve `setsid`/`TIOCSCTTY` desteğiyle `sudo -i` tam job control ve düzgün `Ctrl-C` ile çalışır (`cannot set terminal process group` uyarısı yok). Procursus `su` iOS'ta desteklenmeyen `_setaudit_addr` yüzünden oturum açamadığı için `sudo su`, `sudo su -` ve `sudo su -c` komutları doğrudan root shell olarak çalıştırılır.
+
+### v5.4.4 ile gelenler
 
 - **NewTerm / terminal `"session ended"` kalıcı düzeltmesi (iPhone 6s ve 7/7 Plus):** `ygr_login_shim` eklendi (`setsid`, `TIOCSCTTY`, `tcsetpgrp` ve `tr_TR.UTF-8`/`C.UTF-8` gibi dillerde `libreadline8 8.2.0-1` `readline82-001` `SIGSEGV` hatasını önleyen güvenli `LANG=C`/`LC_ALL=C`); hem RootFS derlemelerinde hem OTA'da (`newterm_login_fix` / `a10_newterm_fix`) sunuluyor.
 - **Uygulama helper imzalama ve kök sahiplik güvencesi:** `yigitzra1n-helper` `fix_jb_apps_and_tweaks()` artık `.app` kök dizinindeki yardımcı çalıştırılabilir dosyaları (`NewTermLoginHelper` vb.) da `DER` ile imzalıyor; `06_build_rootfs.sh` ve `fix_newterm_login` içine sistem kök dizinleri için `chown 0:0` kontrolü eklendi.
@@ -251,7 +261,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v5.4.4.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v5.4.5.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash

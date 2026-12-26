@@ -1079,6 +1079,17 @@ PROF
         chmod 755 "$MNT_R16/usr/local/procursus/usr/bin/login" "$MNT_R16/usr/local/procursus/usr/bin/login.real"
       fi
     fi
+    if [[ -f "$BIN_DIR/ygr_sudo_shim" ]]; then
+      cp -p "$BIN_DIR/ygr_sudo_shim" "$MNT_R16/usr/local/share/yigitzra1n/ygr_sudo_shim"
+      chown root:wheel "$MNT_R16/usr/local/share/yigitzra1n/ygr_sudo_shim"
+      chmod 755 "$MNT_R16/usr/local/share/yigitzra1n/ygr_sudo_shim"
+      if [[ -f "$MNT_R16/usr/local/procursus/usr/bin/sudo" && ! -f "$MNT_R16/usr/local/procursus/usr/bin/sudo.real" ]]; then
+        mv -f "$MNT_R16/usr/local/procursus/usr/bin/sudo" "$MNT_R16/usr/local/procursus/usr/bin/sudo.real"
+        cp -p "$BIN_DIR/ygr_sudo_shim" "$MNT_R16/usr/local/procursus/usr/bin/sudo"
+        chown root:wheel "$MNT_R16/usr/local/procursus/usr/bin/sudo" "$MNT_R16/usr/local/procursus/usr/bin/sudo.real"
+        chmod 755 "$MNT_R16/usr/local/procursus/usr/bin/sudo" "$MNT_R16/usr/local/procursus/usr/bin/sudo.real"
+      fi
+    fi
     echo "[+] Embedded signed Procursus OpenSSH + Sileo + uikittools & RootFS symlinks"
   fi
 fi

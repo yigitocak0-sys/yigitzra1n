@@ -211,7 +211,7 @@ else
 fi
 
 CURRENT_STEP="7/20 ios16_sshd_launcher"
-if is_up_to_date "$BIN_DIR/ios16_sshd_launcher" "$ROOT_DIR/src/ios16_sshd_launcher.c" "$ROOT_DIR/entitlements/sshd_launcher.entitlements.plist"; then
+if is_up_to_date "$BIN_DIR/ios16_sshd_launcher" "$ROOT_DIR/src/ios16_sshd_launcher.c" "$ROOT_DIR/src/ygr_sudo_crypt.h" "$ROOT_DIR/src/ygr_sudo_proto.h" "$ROOT_DIR/entitlements/sshd_launcher.entitlements.plist"; then
   echo "[7/20] ios16_sshd_launcher up to date."
 else
   echo "[7/20] Building ios16_sshd_launcher (native Mach-O OpenSSH bootstrapper, zero /bin/sh dependency)..."
@@ -253,6 +253,15 @@ else
   echo "[10b/20] Building ygr_login_shim (nosuid RootFS terminal/readline C-locale fix)..."
   run_logged "$LINENO" "${CLANG[@]}" "$ROOT_DIR/src/ygr_login_shim.c" -o "$BIN_DIR/ygr_login_shim"
   run_logged "$LINENO" sign_ios_bin "$BIN_DIR/ygr_login_shim" "$ROOT_DIR/entitlements/ygr_login_shim.entitlements.plist"
+fi
+
+CURRENT_STEP="10c/20 ygr_sudo_shim"
+if is_up_to_date "$BIN_DIR/ygr_sudo_shim" "$ROOT_DIR/src/ygr_sudo_shim.c" "$ROOT_DIR/src/ygr_sudo_proto.h" "$ROOT_DIR/entitlements/ygr_sudo_shim.entitlements.plist"; then
+  echo "[10c/20] ygr_sudo_shim up to date."
+else
+  echo "[10c/20] Building ygr_sudo_shim (password-verified sudo bridge for nosuid RootFS)..."
+  run_logged "$LINENO" "${CLANG[@]}" "$ROOT_DIR/src/ygr_sudo_shim.c" -o "$BIN_DIR/ygr_sudo_shim"
+  run_logged "$LINENO" sign_ios_bin "$BIN_DIR/ygr_sudo_shim" "$ROOT_DIR/entitlements/ygr_sudo_shim.entitlements.plist"
 fi
 
 CURRENT_STEP="11/20 bbupdaterpatch_n71"
@@ -429,7 +438,7 @@ print(f"[+] Fetched prebuilt yigitzra1n.app ({remote_tag}) -> {dst}")
 PY
 fi
 
-for f in sn2400_charger_daemon libn71m_avgestalt.dylib libn71m_tipsmodel.dylib libn71m_pridefix.dylib libn71m_sirifix.dylib libn71m_notesfix.dylib libn71m_photosposterfix.dylib libn71m_bbvoice.dylib libn71m_vpfix.dylib libyigitzra1n_sb.dylib sleepd_stub ios16_sshd_launcher ssh_rd_init rd_reset_apfs hw_init_probe.bin fast_dns.dylib yigitzra1n_givemeroot bbupdaterpatch_n71 dscpatch_n71; do
+for f in sn2400_charger_daemon libn71m_avgestalt.dylib libn71m_tipsmodel.dylib libn71m_pridefix.dylib libn71m_sirifix.dylib libn71m_notesfix.dylib libn71m_photosposterfix.dylib libn71m_bbvoice.dylib libn71m_vpfix.dylib libyigitzra1n_sb.dylib sleepd_stub ios16_sshd_launcher ssh_rd_init rd_reset_apfs hw_init_probe.bin fast_dns.dylib yigitzra1n_givemeroot ygr_login_shim ygr_sudo_shim bbupdaterpatch_n71 dscpatch_n71; do
   if [[ -f "$BIN_DIR/$f" ]]; then
     ln -sf "bin/$f" "$BUILD_DIR/$f"
   fi

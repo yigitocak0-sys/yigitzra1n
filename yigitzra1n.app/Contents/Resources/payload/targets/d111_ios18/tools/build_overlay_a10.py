@@ -395,6 +395,14 @@ def main():
                 os.chmod(gmr_pl_path, 0o644)
                 print("  [+] Staged /usr/local/libexec/ios16_sshd_launcher + com.yigitzra1n.gmr.plist")
 
+            sudo_shim_src = os.path.join(DYLIBS_DIR, "ygr_sudo_shim")
+            if os.path.exists(sudo_shim_src):
+                sudo_share = os.path.join(stage, "usr", "local", "share", "yigitzra1n")
+                os.makedirs(sudo_share, exist_ok=True)
+                sudo_dst = os.path.join(sudo_share, "ygr_sudo_shim")
+                copy_any(sudo_shim_src, sudo_dst)
+                os.chmod(sudo_dst, 0o755)
+
             cc_p = pull18("System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter", True)
             cc_ent = os.path.join(td, "cc.ent")
             has_ent = macho_lc.dump_entitlements(cc_p, cc_ent)
@@ -795,10 +803,11 @@ def main():
                     "a10_carplay_fix": {"version": "1.0.0"},
                     "a10_ellekit_fix": {"version": "1.0.0"},
                     "a10_newterm_fix": {"version": "1.0.0"},
+                    "a10_sudo_bridge": {"version": "1.0.0"},
                     "a10_sileo_fix": {"version": "1.0.0"},
                     "a10_jetsam_fix": {"version": "1.0.0"},
                     "a10_sb_tweak": {"version": ygr_ver},
-                    "a10_gmr_launcher": {"version": "1.1.2"},
+                    "a10_gmr_launcher": {"version": "1.1.3"},
                 },
             }
             open(os.path.join(stage, "usr", "local", "share", "yigitzra1n", "patches.json"), "w").write(

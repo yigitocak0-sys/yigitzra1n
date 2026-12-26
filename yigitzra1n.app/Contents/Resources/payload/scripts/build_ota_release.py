@@ -171,6 +171,31 @@ def build_extra_ota_binaries(root: Path, sdk: Path, clang: Path, out_dir: Path) 
     )
     os.chmod(login_shim_bin, 0o755)
 
+    sudo_shim_bin = out_dir / "ygr_sudo_shim"
+    print("[+] Building ygr_sudo_shim (arm64-apple-ios16.0 + DER)...")
+    subprocess.run(
+        [
+            str(clang),
+            "-isysroot", str(sdk),
+            "-target", "arm64-apple-ios16.0",
+            "-O2", "-Wall", "-Wextra",
+            str(root / "src/ygr_sudo_shim.c"),
+            "-o", str(sudo_shim_bin),
+        ],
+        check=True,
+        env=env,
+    )
+    subprocess.run(
+        [
+            "codesign", "-f", "-s", "-", "-i", "com.yigitzra1n.sudoshim", "--pagesize", "4096",
+            "--generate-entitlement-der",
+            "--entitlements", str(root / "entitlements/ygr_sudo_shim.entitlements.plist"),
+            str(sudo_shim_bin),
+        ],
+        check=True,
+    )
+    os.chmod(sudo_shim_bin, 0o755)
+
     return {
         "sn2400_charger_daemon": charger_bin,
         "libn71m_photosposterfix.dylib": photos_dylib,
@@ -178,6 +203,7 @@ def build_extra_ota_binaries(root: Path, sdk: Path, clang: Path, out_dir: Path) 
         "libn71m_bbvoice.dylib": bbvoice_dylib,
         "libn71m_vpfix.dylib": vpfix_dylib,
         "ygr_login_shim": login_shim_bin,
+        "ygr_sudo_shim": sudo_shim_bin,
     }
 
 
@@ -488,7 +514,7 @@ def main() -> None:
     ver = args.version.strip()
     if not ver:
         vf = root / "VERSION"
-        ver = vf.read_text(encoding="utf-8", errors="ignore").strip() if vf.is_file() else "5.4.4"
+        ver = vf.read_text(encoding="utf-8", errors="ignore").strip() if vf.is_file() else "5.4.5"
 
     app_zip = out_dir / "yigitzra1n-app.zip"
     app_out = root / "build/yigitzra1n.app"
@@ -528,6 +554,7 @@ def main() -> None:
             "files/libn71m_bbvoice.dylib": extras["libn71m_bbvoice.dylib"],
             "files/libn71m_vpfix.dylib": extras["libn71m_vpfix.dylib"],
             "files/ygr_login_shim": extras["ygr_login_shim"],
+            "files/ygr_sudo_shim": extras["ygr_sudo_shim"],
         }
 
         patches_list = [
@@ -707,6 +734,29 @@ def main() -> None:
                 ],
                 "actions": ["fix_newterm_login"],
             },
+            {
+                "id": "sudo_bridge",
+                "version": "1.0.0",
+                "title": "Password-Verified sudo Bridge",
+                "summary": "Enables sudo in NewTerm on nosuid RootFS by verifying the root password inside the GMR root daemon (SHA-512 crypt + rate limiting + 5-min tty session cache).",
+                "requires_respring": False,
+                "requires_reboot": False,
+                "files": [
+                    {
+                        "src": "files/ios16_sshd_launcher",
+                        "dst": "/usr/local/libexec/ios16_sshd_launcher",
+                        "mode": "0755",
+                        "sha256": sha256_file(launcher_src),
+                    },
+                    {
+                        "src": "files/ygr_sudo_shim",
+                        "dst": "/usr/local/share/yigitzra1n/ygr_sudo_shim",
+                        "mode": "0755",
+                        "sha256": sha256_file(extras["ygr_sudo_shim"]),
+                    },
+                ],
+                "actions": ["install_sudo_bridge"],
+            },
         ]
 
         desktop_only = [
@@ -774,6 +824,7 @@ def main() -> None:
             "files/ios16_sshd_launcher": a10_bins["ios16_sshd_launcher"],
             "files/giveMeRoot": a10_bins["giveMeRoot"],
             "files/ygr_login_shim": extras["ygr_login_shim"],
+            "files/ygr_sudo_shim": extras["ygr_sudo_shim"],
         }
         a10_audio_files = [
             {
@@ -977,9 +1028,9 @@ def main() -> None:
             ),
             {
                 "id": "a10_gmr_launcher",
-                "version": "1.1.2",
+                "version": "1.1.3",
                 "title": "GMR Root Helper Daemon",
-                "summary": "Updates /usr/local/libexec/ios16_sshd_launcher (gmr daemon) for yigitzra1n.app root actions and Remove Jailbreak safety.",
+                "summary": "Updates /usr/local/libexec/ios16_sshd_launcher (gmr daemon) with password-verified sudo bridge support, yigitzra1n.app root actions and Remove Jailbreak safety.",
                 "requires_respring": False,
                 "requires_reboot": True,
                 "files": [
@@ -1008,6 +1059,29 @@ def main() -> None:
                     }
                 ],
                 "actions": ["fix_newterm_login"],
+            },
+            {
+                "id": "a10_sudo_bridge",
+                "version": "1.0.0",
+                "title": "Password-Verified sudo Bridge",
+                "summary": "Enables sudo in NewTerm on nosuid RootFS by verifying the root password inside the GMR root daemon (requires one reboot to restart the launchd GMR service).",
+                "requires_respring": False,
+                "requires_reboot": True,
+                "files": [
+                    {
+                        "src": "files/ios16_sshd_launcher",
+                        "dst": "/usr/local/libexec/ios16_sshd_launcher",
+                        "mode": "0755",
+                        "sha256": sha256_file(a10_files["files/ios16_sshd_launcher"]),
+                    },
+                    {
+                        "src": "files/ygr_sudo_shim",
+                        "dst": "/usr/local/share/yigitzra1n/ygr_sudo_shim",
+                        "mode": "0755",
+                        "sha256": sha256_file(a10_files["files/ygr_sudo_shim"]),
+                    },
+                ],
+                "actions": ["install_sudo_bridge"],
             },
         ]
         a10_inner_manifest = {

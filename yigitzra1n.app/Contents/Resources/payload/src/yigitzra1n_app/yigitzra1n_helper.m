@@ -4192,6 +4192,41 @@ static void ensure_ellekit_installed_best_effort(void) {
 
 static int fix_jb_apps_and_tweaks(BOOL printJson);
 
+static BOOL install_sudo_bridge(NSString **errOut) {
+    NSString *shimPath = @"/usr/local/share/yigitzra1n/ygr_sudo_shim";
+    NSData *shimData = [NSData dataWithContentsOfFile:shimPath];
+    if (!shimData.length) {
+        if (errOut) *errOut = @"Missing /usr/local/share/yigitzra1n/ygr_sudo_shim";
+        return NO;
+    }
+    NSArray<NSString *> *sudoTargets = @[
+        @"/private/var/jb/usr/bin/sudo",
+        @"/usr/local/procursus/usr/bin/sudo"
+    ];
+    for (NSString *target in sudoTargets) {
+        struct stat tst;
+        if (lstat(target.UTF8String, &tst) != 0 || !S_ISREG(tst.st_mode)) continue;
+        NSData *cur = [NSData dataWithContentsOfFile:target];
+        if (cur && [cur isEqualToData:shimData]) continue;
+        NSString *realBak = [target stringByAppendingString:@".real"];
+        if (access(realBak.UTF8String, F_OK) != 0) {
+            if (!write_data_atomic_fsync(cur ?: [NSData data], realBak, 0, 0, 0755)) {
+                if (errOut) *errOut = [NSString stringWithFormat:@"Failed backing up %@", target];
+                return NO;
+            }
+        }
+        if (!write_data_atomic_fsync(shimData, target, 0, 0, 0755)) {
+            if (errOut) *errOut = [NSString stringWithFormat:@"Failed installing sudo bridge at %@", target];
+            return NO;
+        }
+    }
+    if (access("/Library/LaunchDaemons/com.yigitzra1n.gmr.plist", F_OK) != 0 &&
+        access("/usr/local/libexec/ios16_sshd_launcher", X_OK) == 0) {
+        run_tool(@"/usr/local/libexec/ios16_sshd_launcher", @[@"--gmr-daemon"]);
+    }
+    return YES;
+}
+
 static BOOL install_newterm_login_fix(NSString **errOut) {
     NSArray<NSString *> *rootDirs = @[
         @"/", @"/Applications", @"/Library", @"/Library/LaunchDaemons",
@@ -4685,6 +4720,14 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                     [fm removeItemAtPath:tmpDir error:nil];
                     ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": ntErr ?: @"Failed installing NewTerm login fix"});
+                    return 1;
+                }
+            } else if ([act isEqualToString:@"install_sudo_bridge"]) {
+                NSString *sbErr = nil;
+                if (!install_sudo_bridge(&sbErr)) {
+                    [fm removeItemAtPath:tmpDir error:nil];
+                    ensure_rootfs_ro();
+                    print_json(@{@"ok": @NO, @"error": sbErr ?: @"Failed installing sudo bridge"});
                     return 1;
                 }
             } else if ([act isEqualToString:@"reload_healthd"]) {

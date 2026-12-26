@@ -4,16 +4,25 @@
 #include <fcntl.h>
 #include <fts.h>
 #include <limits.h>
+#include <poll.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
+
+#include "ygr_sudo_crypt.h"
+#include "ygr_sudo_proto.h"
 
 extern int proc_pidpath(int pid, void *buffer, uint32_t buffersize);
 extern int proc_listpids(uint32_t type, uint32_t typeinfo, void *buffer, int buffersize);
@@ -37,7 +46,7 @@ extern char **environ;
 #define GMR_DUP_BASE  64
 #define GMR_DEFAULT_PATH "/var/jb/usr/local/sbin:/var/jb/usr/local/bin:/var/jb/usr/sbin:/var/jb/usr/bin:/var/jb/sbin:/var/jb/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-static const char GMR_DAEMON_MARKER[] __attribute__((used)) = "yigitzra1n_gmr_daemon_v7_4_ellekit_apt";
+static const char GMR_DAEMON_MARKER[] __attribute__((used)) = "yigitzra1n_gmr_daemon_v7_5_sudo_bridge";
 #define ELLEKIT_LOADED_MARKER "/var/run/yigitzra1n_ellekit.loaded"
 #define SAFE_MODE_MARKER      "/private/var/jb/.yigitzra1n_safe_mode"
 #define ELLEKIT_LOADER_BIN    "/var/jb/usr/libexec/ellekit/loader"
@@ -346,6 +355,522 @@ static void gmr_free_vec(char **vec) {
     free(vec);
 }
 
+static char *gmr_recv_str(int fd, uint32_t max_len) {
+    uint32_t slen = 0;
+    if (gmr_read_all(fd, &slen, sizeof(slen)) != 0 || slen > max_len) return NULL;
+    char *s = (char *)malloc((size_t)slen + 1);
+    if (!s) return NULL;
+    if (slen > 0 && gmr_read_all(fd, s, slen) != 0) {
+        free(s);
+        return NULL;
+    }
+    s[slen] = '\0';
+    return s;
+}
+
+static int ygrs_send_status(int fd, uint8_t status) {
+    return gmr_write_all(fd, &status, 1);
+}
+
+static int ygrs_is_sudo_peer_path(const char *peer_path) {
+    return (strcmp(peer_path, "/private/var/jb/usr/bin/sudo") == 0 ||
+            strcmp(peer_path, "/var/jb/usr/bin/sudo") == 0 ||
+            strcmp(peer_path, "/usr/local/procursus/usr/bin/sudo") == 0);
+}
+
+static int ygrs_read_kinfo(pid_t pid, struct kinfo_proc *out) {
+    if (pid <= 0 || !out) return -1;
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)pid };
+    size_t sz = sizeof(*out);
+    memset(out, 0, sizeof(*out));
+    if (sysctl(mib, 4, out, &sz, NULL, 0) != 0 || sz < sizeof(*out)) return -1;
+    return 0;
+}
+
+static int ygrs_build_ts_path(int peer_pid, uid_t peer_uid, char *out, size_t out_sz) {
+    struct kinfo_proc kp;
+    if (ygrs_read_kinfo((pid_t)peer_pid, &kp) != 0) return -1;
+    pid_t ppid = kp.kp_eproc.e_ppid;
+    dev_t tdev = kp.kp_eproc.e_tdev;
+    pid_t sid = getsid((pid_t)peer_pid);
+    if (ppid <= 1 || sid <= 0 || tdev == 0 || tdev == (dev_t)-1) return -1;
+    struct kinfo_proc pkp;
+    if (ygrs_read_kinfo(ppid, &pkp) != 0) return -1;
+    long long s_sec = (long long)pkp.kp_proc.p_starttime.tv_sec;
+    long long s_usec = (long long)pkp.kp_proc.p_starttime.tv_usec;
+    int n = snprintf(out, out_sz, "%s/u%u_p%d_%lld_%lld_s%d_t%lld",
+                     YGRS_TS_DIR, (unsigned)peer_uid, (int)ppid,
+                     s_sec, s_usec, (int)sid, (long long)tdev);
+    return (n > 0 && (size_t)n < out_sz) ? 0 : -1;
+}
+
+static int ygrs_ts_valid(const char *path) {
+    if (!path || !path[0]) return 0;
+    struct stat st;
+    if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != 0) return 0;
+    time_t now = time(NULL);
+    if (now < st.st_mtime || (now - st.st_mtime) > YGRS_TS_TTL_SEC) return 0;
+    return 1;
+}
+
+static void ygrs_ts_touch(const char *path) {
+    if (!path || !path[0]) return;
+    mkdir(YGRS_TS_DIR, 0700);
+    chown(YGRS_TS_DIR, 0, 0);
+    chmod(YGRS_TS_DIR, 0700);
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd >= 0) {
+        fchown(fd, 0, 0);
+        fchmod(fd, 0600);
+        close(fd);
+    }
+}
+
+struct ygrs_lock_state {
+    int64_t window_start;
+    int32_t failures;
+    int32_t reserved;
+};
+
+static int ygrs_lock_is_blocked(void) {
+    int fd = open(YGRS_LOCK_PATH, O_RDWR | O_CREAT, 0600);
+    if (fd < 0) return 0;
+    fchown(fd, 0, 0);
+    fchmod(fd, 0600);
+    flock(fd, LOCK_EX);
+    struct ygrs_lock_state st;
+    memset(&st, 0, sizeof(st));
+    ssize_t r = read(fd, &st, sizeof(st));
+    int blocked = 0;
+    if (r == (ssize_t)sizeof(st)) {
+        int64_t now = (int64_t)time(NULL);
+        if (now >= st.window_start && (now - st.window_start) < YGRS_LOCK_WINDOW &&
+            st.failures >= YGRS_LOCK_THRESHOLD) {
+            blocked = 1;
+        }
+    }
+    flock(fd, LOCK_UN);
+    close(fd);
+    return blocked;
+}
+
+static int ygrs_lock_record_failure(void) {
+    int fd = open(YGRS_LOCK_PATH, O_RDWR | O_CREAT, 0600);
+    if (fd < 0) return 0;
+    fchown(fd, 0, 0);
+    fchmod(fd, 0600);
+    flock(fd, LOCK_EX);
+    struct ygrs_lock_state st;
+    memset(&st, 0, sizeof(st));
+    ssize_t r = read(fd, &st, sizeof(st));
+    int64_t now = (int64_t)time(NULL);
+    if (r != (ssize_t)sizeof(st) || now < st.window_start || (now - st.window_start) >= YGRS_LOCK_WINDOW) {
+        st.window_start = now;
+        st.failures = 1;
+    } else {
+        st.failures++;
+    }
+    lseek(fd, 0, SEEK_SET);
+    (void)write(fd, &st, sizeof(st));
+    ftruncate(fd, (off_t)sizeof(st));
+    int blocked = (st.failures >= YGRS_LOCK_THRESHOLD);
+    flock(fd, LOCK_UN);
+    close(fd);
+    return blocked;
+}
+
+static void ygrs_lock_reset(void) {
+    unlink(YGRS_LOCK_PATH);
+}
+
+static int ygrs_env_is_dangerous(const char *entry) {
+    static const char *const prefixes[] = {
+        "DYLD_", "LD_", "IFS=", "BASH_ENV=", "ENV=", "CDPATH=",
+        "SHELLOPTS=", "BASHOPTS=", "PS4=", "GLOBIGNORE=",
+        "HOME=", "USER=", "LOGNAME=", "SHELL=", "PATH=",
+        "LANG=", "LC_ALL=", "LC_CTYPE=",
+        "SUDO_USER=", "SUDO_UID=", "SUDO_GID=", "SUDO_COMMAND=",
+        NULL
+    };
+    for (int i = 0; prefixes[i]; i++) {
+        if (strncmp(entry, prefixes[i], strlen(prefixes[i])) == 0) return 1;
+    }
+    return 0;
+}
+
+static int ygrs_env_is_safe_default(const char *entry) {
+    static const char *const allow[] = {
+        "TERM=", "COLORTERM=", "TERMINFO=", "COLUMNS=", "LINES=",
+        "TMPDIR=", "EDITOR=", "VISUAL=", "PAGER=",
+        NULL
+    };
+    for (int i = 0; allow[i]; i++) {
+        if (strncmp(entry, allow[i], strlen(allow[i])) == 0) return 1;
+    }
+    return 0;
+}
+
+static char **ygrs_build_env(char **client_env, uint32_t client_envc, int preserve_env,
+                             uid_t peer_uid, gid_t peer_gid, const char *shell_path, const char *cmd_str) {
+    uint32_t cap = client_envc + 16;
+    char **out = (char **)calloc(cap, sizeof(char *));
+    if (!out) return NULL;
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < client_envc && client_env[i]; i++) {
+        const char *e = client_env[i];
+        if (ygrs_env_is_dangerous(e)) continue;
+        if (!preserve_env && !ygrs_env_is_safe_default(e)) continue;
+        out[n++] = strdup(e);
+    }
+    struct passwd *pw = getpwuid(peer_uid);
+    char tmp[1024];
+    const char *uname = (pw && pw->pw_name && pw->pw_name[0]) ? pw->pw_name : "mobile";
+    snprintf(tmp, sizeof(tmp), "HOME=/var/root"); out[n++] = strdup(tmp);
+    snprintf(tmp, sizeof(tmp), "USER=root"); out[n++] = strdup(tmp);
+    snprintf(tmp, sizeof(tmp), "LOGNAME=root"); out[n++] = strdup(tmp);
+    snprintf(tmp, sizeof(tmp), "SHELL=%s", shell_path); out[n++] = strdup(tmp);
+    snprintf(tmp, sizeof(tmp), "PATH=%s", GMR_DEFAULT_PATH); out[n++] = strdup(tmp);
+    snprintf(tmp, sizeof(tmp), "LANG=C"); out[n++] = strdup(tmp);
+    snprintf(tmp, sizeof(tmp), "LC_ALL=C"); out[n++] = strdup(tmp);
+    snprintf(tmp, sizeof(tmp), "SUDO_USER=%s", uname); out[n++] = strdup(tmp);
+    snprintf(tmp, sizeof(tmp), "SUDO_UID=%u", (unsigned)peer_uid); out[n++] = strdup(tmp);
+    snprintf(tmp, sizeof(tmp), "SUDO_GID=%u", (unsigned)peer_gid); out[n++] = strdup(tmp);
+    snprintf(tmp, sizeof(tmp), "SUDO_COMMAND=%.512s", cmd_str ? cmd_str : ""); out[n++] = strdup(tmp);
+    out[n] = NULL;
+    return out;
+}
+
+static char *ygrs_join_args(char **argv, uint32_t argc) {
+    size_t total = 1;
+    for (uint32_t i = 0; i < argc; i++) total += strlen(argv[i] ? argv[i] : "") + 1;
+    char *buf = (char *)malloc(total);
+    if (!buf) return NULL;
+    buf[0] = '\0';
+    for (uint32_t i = 0; i < argc; i++) {
+        if (i > 0) strcat(buf, " ");
+        strcat(buf, argv[i] ? argv[i] : "");
+    }
+    return buf;
+}
+
+static void gmr_handle_sudo_client(int cfd, int peer_pid) {
+    struct kinfo_proc kp;
+    uid_t peer_uid = 501;
+    gid_t peer_gid = 501;
+    if (ygrs_read_kinfo((pid_t)peer_pid, &kp) == 0) {
+        peer_uid = kp.kp_eproc.e_ucred.cr_uid;
+        peer_gid = kp.kp_eproc.e_ucred.cr_groups[0];
+    }
+
+    struct ygrs_header hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    struct iovec iov = { .iov_base = &hdr, .iov_len = sizeof(hdr) };
+    union {
+        struct cmsghdr cm;
+        char buf[CMSG_SPACE(sizeof(int) * YGRS_MAX_FDS) + 64];
+    } cmsg_u;
+    memset(&cmsg_u, 0, sizeof(cmsg_u));
+
+    struct msghdr msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = cmsg_u.buf;
+    msg.msg_controllen = sizeof(cmsg_u.buf);
+
+    ssize_t rn = recvmsg(cfd, &msg, 0);
+    int recv_fds[YGRS_MAX_FDS];
+    for (uint32_t i = 0; i < YGRS_MAX_FDS; i++) recv_fds[i] = -1;
+    uint32_t got_fds = 0;
+    for (struct cmsghdr *cm = CMSG_FIRSTHDR(&msg); cm != NULL; cm = CMSG_NXTHDR(&msg, cm)) {
+        if (cm->cmsg_level == SOL_SOCKET && cm->cmsg_type == SCM_RIGHTS) {
+            size_t plen = cm->cmsg_len > CMSG_LEN(0) ? (size_t)(cm->cmsg_len - CMSG_LEN(0)) : 0;
+            uint32_t n = (uint32_t)(plen / sizeof(int));
+            if (n > YGRS_MAX_FDS) n = YGRS_MAX_FDS;
+            if (n > 0) memcpy(recv_fds, CMSG_DATA(cm), sizeof(int) * n);
+            got_fds = n;
+            break;
+        }
+    }
+
+    if (rn != (ssize_t)sizeof(hdr) || hdr.magic != YGRS_MAGIC || hdr.version != YGRS_VERSION ||
+        hdr.fd_count > YGRS_MAX_FDS || got_fds < hdr.fd_count) {
+        for (uint32_t i = 0; i < got_fds; i++) if (recv_fds[i] >= 0) close(recv_fds[i]);
+        close(cfd);
+        return;
+    }
+    for (uint32_t i = hdr.fd_count; i < got_fds; i++) {
+        if (recv_fds[i] >= 0) close(recv_fds[i]);
+    }
+    for (uint32_t i = 0; i < hdr.fd_count; i++) {
+        if (recv_fds[i] < 0 || hdr.target_fds[i] < 0 || hdr.target_fds[i] > STDERR_FILENO) {
+            for (uint32_t j = 0; j < hdr.fd_count; j++) if (recv_fds[j] >= 0) close(recv_fds[j]);
+            close(cfd);
+            return;
+        }
+    }
+    if ((hdr.flags & YGRS_F_USE_PTY) && (hdr.fd_count != 1 || !isatty(recv_fds[0]))) {
+        for (uint32_t j = 0; j < hdr.fd_count; j++) if (recv_fds[j] >= 0) close(recv_fds[j]);
+        close(cfd);
+        return;
+    }
+
+    char *cwd = gmr_recv_str(cfd, PATH_MAX);
+    uint32_t c_argc = 0, c_envc = 0;
+    char **c_argv = cwd ? gmr_recv_str_vec(cfd, YGRS_MAX_ARGS, &c_argc) : NULL;
+    char **c_envp = c_argv ? gmr_recv_str_vec(cfd, YGRS_MAX_ENV, &c_envc) : NULL;
+    if (!cwd || !c_argv || !c_envp) {
+        free(cwd);
+        gmr_free_vec(c_argv);
+        gmr_free_vec(c_envp);
+        for (uint32_t i = 0; i < hdr.fd_count; i++) if (recv_fds[i] >= 0) close(recv_fds[i]);
+        close(cfd);
+        return;
+    }
+
+    char ts_path[PATH_MAX];
+    ts_path[0] = '\0';
+    int have_ts_key = (ygrs_build_ts_path(peer_pid, peer_uid, ts_path, sizeof(ts_path)) == 0);
+
+    if (hdr.flags & YGRS_F_KILL_TS) {
+        if (have_ts_key) unlink(ts_path);
+        if (c_argc == 0 && (hdr.flags & (YGRS_F_VALIDATE | YGRS_F_SHELL | YGRS_F_LOGIN)) == 0) {
+            int32_t zero_rc = 0;
+            (void)ygrs_send_status(cfd, YGRS_STATUS_DONE);
+            (void)gmr_write_all(cfd, &zero_rc, sizeof(zero_rc));
+            free(cwd);
+            gmr_free_vec(c_argv);
+            gmr_free_vec(c_envp);
+            for (uint32_t i = 0; i < hdr.fd_count; i++) if (recv_fds[i] >= 0) close(recv_fds[i]);
+            close(cfd);
+            return;
+        }
+    }
+
+    int authed = 0;
+    if ((hdr.flags & YGRS_F_KILL_TS) == 0 && (hdr.flags & YGRS_F_STDIN_PW) == 0 && have_ts_key && ygrs_ts_valid(ts_path)) {
+        authed = 1;
+    }
+
+    if (!authed) {
+        if (ygrs_lock_is_blocked()) {
+            (void)ygrs_send_status(cfd, YGRS_STATUS_LOCKED);
+            goto cleanup;
+        }
+        if (hdr.flags & YGRS_F_NONINT) {
+            (void)ygrs_send_status(cfd, YGRS_STATUS_NEED_PASS);
+            goto cleanup;
+        }
+        for (uint32_t attempt = 0; attempt < YGRS_MAX_ATTEMPTS; attempt++) {
+            if (ygrs_send_status(cfd, YGRS_STATUS_NEED_PASS) != 0) goto cleanup;
+            uint32_t pw_len = 0;
+            if (gmr_read_all(cfd, &pw_len, sizeof(pw_len)) != 0 || pw_len >= YGRS_MAX_PW) goto cleanup;
+            char pw[YGRS_MAX_PW];
+            memset(pw, 0, sizeof(pw));
+            if (pw_len > 0 && gmr_read_all(cfd, pw, pw_len) != 0) {
+                ygr_sudo_zero(pw, sizeof(pw));
+                goto cleanup;
+            }
+            pw[pw_len] = '\0';
+            int vrc = ygr_sudo_verify_root_password(pw);
+            ygr_sudo_zero(pw, sizeof(pw));
+            if (vrc == 1) {
+                ygrs_lock_reset();
+                if (have_ts_key && (hdr.flags & YGRS_F_STDIN_PW) == 0) {
+                    ygrs_ts_touch(ts_path);
+                }
+                authed = 1;
+                break;
+            }
+            if (vrc < 0) {
+                (void)ygrs_send_status(cfd, YGRS_STATUS_NO_HASH);
+                gmr_log_exec("sudo", "no-root-hash", hdr.fd_count, -1);
+                goto cleanup;
+            }
+            int locked_now = ygrs_lock_record_failure();
+            gmr_log_exec("sudo", "auth-fail", hdr.fd_count, 1);
+            usleep(1500000);
+            if (locked_now) {
+                (void)ygrs_send_status(cfd, YGRS_STATUS_LOCKED);
+                goto cleanup;
+            }
+            (void)ygrs_send_status(cfd, YGRS_STATUS_BAD_PASS);
+            if (attempt + 1 == YGRS_MAX_ATTEMPTS) {
+                (void)ygrs_send_status(cfd, YGRS_STATUS_ERROR);
+                goto cleanup;
+            }
+        }
+    }
+
+    if (!authed) goto cleanup;
+
+    if (hdr.flags & YGRS_F_VALIDATE) {
+        int32_t zero_rc = 0;
+        (void)ygrs_send_status(cfd, YGRS_STATUS_DONE);
+        (void)gmr_write_all(cfd, &zero_rc, sizeof(zero_rc));
+        goto cleanup;
+    }
+
+    if (ygrs_send_status(cfd, YGRS_STATUS_OK) != 0) goto cleanup;
+
+    const char *shell_path = "/var/jb/usr/bin/bash";
+    if (access(shell_path, X_OK) != 0) {
+        shell_path = (access("/var/jb/bin/sh", X_OK) == 0) ? "/var/jb/bin/sh" : "/bin/sh";
+    }
+    const char *shell_base = strrchr(shell_path, '/');
+    shell_base = shell_base ? shell_base + 1 : shell_path;
+    char login_argv0[64];
+    snprintf(login_argv0, sizeof(login_argv0), "-%s", shell_base);
+
+    char *joined = NULL;
+    char *exec_argv_local[4];
+    char **exec_argv = c_argv;
+    char log_arg1[160];
+
+    if ((hdr.flags & (YGRS_F_LOGIN | YGRS_F_SHELL)) != 0) {
+        if (c_argc == 0) {
+            exec_argv_local[0] = (hdr.flags & YGRS_F_LOGIN) ? login_argv0 : (char *)shell_path;
+            exec_argv_local[1] = NULL;
+            exec_argv = exec_argv_local;
+            snprintf(log_arg1, sizeof(log_arg1), "%s", exec_argv_local[0]);
+        } else {
+            joined = ygrs_join_args(c_argv, c_argc);
+            exec_argv_local[0] = (hdr.flags & YGRS_F_LOGIN) ? login_argv0 : (char *)shell_path;
+            exec_argv_local[1] = "-c";
+            exec_argv_local[2] = joined ? joined : "";
+            exec_argv_local[3] = NULL;
+            exec_argv = exec_argv_local;
+            snprintf(log_arg1, sizeof(log_arg1), "%s", c_argv[0] ? c_argv[0] : shell_base);
+        }
+    } else if (c_argc > 0) {
+        snprintf(log_arg1, sizeof(log_arg1), "%s", c_argv[0] ? c_argv[0] : "-");
+    } else {
+        snprintf(log_arg1, sizeof(log_arg1), "-");
+    }
+
+    char *cmd_str = ygrs_join_args(c_argv, c_argc);
+    char **clean_env = ygrs_build_env(c_envp, c_envc, (hdr.flags & YGRS_F_PRESERVE_ENV) != 0,
+                                      peer_uid, peer_gid, shell_path,
+                                      cmd_str ? cmd_str : log_arg1);
+    free(cmd_str);
+
+    signal(SIGCHLD, SIG_DFL);
+    pid_t cmd_pid = fork();
+    if (cmd_pid == 0) {
+        if (hdr.flags & YGRS_F_USE_PTY) {
+            int sfd_in = recv_fds[0];
+            int dup_s = fcntl(sfd_in, F_DUPFD_CLOEXEC, GMR_DUP_BASE);
+            if (dup_s < 0) dup_s = sfd_in;
+            else close(sfd_in);
+            close(cfd);
+            setsid();
+            dup2(dup_s, STDIN_FILENO);
+            dup2(dup_s, STDOUT_FILENO);
+            dup2(dup_s, STDERR_FILENO);
+            if (dup_s > STDERR_FILENO) close(dup_s);
+            ioctl(STDIN_FILENO, TIOCSCTTY, 0);
+            tcsetpgrp(STDIN_FILENO, getpgrp());
+        } else {
+            setpgid(0, 0);
+            int tmp_fds[YGRS_MAX_FDS];
+            for (uint32_t i = 0; i < hdr.fd_count; i++) {
+                tmp_fds[i] = fcntl(recv_fds[i], F_DUPFD_CLOEXEC, GMR_DUP_BASE);
+                if (tmp_fds[i] < 0) tmp_fds[i] = recv_fds[i];
+                else close(recv_fds[i]);
+            }
+            for (uint32_t i = 0; i < hdr.fd_count; i++) {
+                if (tmp_fds[i] != hdr.target_fds[i]) {
+                    dup2(tmp_fds[i], hdr.target_fds[i]);
+                    close(tmp_fds[i]);
+                } else {
+                    fcntl(hdr.target_fds[i], F_SETFD, 0);
+                }
+            }
+            close(cfd);
+        }
+        if (hdr.flags & YGRS_F_LOGIN) {
+            if (chdir("/var/root") != 0) chdir("/");
+        } else if (cwd[0] && chdir(cwd) != 0) {
+            if (chdir("/var/root") != 0) chdir("/");
+        }
+        setgid(0);
+        setuid(0);
+        if (clean_env) environ = clean_env;
+        const char *bin = ((hdr.flags & (YGRS_F_LOGIN | YGRS_F_SHELL)) != 0) ? shell_path : exec_argv[0];
+        execvp(bin, exec_argv);
+        fprintf(stderr, "sudo: %s: %s\n", bin ? bin : "", strerror(errno));
+        _exit(errno == ENOENT ? 127 : 126);
+    }
+
+    for (uint32_t i = 0; i < hdr.fd_count; i++) {
+        if (recv_fds[i] >= 0) close(recv_fds[i]);
+        recv_fds[i] = -1;
+    }
+
+    int32_t rc = 1;
+    if (cmd_pid > 0) {
+        int st = 0;
+        int peer_gone = 0;
+        int sent_term = 0;
+        for (;;) {
+            pid_t wp = waitpid(cmd_pid, &st, WNOHANG);
+            if (wp == cmd_pid) {
+                if (WIFEXITED(st)) rc = (int32_t)WEXITSTATUS(st);
+                else if (WIFSIGNALED(st)) rc = (int32_t)(128 + WTERMSIG(st));
+                break;
+            }
+            if (wp < 0 && errno != EINTR) break;
+
+            if (!peer_gone) {
+                struct pollfd pfd;
+                pfd.fd = cfd;
+                pfd.events = POLLIN;
+                pfd.revents = 0;
+                int pr = poll(&pfd, 1, 100);
+                if (pr > 0) {
+                    if (pfd.revents & POLLIN) {
+                        char sigch = 0;
+                        ssize_t sr = read(cfd, &sigch, 1);
+                        if (sr == 1) {
+                            int sig = 0;
+                            if (sigch == 'I') sig = SIGINT;
+                            else if (sigch == 'Q') sig = SIGQUIT;
+                            else if (sigch == 'H') sig = SIGHUP;
+                            else if (sigch == 'T') sig = SIGTERM;
+                            if (sig > 0) kill(-cmd_pid, sig);
+                        } else if (sr == 0 || (sr < 0 && errno != EINTR && errno != EAGAIN)) {
+                            peer_gone = 1;
+                        }
+                    } else if (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) {
+                        peer_gone = 1;
+                    }
+                }
+            } else {
+                if (!sent_term) {
+                    kill(-cmd_pid, SIGTERM);
+                    sent_term = 1;
+                } else {
+                    usleep(100000);
+                    kill(-cmd_pid, SIGKILL);
+                }
+            }
+        }
+        if (!peer_gone) {
+            (void)gmr_write_all(cfd, &rc, sizeof(rc));
+        }
+    }
+    gmr_log_exec("sudo", log_arg1, hdr.fd_count, rc);
+    gmr_free_vec(clean_env);
+    free(joined);
+
+cleanup:
+    free(cwd);
+    gmr_free_vec(c_argv);
+    gmr_free_vec(c_envp);
+    for (uint32_t i = 0; i < hdr.fd_count; i++) if (recv_fds[i] >= 0) close(recv_fds[i]);
+    close(cfd);
+}
+
 static void gmr_handle_client(int cfd) {
     int peer_pid = -1;
     socklen_t plen = sizeof(peer_pid);
@@ -356,10 +881,17 @@ static void gmr_handle_client(int cfd) {
 
     char peer_path[PATH_MAX * 2];
     memset(peer_path, 0, sizeof(peer_path));
-    if (proc_pidpath(peer_pid, peer_path, (uint32_t)sizeof(peer_path)) <= 0 ||
-        (strcmp(peer_path, "/Applications/Sileo.app/giveMeRoot") != 0 &&
-         strcmp(peer_path, "/Applications/yigitzra1n.app/yigitzra1n-helper") != 0 &&
-         strcmp(peer_path, "/Applications/yigitzra1n.app.old/yigitzra1n-helper") != 0)) {
+    if (proc_pidpath(peer_pid, peer_path, (uint32_t)sizeof(peer_path)) <= 0) {
+        close(cfd);
+        return;
+    }
+    if (ygrs_is_sudo_peer_path(peer_path)) {
+        gmr_handle_sudo_client(cfd, peer_pid);
+        return;
+    }
+    if (strcmp(peer_path, "/Applications/Sileo.app/giveMeRoot") != 0 &&
+        strcmp(peer_path, "/Applications/yigitzra1n.app/yigitzra1n-helper") != 0 &&
+        strcmp(peer_path, "/Applications/yigitzra1n.app.old/yigitzra1n-helper") != 0) {
         close(cfd);
         return;
     }

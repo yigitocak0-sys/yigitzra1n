@@ -138,7 +138,7 @@ def read_tool_version(root_dir: Path) -> str:
         val = vf.read_text(encoding="utf-8", errors="ignore").strip()
         if val:
             return val
-    return "5.4.4"
+    return "5.4.5"
 
 def utc_now_iso() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())

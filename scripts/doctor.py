@@ -77,7 +77,7 @@ def main() -> int:
         print(f"  [INFO] {msg}")
 
     ver_file = root / "VERSION"
-    ver_str = ver_file.read_text(encoding="utf-8", errors="ignore").strip() if ver_file.is_file() else "5.4.4"
+    ver_str = ver_file.read_text(encoding="utf-8", errors="ignore").strip() if ver_file.is_file() else "5.4.5"
     print("======================================================================")
     print(f"  yigitzra1n doctor (v{ver_str}) — Host, Toolchain & Device Diagnostics")
     print("======================================================================")
