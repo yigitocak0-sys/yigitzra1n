@@ -146,12 +146,38 @@ def build_extra_ota_binaries(root: Path, sdk: Path, clang: Path, out_dir: Path) 
     subprocess.run(["codesign", "-f", "-s", "-", "--pagesize", "4096", str(vpfix_dylib)], check=True)
     os.chmod(vpfix_dylib, 0o755)
 
+    login_shim_bin = out_dir / "ygr_login_shim"
+    print("[+] Building ygr_login_shim (arm64-apple-ios16.0 + DER)...")
+    subprocess.run(
+        [
+            str(clang),
+            "-isysroot", str(sdk),
+            "-target", "arm64-apple-ios16.0",
+            "-O2", "-Wall", "-Wextra",
+            str(root / "src/ygr_login_shim.c"),
+            "-o", str(login_shim_bin),
+        ],
+        check=True,
+        env=env,
+    )
+    subprocess.run(
+        [
+            "codesign", "-f", "-s", "-", "-i", "com.yigitzra1n.loginshim", "--pagesize", "4096",
+            "--generate-entitlement-der",
+            "--entitlements", str(root / "entitlements/ygr_login_shim.entitlements.plist"),
+            str(login_shim_bin),
+        ],
+        check=True,
+    )
+    os.chmod(login_shim_bin, 0o755)
+
     return {
         "sn2400_charger_daemon": charger_bin,
         "libn71m_photosposterfix.dylib": photos_dylib,
         "libn71m_notesfix.dylib": notes_dylib,
         "libn71m_bbvoice.dylib": bbvoice_dylib,
         "libn71m_vpfix.dylib": vpfix_dylib,
+        "ygr_login_shim": login_shim_bin,
     }
 
 
@@ -462,7 +488,7 @@ def main() -> None:
     ver = args.version.strip()
     if not ver:
         vf = root / "VERSION"
-        ver = vf.read_text(encoding="utf-8", errors="ignore").strip() if vf.is_file() else "5.4.3"
+        ver = vf.read_text(encoding="utf-8", errors="ignore").strip() if vf.is_file() else "5.4.4"
 
     app_zip = out_dir / "yigitzra1n-app.zip"
     app_out = root / "build/yigitzra1n.app"
@@ -501,6 +527,7 @@ def main() -> None:
             "files/libn71m_notesfix.dylib": extras["libn71m_notesfix.dylib"],
             "files/libn71m_bbvoice.dylib": extras["libn71m_bbvoice.dylib"],
             "files/libn71m_vpfix.dylib": extras["libn71m_vpfix.dylib"],
+            "files/ygr_login_shim": extras["ygr_login_shim"],
         }
 
         patches_list = [
@@ -663,6 +690,23 @@ def main() -> None:
                 "files": [],
                 "actions": ["patch_jetsam_stability"],
             },
+            {
+                "id": "newterm_login_fix",
+                "version": "1.0.0",
+                "title": "NewTerm Terminal Fix",
+                "summary": "Fixes NewTerm 'session ended' on nosuid RootFS (ygr_login_shim with C locale for readline 8.2, controlling tty, root dir ownership check, and .app helper re-signing).",
+                "requires_respring": False,
+                "requires_reboot": False,
+                "files": [
+                    {
+                        "src": "files/ygr_login_shim",
+                        "dst": "/usr/local/share/yigitzra1n/ygr_login_shim",
+                        "mode": "0755",
+                        "sha256": sha256_file(extras["ygr_login_shim"]),
+                    }
+                ],
+                "actions": ["fix_newterm_login"],
+            },
         ]
 
         desktop_only = [
@@ -729,6 +773,7 @@ def main() -> None:
             "files/libyigitzra1n_sb.dylib": sb_src,
             "files/ios16_sshd_launcher": a10_bins["ios16_sshd_launcher"],
             "files/giveMeRoot": a10_bins["giveMeRoot"],
+            "files/ygr_login_shim": extras["ygr_login_shim"],
         }
         a10_audio_files = [
             {
@@ -946,6 +991,23 @@ def main() -> None:
                     }
                 ],
                 "actions": [],
+            },
+            {
+                "id": "a10_newterm_fix",
+                "version": "1.0.0",
+                "title": "NewTerm Terminal Fix",
+                "summary": "Fixes NewTerm 'session ended' on nosuid RootFS (ygr_login_shim with C locale for readline 8.2, controlling tty, root dir ownership check, and .app helper re-signing).",
+                "requires_respring": False,
+                "requires_reboot": False,
+                "files": [
+                    {
+                        "src": "files/ygr_login_shim",
+                        "dst": "/usr/local/share/yigitzra1n/ygr_login_shim",
+                        "mode": "0755",
+                        "sha256": sha256_file(a10_files["files/ygr_login_shim"]),
+                    }
+                ],
+                "actions": ["fix_newterm_login"],
             },
         ]
         a10_inner_manifest = {

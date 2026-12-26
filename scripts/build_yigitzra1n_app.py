@@ -183,7 +183,7 @@ def main() -> None:
     version = args.version.strip()
     if not version:
         vf = root / "VERSION"
-        version = vf.read_text(encoding="utf-8").strip() if vf.is_file() else "5.4.3"
+        version = vf.read_text(encoding="utf-8").strip() if vf.is_file() else "5.4.4"
     src_dir = root / "src/yigitzra1n_app"
     ent_path = root / "entitlements/yigitzra1n_app.entitlements.plist"
     app_dir = Path(args.out_app) if args.out_app else (root / "build/yigitzra1n.app")

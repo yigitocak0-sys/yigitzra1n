@@ -246,6 +246,15 @@ else
   run_logged "$LINENO" sign_ios_bin "$BIN_DIR/yigitzra1n_givemeroot" "$ROOT_DIR/entitlements/givemeroot.entitlements.plist"
 fi
 
+CURRENT_STEP="10b/20 ygr_login_shim"
+if is_up_to_date "$BIN_DIR/ygr_login_shim" "$ROOT_DIR/src/ygr_login_shim.c" "$ROOT_DIR/entitlements/ygr_login_shim.entitlements.plist"; then
+  echo "[10b/20] ygr_login_shim up to date."
+else
+  echo "[10b/20] Building ygr_login_shim (nosuid RootFS terminal/readline C-locale fix)..."
+  run_logged "$LINENO" "${CLANG[@]}" "$ROOT_DIR/src/ygr_login_shim.c" -o "$BIN_DIR/ygr_login_shim"
+  run_logged "$LINENO" sign_ios_bin "$BIN_DIR/ygr_login_shim" "$ROOT_DIR/entitlements/ygr_login_shim.entitlements.plist"
+fi
+
 CURRENT_STEP="11/20 bbupdaterpatch_n71"
 if is_up_to_date "$BIN_DIR/bbupdaterpatch_n71" "$ROOT_DIR/src/bbupdaterpatch_n71.c"; then
   echo "[11/20] bbupdaterpatch_n71 up to date."

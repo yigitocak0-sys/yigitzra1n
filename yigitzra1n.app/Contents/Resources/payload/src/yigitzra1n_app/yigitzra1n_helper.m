@@ -4190,6 +4190,52 @@ static void ensure_ellekit_installed_best_effort(void) {
     unlink(tmpList.UTF8String);
 }
 
+static int fix_jb_apps_and_tweaks(BOOL printJson);
+
+static BOOL install_newterm_login_fix(NSString **errOut) {
+    NSArray<NSString *> *rootDirs = @[
+        @"/", @"/Applications", @"/Library", @"/Library/LaunchDaemons",
+        @"/System", @"/System/Library", @"/System/Library/CoreServices",
+        @"/System/Library/LaunchDaemons", @"/System/Library/PreferenceBundles",
+        @"/System/Library/PrivateFrameworks", @"/private", @"/private/var"
+    ];
+    struct stat rst;
+    for (NSString *d in rootDirs) {
+        if (lstat(d.UTF8String, &rst) == 0 && S_ISDIR(rst.st_mode) && (rst.st_uid != 0 || rst.st_gid != 0)) {
+            chown(d.UTF8String, 0, 0);
+        }
+    }
+    NSString *shimPath = @"/usr/local/share/yigitzra1n/ygr_login_shim";
+    NSData *shimData = [NSData dataWithContentsOfFile:shimPath];
+    if (!shimData.length) {
+        if (errOut) *errOut = @"Missing /usr/local/share/yigitzra1n/ygr_login_shim";
+        return NO;
+    }
+    NSArray<NSString *> *loginTargets = @[
+        @"/private/var/jb/usr/bin/login",
+        @"/usr/local/procursus/usr/bin/login"
+    ];
+    for (NSString *target in loginTargets) {
+        struct stat tst;
+        if (lstat(target.UTF8String, &tst) != 0 || !S_ISREG(tst.st_mode)) continue;
+        NSData *cur = [NSData dataWithContentsOfFile:target];
+        if (cur && [cur isEqualToData:shimData]) continue;
+        NSString *realBak = [target stringByAppendingString:@".real"];
+        if (access(realBak.UTF8String, F_OK) != 0) {
+            if (!write_data_atomic_fsync(cur ?: [NSData data], realBak, 0, 0, 0755)) {
+                if (errOut) *errOut = [NSString stringWithFormat:@"Failed backing up %@", target];
+                return NO;
+            }
+        }
+        if (!write_data_atomic_fsync(shimData, target, 0, 0, 0755)) {
+            if (errOut) *errOut = [NSString stringWithFormat:@"Failed installing shim at %@", target];
+            return NO;
+        }
+    }
+    fix_jb_apps_and_tweaks(NO);
+    return YES;
+}
+
 static int fix_jb_apps_and_tweaks(BOOL printJson) {
     install_apt_post_invoke_hook();
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -4223,6 +4269,18 @@ static int fix_jb_apps_and_tweaks(BOOL printJson) {
             NSString *execPath = [appPath stringByAppendingPathComponent:execName];
             BOOL ch = NO;
             if (resign_jb_macho_file(execPath, YES, bid, &ch) && ch) {
+                resignedCount++;
+                appChanged = YES;
+            }
+        }
+        for (NSString *item in ([fm contentsOfDirectoryAtPath:appPath error:nil] ?: @[])) {
+            if (execName.length && [item isEqualToString:execName]) continue;
+            if ([item isEqualToString:@"Info.plist"] || [item isEqualToString:@"_CodeSignature"]) continue;
+            NSString *full = [appPath stringByAppendingPathComponent:item];
+            struct stat fst;
+            if (lstat(full.UTF8String, &fst) != 0 || !S_ISREG(fst.st_mode) || (fst.st_mode & 0111) == 0) continue;
+            BOOL ch = NO;
+            if (resign_jb_macho_file(full, NO, bid, &ch) && ch) {
                 resignedCount++;
                 appChanged = YES;
             }
@@ -4621,6 +4679,14 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 }
             } else if ([act isEqualToString:@"fix_jb_apps"]) {
                 fix_jb_apps_and_tweaks(NO);
+            } else if ([act isEqualToString:@"fix_newterm_login"]) {
+                NSString *ntErr = nil;
+                if (!install_newterm_login_fix(&ntErr)) {
+                    [fm removeItemAtPath:tmpDir error:nil];
+                    ensure_rootfs_ro();
+                    print_json(@{@"ok": @NO, @"error": ntErr ?: @"Failed installing NewTerm login fix"});
+                    return 1;
+                }
             } else if ([act isEqualToString:@"reload_healthd"]) {
                 run_killall_names(@[@"Health", @"healthappd", @"healthd"]);
             } else if ([act isEqualToString:@"patch_a10_tipsd"]) {

@@ -36,9 +36,8 @@ def find_host_bin(name: str) -> str:
 
 def compile_a10_components() -> dict[str, str]:
     out_dir = os.path.join(BUILD_DIR, "compiled")
-    if dst_out:
-        _clear_broken_symlink(dst_out)
-        os.makedirs(dst_out, exist_ok=True)
+    _clear_broken_symlink(out_dir)
+    os.makedirs(out_dir, exist_ok=True)
     env = a10_host.tool_env()
     ios_sdk = subprocess.check_output(
         [sys.executable, os.path.join(V5_ROOT, "scripts", "prepare_ios_sdk.py"), V5_ROOT], text=True, env=env

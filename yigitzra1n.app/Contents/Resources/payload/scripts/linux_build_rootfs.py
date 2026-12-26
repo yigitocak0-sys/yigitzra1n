@@ -986,6 +986,19 @@ def main() -> int:
             shutil.rmtree(proc_dst, ignore_errors=True)
             shutil.copytree(jb_stage, proc_dst, symlinks=True)
             build_sileo_sources(proc_dst)
+            lshim = bin_dir / "ygr_login_shim"
+            if lshim.is_file():
+                s_dir = stage_r16 / "usr/local/share/yigitzra1n"
+                s_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(lshim, s_dir / "ygr_login_shim")
+                os.chmod(s_dir / "ygr_login_shim", 0o755)
+                login_p = proc_dst / "usr/bin/login"
+                login_real = proc_dst / "usr/bin/login.real"
+                if login_p.is_file() and not login_real.exists():
+                    login_p.rename(login_real)
+                    shutil.copy2(lshim, login_p)
+                    os.chmod(login_p, 0o755)
+                    os.chmod(login_real, 0o755)
 
             (stage_r16 / "private/etc").mkdir(parents=True, exist_ok=True)
             prof_p = stage_r16 / "private/etc/profile"

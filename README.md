@@ -1,8 +1,8 @@
-# yigitzra1n v5.4.3
+# yigitzra1n v5.4.4
 
 **iOS 16.7.16 for iPhone 6s and iOS 18.7.12 for iPhone 7 Plus & iPhone 7 (Experimental) — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
-> [English](#whats-new-in-v543) · [Türkçe](#türkçe)
+> [English](#whats-new-in-v544) · [Türkçe](#türkçe)
 
 I built yigitzra1n to install and tethered-boot newer iOS releases on devices Apple dropped after iOS 15:
 - **iPhone 6s (`N71` Samsung & `N71m` TSMC · A9):** iOS **16.7.16** (`20H392`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
@@ -11,7 +11,13 @@ I built yigitzra1n to install and tethered-boot newer iOS releases on devices Ap
 
 All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n.app` are built into the image during `prepare`.
 
-## What's new in v5.4.3
+## What's new in v5.4.4
+
+- **NewTerm / terminal `"session ended"` permanent fix (iPhone 6s & 7/7 Plus):** Added `ygr_login_shim` (`setsid`, `TIOCSCTTY`, `tcsetpgrp`, and safe `LANG=C`/`LC_ALL=C` to avoid the unpatched `libreadline8 8.2.0-1` `readline82-001` `SIGSEGV` when `setlocale()` returns `NULL` for locales like `tr_TR.UTF-8` or `C.UTF-8`), delivered in both RootFS builds and OTA (`newterm_login_fix` / `a10_newterm_fix`).
+- **App helper signing & root ownership safety:** Updated `fix_jb_apps_and_tweaks()` in `yigitzra1n-helper` to also ad-hoc/DER-sign helper executables at the root of `.app` bundles (such as `NewTermLoginHelper`), and added `chown 0:0` safety checks for system root directories in `06_build_rootfs.sh` and `fix_newterm_login`.
+- **Fixed `a10_pipeline.py` `NameError`:** Fixed the `dst_out` typo introduced in `v5.4.3` inside `compile_a10_components()` (`id=10424`).
+
+### Earlier in v5.4.3
 
 - **Linux launcher downgrade & `sudo` protection:** Launching an older extracted `yigitzra1n-gui` no longer overwrites a newer `~/.local/share/yigitzra1n` install, `sudo` launches resolve `SUDO_USER` home properly (keeping `HOME` consistent for child processes), `migrate_data_dir_if_empty` no longer deletes destination directories on `opendir` errors, and signal/process-group cleanup prevents orphan child processes.
 - **A10 boot & install reliability:** Stopped `a10_boot.py` from falling through to stage-3 after quarantining a stale LLB bundle, switched `p1-fakefs-rootdev` to use the discovered APFS `dev_prefix`, added `try/finally` unmounts in `ygr_a10_install.py`, prevented `direct <-> iproxy` ping-pong retries, added timeouts/cleanup to `curl` downloads, and guarded `ensure_ipsw_cli` against undersized archives.
@@ -73,7 +79,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v5.4.3.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v5.4.4.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -177,7 +183,13 @@ Apple'ın iOS 15'ten sonra desteğini kestiği cihazlara güncel iOS sürümleri
 
 Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yigitzra1n.app` `prepare` aşamasında imaja gömülür.
 
-## v5.4.3 ile neler yeni?
+## v5.4.4 ile neler yeni?
+
+- **NewTerm / terminal `"session ended"` kalıcı düzeltmesi (iPhone 6s ve 7/7 Plus):** `ygr_login_shim` eklendi (`setsid`, `TIOCSCTTY`, `tcsetpgrp` ve `tr_TR.UTF-8`/`C.UTF-8` gibi dillerde `libreadline8 8.2.0-1` `readline82-001` `SIGSEGV` hatasını önleyen güvenli `LANG=C`/`LC_ALL=C`); hem RootFS derlemelerinde hem OTA'da (`newterm_login_fix` / `a10_newterm_fix`) sunuluyor.
+- **Uygulama helper imzalama ve kök sahiplik güvencesi:** `yigitzra1n-helper` `fix_jb_apps_and_tweaks()` artık `.app` kök dizinindeki yardımcı çalıştırılabilir dosyaları (`NewTermLoginHelper` vb.) da `DER` ile imzalıyor; `06_build_rootfs.sh` ve `fix_newterm_login` içine sistem kök dizinleri için `chown 0:0` kontrolü eklendi.
+- **`a10_pipeline.py` `NameError` düzeltmesi:** `v5.4.3` içinde `compile_a10_components()` satır `39`'daki `dst_out` yazım hatası giderildi (`id=10424`).
+
+### v5.4.3 ile gelenler
 
 - **Linux başlatıcı downgrade ve `sudo` koruması:** Eski bir klasörden açılan `yigitzra1n-gui` artık `~/.local/share/yigitzra1n` içindeki daha yeni sürümü ezmiyor; `sudo` ile açılsa da `SUDO_USER` ev dizini çözülüp alt süreçlere aktarılıyor, `opendir` hatasında `rm -rf` çalışmıyor ve süreç grubu temizliği yetim süreç bırakmıyor.
 - **A10 boot ve kurulum güvenilirliği:** `a10_boot.py` eski LLB karantinasından sonra artık stage-3'e düşmüyor; `ygr_a10_install.py` sabit `disk1s` yerine algılanan `dev_prefix`'i kullanıyor, `/mnt6`/`/mnt8` için `try/finally` unmount ve `direct <-> iproxy` döngü koruması eklendi, `curl` zaman aşımı ve `.part` temizliği sertleştirildi.
@@ -239,7 +251,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v5.4.3.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v5.4.4.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash

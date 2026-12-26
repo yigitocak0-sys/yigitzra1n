@@ -86,8 +86,8 @@ ensure_desktop_gui_installed() {
     /tmp/*|/private/tmp/*|/var/folders/*) return 0 ;;
   esac
 
-  local cur_ver="5.4.3"
-  [[ -f "$ROOT_DIR/VERSION" ]] && cur_ver="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo 5.4.3)"
+  local cur_ver="5.4.4"
+  [[ -f "$ROOT_DIR/VERSION" ]] && cur_ver="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo 5.4.4)"
 
   if [[ "$(uname -s)" == "Darwin" ]]; then
     local src_app="$ROOT_DIR/yigitzra1n.app"
@@ -355,8 +355,8 @@ MESSAGE_PARTS=()
 ORIG_ARGS=("$@")
 
 usage() {
-  local ver="5.4.3"
-  [[ -f "$ROOT_DIR/VERSION" ]] && ver="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo 5.4.3)"
+  local ver="5.4.4"
+  [[ -f "$ROOT_DIR/VERSION" ]] && ver="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo 5.4.4)"
   cat <<EOF
 yigitzra1n v${ver} — Unified iOS 16.7.16 (iPhone 6s) & iOS 18.7.12 (iPhone 7 Plus)
 Prerequisite: Device must be running stock iOS 15.8.8 (19H422) before installation.

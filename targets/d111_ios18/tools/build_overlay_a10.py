@@ -794,6 +794,7 @@ def main():
                     "a10_thermal_fix": {"version": "1.0.0"},
                     "a10_carplay_fix": {"version": "1.0.0"},
                     "a10_ellekit_fix": {"version": "1.0.0"},
+                    "a10_newterm_fix": {"version": "1.0.0"},
                     "a10_sileo_fix": {"version": "1.0.0"},
                     "a10_jetsam_fix": {"version": "1.0.0"},
                     "a10_sb_tweak": {"version": ygr_ver},

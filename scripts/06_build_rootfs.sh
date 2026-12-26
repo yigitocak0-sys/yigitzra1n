@@ -1068,6 +1068,17 @@ export PATH="/var/jb/usr/local/sbin:/var/jb/usr/local/bin:/var/jb/usr/sbin:/var/
 PROF
     chown root:wheel "$MNT_R16/private/etc/profile"
     chmod 644 "$MNT_R16/private/etc/profile"
+    if [[ -f "$BIN_DIR/ygr_login_shim" ]]; then
+      cp -p "$BIN_DIR/ygr_login_shim" "$MNT_R16/usr/local/share/yigitzra1n/ygr_login_shim"
+      chown root:wheel "$MNT_R16/usr/local/share/yigitzra1n/ygr_login_shim"
+      chmod 755 "$MNT_R16/usr/local/share/yigitzra1n/ygr_login_shim"
+      if [[ -f "$MNT_R16/usr/local/procursus/usr/bin/login" && ! -f "$MNT_R16/usr/local/procursus/usr/bin/login.real" ]]; then
+        mv -f "$MNT_R16/usr/local/procursus/usr/bin/login" "$MNT_R16/usr/local/procursus/usr/bin/login.real"
+        cp -p "$BIN_DIR/ygr_login_shim" "$MNT_R16/usr/local/procursus/usr/bin/login"
+        chown root:wheel "$MNT_R16/usr/local/procursus/usr/bin/login" "$MNT_R16/usr/local/procursus/usr/bin/login.real"
+        chmod 755 "$MNT_R16/usr/local/procursus/usr/bin/login" "$MNT_R16/usr/local/procursus/usr/bin/login.real"
+      fi
+    fi
     echo "[+] Embedded signed Procursus OpenSSH + Sileo + uikittools & RootFS symlinks"
   fi
 fi
@@ -1146,6 +1157,12 @@ print("[+] Patched launchd.plist (native ios16_sshd_launcher :22, sleepd_stub, s
 PY
 chown root:wheel "$MNT_R16/System/Library/xpc/launchd.plist" "$MNT_R16/System/Library/LaunchDaemons/com.openssh.sshd.plist"
 chmod 644 "$MNT_R16/System/Library/xpc/launchd.plist" "$MNT_R16/System/Library/LaunchDaemons/com.openssh.sshd.plist"
+for _sys_dir in "" "Applications" "Library" "Library/LaunchDaemons" "System" "System/Library" "System/Library/CoreServices" "System/Library/LaunchDaemons" "System/Library/PreferenceBundles" "System/Library/PrivateFrameworks" "private" "private/var"; do
+  _dp="$MNT_R16${_sys_dir:+/$_sys_dir}"
+  if [[ -d "$_dp" ]]; then
+    chown root:wheel "$_dp"
+  fi
+done
 
 echo "=== [7/7] Detaching, Converting to UDZO DMG & Running asr imagescan ==="
 detach_mount_retry "$MNT_R16"
