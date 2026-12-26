@@ -325,7 +325,9 @@ static NSString *resolve_tool_path(NSString *name) {
         @"/cores/binpack/usr/bin",
         @"/cores/binpack/bin",
         @"/usr/bin",
-        @"/bin"
+        @"/bin",
+        @"/usr/sbin",
+        @"/sbin"
     ];
     for (NSString *d in dirs) {
         NSString *p = [d stringByAppendingPathComponent:name];
@@ -351,6 +353,7 @@ static int run_tool(NSString *path, NSArray<NSString *> *args) {
         }
         size_t n = args.count + 2;
         char **av = calloc(n, sizeof(char *));
+        if (!av) _exit(127);
         av[0] = (char *)path.UTF8String;
         for (NSUInteger i = 0; i < args.count; i++) av[i + 1] = (char *)args[i].UTF8String;
         av[args.count + 1] = NULL;
@@ -1104,6 +1107,15 @@ static NSDictionary *read_installed_patches(void) {
     return out;
 }
 
+static BOOL is_jb_stash_ready(void) {
+    return (access(JB_VAR_STASH_DIR "/var_jb", F_OK) == 0) ||
+           (access(JB_ROOT_STASH_DIR "/procursus", F_OK) == 0) ||
+           (access(JB_ROOT_STASH_DIR "/Sileo.app", F_OK) == 0) ||
+           (access(JB_ROOT_STASH_DIR "/sys_com.openssh.sshd.plist", F_OK) == 0) ||
+           (access(JB_ROOT_STASH_DIR "/lib_com.openssh.sshd.plist", F_OK) == 0) ||
+           (access(JB_ROOT_STASH_DIR "/99_ygr_sshd.sh", F_OK) == 0);
+}
+
 static int cmd_status(void) {
     NSDictionary *mg = read_plist_dict(@MG_PLIST_PATH) ?: @{};
     NSDictionary *origMg = read_plist_dict(@MG_BACKUP_PATH) ?: mg;
@@ -1192,7 +1204,7 @@ static int cmd_status(void) {
         @"telemetry": read_hardware_telemetry(),
         @"has_sim": hasSim ? @YES : @NO,
         @"jb_removed": (access(JB_REMOVED_MARKER, F_OK) == 0) ? @YES : @NO,
-        @"jb_stash_ready": ((access(JB_VAR_STASH_DIR "/var_jb", F_OK) == 0) || (access(JB_ROOT_STASH_DIR "/procursus", F_OK) == 0)) ? @YES : @NO
+        @"jb_stash_ready": @(is_jb_stash_ready())
     };
     print_json(res);
     return 0;
@@ -2301,6 +2313,7 @@ static int cmd_remove_jb(void) {
     NSFileManager *fm = [NSFileManager defaultManager];
 
     if (mkdir(JB_ROOT_STASH_DIR, 0700) != 0 && errno != EEXIST) {
+        ensure_rootfs_ro();
         print_json(@{@"ok": @NO, @"error": @"Cannot create root stash directory"});
         return 1;
     }
@@ -2308,6 +2321,8 @@ static int cmd_remove_jb(void) {
     chmod(JB_ROOT_STASH_DIR, 0700);
 
     if (mkdir(JB_VAR_STASH_DIR, 0700) != 0 && errno != EEXIST) {
+        rmdir(JB_ROOT_STASH_DIR);
+        ensure_rootfs_ro();
         print_json(@{@"ok": @NO, @"error": @"Cannot create var stash directory"});
         return 1;
     }
@@ -2319,6 +2334,9 @@ static int cmd_remove_jb(void) {
         if (rename("/Applications/Sileo.app", JB_ROOT_STASH_DIR "/Sileo.app") != 0) {
             NSError *mvErr = nil;
             if (![fm moveItemAtPath:@"/Applications/Sileo.app" toPath:@JB_ROOT_STASH_DIR "/Sileo.app" error:&mvErr]) {
+                rmdir(JB_ROOT_STASH_DIR);
+                rmdir(JB_VAR_STASH_DIR);
+                ensure_rootfs_ro();
                 print_json(@{@"ok": @NO, @"error": mvErr.localizedDescription ?: @"Cannot stash Sileo.app"});
                 return 1;
             }
@@ -2327,7 +2345,16 @@ static int cmd_remove_jb(void) {
 
     if (access("/usr/local/procursus", F_OK) == 0) {
         [fm removeItemAtPath:@JB_ROOT_STASH_DIR "/procursus" error:nil];
-        rename("/usr/local/procursus", JB_ROOT_STASH_DIR "/procursus");
+        if (rename("/usr/local/procursus", JB_ROOT_STASH_DIR "/procursus") != 0) {
+            NSError *mvErr = nil;
+            if (![fm moveItemAtPath:@"/usr/local/procursus" toPath:@JB_ROOT_STASH_DIR "/procursus" error:&mvErr]) {
+                rmdir(JB_ROOT_STASH_DIR);
+                rmdir(JB_VAR_STASH_DIR);
+                ensure_rootfs_ro();
+                print_json(@{@"ok": @NO, @"error": mvErr.localizedDescription ?: @"Cannot stash /usr/local/procursus"});
+                return 1;
+            }
+        }
     }
 
     if (access("/private/var/jb", F_OK) == 0) {
@@ -2335,6 +2362,9 @@ static int cmd_remove_jb(void) {
         if (rename("/private/var/jb", JB_VAR_STASH_DIR "/var_jb") != 0) {
             NSError *mvErr = nil;
             if (![fm moveItemAtPath:@"/private/var/jb" toPath:@JB_VAR_STASH_DIR "/var_jb" error:&mvErr]) {
+                rmdir(JB_ROOT_STASH_DIR);
+                rmdir(JB_VAR_STASH_DIR);
+                ensure_rootfs_ro();
                 print_json(@{@"ok": @NO, @"error": mvErr.localizedDescription ?: @"Cannot stash /var/jb"});
                 return 1;
             }
@@ -2391,18 +2421,26 @@ static int cmd_remove_jb(void) {
     native_kill_by_name_except(@[@"sshd", @"dropbear"], SIGKILL, gmrPid);
     native_kill_by_name_except(@[@"ios16_sshd_launcher"], SIGTERM, gmrPid);
 
+    rmdir(JB_ROOT_STASH_DIR);
+    rmdir(JB_VAR_STASH_DIR);
     ensure_rootfs_ro();
 
-    print_json(@{
+    BOOL isA10 = is_a10_ios18_host();
+    NSMutableDictionary *res = [@{
         @"ok": @YES,
         @"jb_removed": @YES,
-        @"needs_userspace_reboot": @YES,
-        @"jb_stash_ready": @((access(JB_VAR_STASH_DIR "/var_jb", F_OK) == 0) || (access(JB_ROOT_STASH_DIR "/procursus", F_OK) == 0))
-    });
+        @"needs_userspace_reboot": @(!isA10),
+        @"jb_stash_ready": @(is_jb_stash_ready())
+    } mutableCopy];
+    if (isA10) {
+        res[@"needs_tethered_reboot"] = @YES;
+    }
+    print_json(res);
     return 0;
 }
 
 static int cmd_restore_jb(void) {
+    BOOL isA10 = is_a10_ios18_host();
     ensure_rootfs_rw();
     NSFileManager *fm = [NSFileManager defaultManager];
 
@@ -2414,6 +2452,7 @@ static int cmd_restore_jb(void) {
             if (rename(JB_VAR_STASH_DIR "/var_jb", "/private/var/jb") != 0) {
                 NSError *mvErr = nil;
                 if (![fm moveItemAtPath:@JB_VAR_STASH_DIR "/var_jb" toPath:@"/private/var/jb" error:&mvErr]) {
+                    ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": mvErr.localizedDescription ?: @"Cannot restore /var/jb"});
                     return 1;
                 }
@@ -2422,7 +2461,14 @@ static int cmd_restore_jb(void) {
     }
 
     if (access(JB_ROOT_STASH_DIR "/procursus", F_OK) == 0 && access("/usr/local/procursus", F_OK) != 0) {
-        rename(JB_ROOT_STASH_DIR "/procursus", "/usr/local/procursus");
+        if (rename(JB_ROOT_STASH_DIR "/procursus", "/usr/local/procursus") != 0) {
+            NSError *mvErr = nil;
+            if (![fm moveItemAtPath:@JB_ROOT_STASH_DIR "/procursus" toPath:@"/usr/local/procursus" error:&mvErr]) {
+                ensure_rootfs_ro();
+                print_json(@{@"ok": @NO, @"error": mvErr.localizedDescription ?: @"Cannot restore /usr/local/procursus"});
+                return 1;
+            }
+        }
     }
 
     if (access(JB_ROOT_STASH_DIR "/Sileo.app", F_OK) == 0 && access("/Applications/Sileo.app", F_OK) != 0) {
@@ -2482,22 +2528,37 @@ static int cmd_restore_jb(void) {
     if (uicacheBin && access("/Applications/Sileo.app", F_OK) == 0) {
         run_tool(uicacheBin, @[@"-p", @"/Applications/Sileo.app"]);
     }
-    if (is_a10_ios18_host() && access("/private/etc/rc.d/99_ygr_sshd.sh", X_OK) == 0 && access("/cores/binpack/bin/sh", X_OK) == 0) {
+    if (isA10 && access("/private/etc/rc.d/99_ygr_sshd.sh", X_OK) == 0 && access("/cores/binpack/bin/sh", X_OK) == 0) {
         run_tool(@"/cores/binpack/bin/sh", @[@"/private/etc/rc.d/99_ygr_sshd.sh"]);
     }
 
     // Restart non-GMR launcher so launchd brings sshd & ElleKit back while GMR stays up
     native_kill_by_name_except(@[@"ios16_sshd_launcher"], SIGTERM, read_gmr_pid());
 
-    print_json(@{
+    rmdir(JB_ROOT_STASH_DIR);
+    rmdir(JB_VAR_STASH_DIR);
+    ensure_rootfs_ro();
+
+    NSMutableDictionary *res = [@{
         @"ok": @YES,
         @"jb_removed": @NO,
-        @"needs_userspace_reboot": @YES
-    });
+        @"needs_userspace_reboot": @(!isA10)
+    } mutableCopy];
+    if (isA10) {
+        res[@"needs_tethered_reboot"] = @YES;
+    }
+    print_json(res);
     return 0;
 }
 
 static int cmd_userspace_reboot(void) {
+    if (is_a10_ios18_host()) {
+        print_json(@{
+            @"ok": @NO,
+            @"error": @"Userspace reboot is disabled on iPhone 7/7 Plus because BCM4355 Wi-Fi cannot restart without a kernel reset. Run Tethered Boot from your computer instead."
+        });
+        return 1;
+    }
     typedef int (*reboot3_fn_t)(uint64_t howto);
     reboot3_fn_t fn = (reboot3_fn_t)dlsym(RTLD_DEFAULT, "reboot3");
     if (!fn) {
@@ -4247,8 +4308,8 @@ static int fix_jb_apps_and_tweaks(BOOL printJson) {
     return 0;
 }
 
-static BOOL is_allowed_ota_dst(NSString *dst) {
-    if (!dst.length || ![dst hasPrefix:@"/"] || [dst containsString:@".."]) return NO;
+static BOOL ota_path_matches_allowlist(NSString *path) {
+    if (!path.length || ![path hasPrefix:@"/"] || [path containsString:@".."]) return NO;
     NSArray<NSString *> *prefixes = @[
         @"/usr/local/libexec/",
         @"/usr/lib/",
@@ -4268,13 +4329,54 @@ static BOOL is_allowed_ota_dst(NSString *dst) {
         @"/System/Library/ThermalMonitor/"
     ];
     for (NSString *pref in prefixes) {
-        if ([dst hasPrefix:pref]) return YES;
+        if ([path hasPrefix:pref]) return YES;
     }
-    if ([dst isEqualToString:@"/System/Library/LaunchDaemons/com.apple.CarPlayApp.plist"] ||
-        [dst isEqualToString:@"/System/Library/LaunchDaemons/com.apple.carkitd.plist"]) {
+    if ([path isEqualToString:@"/System/Library/LaunchDaemons/com.apple.CarPlayApp.plist"] ||
+        [path isEqualToString:@"/System/Library/LaunchDaemons/com.apple.carkitd.plist"]) {
         return YES;
     }
     return NO;
+}
+
+static BOOL is_allowed_ota_dst(NSString *dst) {
+    if (!dst.length || ![dst hasPrefix:@"/"]) return NO;
+    const char *dstC = dst.UTF8String;
+    if (!dstC || strlen(dstC) != [dst lengthOfBytesUsingEncoding:NSUTF8StringEncoding]) return NO;
+    if ([dst containsString:@".."] || [dst containsString:@"/./"] || [dst hasSuffix:@"/."]) return NO;
+    NSString *std = [dst stringByStandardizingPath];
+    if (!std.length || ![std hasPrefix:@"/"] || [std containsString:@".."]) return NO;
+    NSString *normStd = std;
+    if ([dst hasPrefix:@"/private/var/"] && [normStd hasPrefix:@"/var/"]) {
+        normStd = [@"/private" stringByAppendingString:normStd];
+    }
+    if (!ota_path_matches_allowlist(normStd)) return NO;
+
+    struct stat st;
+    if (lstat(normStd.UTF8String, &st) == 0 && S_ISLNK(st.st_mode)) {
+        return NO;
+    }
+
+    NSMutableArray<NSString *> *tail = [NSMutableArray array];
+    NSString *cur = normStd;
+    while (cur.length > 1 && lstat(cur.UTF8String, &st) != 0) {
+        if (errno != ENOENT && errno != ENOTDIR) return NO;
+        [tail insertObject:cur.lastPathComponent atIndex:0];
+        cur = [cur stringByDeletingLastPathComponent];
+    }
+    char resolvedBuf[PATH_MAX];
+    if (!realpath(cur.UTF8String, resolvedBuf)) {
+        return NO;
+    }
+    NSString *resolved = [NSString stringWithUTF8String:resolvedBuf];
+    if (!resolved.length) return NO;
+    for (NSString *comp in tail) {
+        resolved = [resolved stringByAppendingPathComponent:comp];
+    }
+    if ([dst hasPrefix:@"/private/var/"] && [resolved hasPrefix:@"/var/"]) {
+        resolved = [@"/private" stringByAppendingString:resolved];
+    }
+    if (!ota_path_matches_allowlist(resolved)) return NO;
+    return YES;
 }
 
 static void save_installed_patches_updates(NSDictionary<NSString *, NSString *> *updates, NSString *toolVer) {
@@ -4393,12 +4495,14 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
             NSString *modeStr = [f[@"mode"] isKindOfClass:[NSString class]] ? f[@"mode"] : @"0755";
             if (!srcRel.length || [srcRel containsString:@".."] || !is_allowed_ota_dst(dstPath)) {
                 [fm removeItemAtPath:tmpDir error:nil];
+                ensure_rootfs_ro();
                 print_json(@{@"ok": @NO, @"error": [NSString stringWithFormat:@"Disallowed OTA file path in %@", pid]});
                 return 1;
             }
             NSString *srcFull = [tmpDir stringByAppendingPathComponent:srcRel];
             if (![fm fileExistsAtPath:srcFull]) {
                 [fm removeItemAtPath:tmpDir error:nil];
+                ensure_rootfs_ro();
                 print_json(@{@"ok": @NO, @"error": [NSString stringWithFormat:@"Missing file %@ in OTA archive", srcRel]});
                 return 1;
             }
@@ -4406,6 +4510,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 NSString *gotSha = sha256_file_hex(srcFull);
                 if (!gotSha || ![gotSha.lowercaseString isEqualToString:fsha.lowercaseString]) {
                     [fm removeItemAtPath:tmpDir error:nil];
+                    ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": [NSString stringWithFormat:@"SHA-256 mismatch for %@", dstPath.lastPathComponent]});
                     return 1;
                 }
@@ -4416,6 +4521,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
             [fm removeItemAtPath:tmpDst error:nil];
             if (![fm copyItemAtPath:srcFull toPath:tmpDst error:nil]) {
                 [fm removeItemAtPath:tmpDir error:nil];
+                ensure_rootfs_ro();
                 print_json(@{@"ok": @NO, @"error": [NSString stringWithFormat:@"Failed staging %@", dstPath]});
                 return 1;
             }
@@ -4426,6 +4532,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
             if (rename(tmpDst.UTF8String, dstPath.UTF8String) != 0) {
                 [fm removeItemAtPath:tmpDst error:nil];
                 [fm removeItemAtPath:tmpDir error:nil];
+                ensure_rootfs_ro();
                 print_json(@{@"ok": @NO, @"error": [NSString stringWithFormat:@"Failed installing %@", dstPath]});
                 return 1;
             }
@@ -4459,6 +4566,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 NSString *notesErr = nil;
                 if (!patch_all_mobile_notes_binaries(&notesErr)) {
                     [fm removeItemAtPath:tmpDir error:nil];
+                    ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": notesErr ?: @"Failed patching MobileNotes"});
                     return 1;
                 }
@@ -4466,6 +4574,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 NSString *bbErr = nil;
                 if (!patch_commcenter_bbvoice(&bbErr)) {
                     [fm removeItemAtPath:tmpDir error:nil];
+                    ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": bbErr ?: @"Failed patching CommCenter"});
                     return 1;
                 }
@@ -4473,6 +4582,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 NSString *vpErr = nil;
                 if (!patch_mediaserverd_vpfix(&vpErr)) {
                     [fm removeItemAtPath:tmpDir error:nil];
+                    ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": vpErr ?: @"Failed patching mediaserverd"});
                     return 1;
                 }
@@ -4480,6 +4590,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 NSString *vaErr = nil;
                 if (!patch_virtualaudio_vspd_binary(&vaErr)) {
                     [fm removeItemAtPath:tmpDir error:nil];
+                    ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": vaErr ?: @"Failed patching VirtualAudio"});
                     return 1;
                 }
@@ -4487,6 +4598,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 NSString *jetErr = nil;
                 if (!patch_jetsam_stability_plists(&jetErr)) {
                     [fm removeItemAtPath:tmpDir error:nil];
+                    ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": jetErr ?: @"Failed patching Jetsam plists"});
                     return 1;
                 }
@@ -4515,6 +4627,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 NSString *tErr = nil;
                 if (!patch_a10_tipsd_binary(&tErr)) {
                     [fm removeItemAtPath:tmpDir error:nil];
+                    ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": tErr ?: @"Failed patching tipsd"});
                     return 1;
                 }
@@ -4522,6 +4635,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 NSString *aErr = nil;
                 if (!patch_a10_audiomxd_binary(&aErr)) {
                     [fm removeItemAtPath:tmpDir error:nil];
+                    ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": aErr ?: @"Failed patching audiomxd"});
                     return 1;
                 }
@@ -4529,6 +4643,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 NSString *btErr = nil;
                 if (!patch_a10_virtualaudio_bt_binary(&btErr)) {
                     [fm removeItemAtPath:tmpDir error:nil];
+                    ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": btErr ?: @"Failed patching VirtualAudio BT"});
                     return 1;
                 }
@@ -4565,6 +4680,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 NSData *jData = [NSData dataWithContentsOfFile:srcJ];
                 if (!jData || jData.length < 1024) {
                     [fm removeItemAtPath:tmpDir error:nil];
+                    ensure_rootfs_ro();
                     print_json(@{@"ok": @NO, @"error": @"Missing source com.apple.jetsamproperties.J171.plist"});
                     return 1;
                 }
@@ -4572,6 +4688,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                     NSString *dstJ = [NSString stringWithFormat:@"/System/Library/LaunchDaemons/com.apple.jetsamproperties.%@.plist", jtag];
                     if (!write_data_atomic_fsync(jData, dstJ, 0, 0, 0644)) {
                         [fm removeItemAtPath:tmpDir error:nil];
+                        ensure_rootfs_ro();
                         print_json(@{@"ok": @NO, @"error": [NSString stringWithFormat:@"Failed writing %@", dstJ]});
                         return 1;
                     }
@@ -4580,6 +4697,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 needsRespring = YES;
             } else {
                 [fm removeItemAtPath:tmpDir error:nil];
+                ensure_rootfs_ro();
                 print_json(@{
                     @"ok": @NO,
                     @"error": [NSString stringWithFormat:@"Unsupported OTA action '%@' — update & restart yigitzra1n.app first.", act]
@@ -4598,9 +4716,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
         save_installed_patches_updates(manifestUpdates, toolVer);
     }
     [fm removeItemAtPath:tmpDir error:nil];
-    if (!isA10) {
-        sync();
-    }
+    ensure_rootfs_ro();
 
     print_json(@{
         @"ok": @YES,

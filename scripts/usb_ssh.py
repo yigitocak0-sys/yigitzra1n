@@ -162,13 +162,16 @@ def open_usb_ssh(host: str = "127.0.0.1", explicit_port: int = 0, password: str 
             deadline = time.time() + 6.0
             while time.time() < deadline:
                 if os.path.exists(cm_sock):
-                    chk = subprocess.run(
-                        ["ssh", "-O", "check", "-o", f"ControlPath={cm_sock}", "-p", str(port), f"root@{host}"],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        timeout=3.0,
-                    )
-                    if chk.returncode == 0:
+                    try:
+                        chk = subprocess.run(
+                            ["ssh", "-O", "check", "-o", f"ControlPath={cm_sock}", "-p", str(port), f"root@{host}"],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            timeout=3.0,
+                        )
+                    except subprocess.TimeoutExpired:
+                        chk = None
+                    if chk is not None and chk.returncode == 0:
                         ready = True
                         break
                 if master_proc.poll() is not None:

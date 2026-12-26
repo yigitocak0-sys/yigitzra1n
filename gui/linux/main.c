@@ -3,6 +3,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <limits.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -15,6 +16,7 @@
 #include <unistd.h>
 
 static pid_t g_bridge_pid = -1;
+static volatile sig_atomic_t g_shutdown_req = 0;
 
 static bool file_exists(const char *p) {
     struct stat st;
@@ -47,39 +49,101 @@ static void run_cp(const char *src, const char *dst) {
     }
 }
 
-static bool dir_has_content(const char *path) {
+static int dir_content_state(const char *path) {
     DIR *d = opendir(path);
-    if (!d) return false;
+    if (!d) {
+        return (errno == ENOENT) ? 0 : -1;
+    }
     struct dirent *ent;
-    bool found = false;
+    int state = 0;
     while ((ent = readdir(d)) != NULL) {
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0 ||
             strcmp(ent->d_name, ".gitkeep") == 0 || strcmp(ent->d_name, ".tmp") == 0) {
             continue;
         }
-        found = true;
+        state = 1;
         break;
     }
     closedir(d);
-    return found;
+    return state;
 }
 
 static void migrate_data_dir_if_empty(const char *src_root, const char *dst_root, const char *name) {
     char s[PATH_MAX], d[PATH_MAX];
-    snprintf(s, sizeof(s), "%s/%s", src_root, name);
-    snprintf(d, sizeof(d), "%s/%s", dst_root, name);
-    if (!dir_has_content(s) || dir_has_content(d)) return;
-    if (file_exists(d)) {
-        pid_t rm_p = fork();
-        if (rm_p == 0) {
-            execlp("rm", "rm", "-rf", d, (char *)NULL);
-            _exit(127);
+    int ns = snprintf(s, sizeof(s), "%s/%s", src_root, name);
+    int nd = snprintf(d, sizeof(d), "%s/%s", dst_root, name);
+    if (ns < 0 || (size_t)ns >= sizeof(s) || nd < 0 || (size_t)nd >= sizeof(d)) return;
+    if (dir_content_state(s) != 1) return;
+    int dst_state = dir_content_state(d);
+    if (dst_state != 0) return;
+    struct stat st;
+    if (lstat(d, &st) == 0) {
+        if (S_ISDIR(st.st_mode)) {
+            if (rmdir(d) != 0) return;
+        } else {
+            return;
         }
-        if (rm_p > 0) waitpid(rm_p, NULL, 0);
     }
     if (rename(s, d) != 0) {
         run_cp(s, dst_root);
     }
+}
+
+static bool read_version_tuple(const char *path, int out[4], bool *valid) {
+    out[0] = out[1] = out[2] = out[3] = 0;
+    *valid = false;
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+    char buf[64];
+    if (!fgets(buf, sizeof(buf), f)) {
+        fclose(f);
+        return false;
+    }
+    fclose(f);
+    const char *p = buf;
+    while (*p == ' ' || *p == '\t' || *p == 'v' || *p == 'V') p++;
+    int count = 0;
+    while (*p && count < 4) {
+        if (*p >= '0' && *p <= '9') {
+            int val = 0;
+            while (*p >= '0' && *p <= '9') {
+                val = val * 10 + (*p - '0');
+                p++;
+            }
+            out[count++] = val;
+            if (*p == '.') {
+                p++;
+            } else {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    if (count > 0) *valid = true;
+    return *valid;
+}
+
+static int compare_versions(const int a[4], const int b[4]) {
+    for (int i = 0; i < 4; i++) {
+        if (a[i] < b[i]) return -1;
+        if (a[i] > b[i]) return 1;
+    }
+    return 0;
+}
+
+static void resolve_user_home(char *out_home, size_t out_sz) {
+    const char *sudo_user = getenv("SUDO_USER");
+    if (geteuid() == 0 && sudo_user && sudo_user[0] && strcmp(sudo_user, "root") != 0) {
+        struct passwd *pw = getpwnam(sudo_user);
+        if (pw && pw->pw_dir && pw->pw_dir[0]) {
+            snprintf(out_home, out_sz, "%s", pw->pw_dir);
+            return;
+        }
+    }
+    const char *home = getenv("HOME");
+    if (!home || !home[0]) home = "/tmp";
+    snprintf(out_home, out_sz, "%s", home);
 }
 
 static void prepare_linux_workspace(char *out_root, size_t out_sz) {
@@ -93,8 +157,11 @@ static void prepare_linux_workspace(char *out_root, size_t out_sz) {
         }
     }
 
-    const char *home = getenv("HOME");
-    if (!home || !home[0]) home = "/tmp";
+    char home[PATH_MAX];
+    resolve_user_home(home, sizeof(home));
+    if (geteuid() == 0) {
+        setenv("HOME", home, 1);
+    }
 
     char share_dir[PATH_MAX];
     snprintf(share_dir, sizeof(share_dir), "%s/.local/share/yigitzra1n", home);
@@ -117,18 +184,46 @@ static void prepare_linux_workspace(char *out_root, size_t out_sz) {
     if (!realpath(exe_path, real_exe)) snprintf(real_exe, sizeof(real_exe), "%s", exe_path);
     if (!realpath(share_dir, real_share)) snprintf(real_share, sizeof(real_share), "%s", share_dir);
 
-    if (file_exists(src_script) && strcmp(real_exe, real_share) != 0) {
+    char installed_script[PATH_MAX];
+    snprintf(installed_script, sizeof(installed_script), "%s/yigitzra1n.sh", share_dir);
+
+    bool installed_exists = file_exists(installed_script);
+    bool should_sync = (file_exists(src_script) && strcmp(real_exe, real_share) != 0);
+    if (should_sync && installed_exists) {
+        char src_ver_path[PATH_MAX], inst_ver_path[PATH_MAX];
+        snprintf(src_ver_path, sizeof(src_ver_path), "%s/VERSION", exe_path);
+        snprintf(inst_ver_path, sizeof(inst_ver_path), "%s/VERSION", share_dir);
+        int src_v[4], inst_v[4];
+        bool src_ok = false, inst_ok = false;
+        read_version_tuple(src_ver_path, src_v, &src_ok);
+        read_version_tuple(inst_ver_path, inst_v, &inst_ok);
+        if (inst_ok && src_ok) {
+            if (compare_versions(inst_v, src_v) >= 0) {
+                should_sync = false;
+                if (compare_versions(inst_v, src_v) > 0) {
+                    fprintf(stderr,
+                        "[*] Installed workspace %s is newer than %s; keeping installed version.\n",
+                        share_dir, exe_path);
+                }
+            }
+        } else {
+            should_sync = false;
+            fprintf(stderr,
+                "[*] Could not parse VERSION cleanly; keeping installed workspace %s.\n",
+                share_dir);
+        }
+    }
+
+    if (should_sync) {
         mkdir_p(share_dir);
         const char *items[] = {
             "yigitzra1n.sh", "VERSION", "LICENSE", "README.md",
             "config", "entitlements", "scripts", "src", "targets", "tools", "gui", "yigitzra1n-gui", NULL
         };
         for (int i = 0; items[i]; i++) {
-            char s[PATH_MAX], d[PATH_MAX];
+            char s[PATH_MAX];
             snprintf(s, sizeof(s), "%s/%s", exe_path, items[i]);
-            snprintf(d, sizeof(d), "%s/%s", share_dir, items[i]);
             run_cp(s, share_dir);
-            (void)d;
         }
         char ipsw_d[PATH_MAX];
         snprintf(ipsw_d, sizeof(ipsw_d), "%s/ipsw", share_dir);
@@ -140,8 +235,6 @@ static void prepare_linux_workspace(char *out_root, size_t out_sz) {
         migrate_data_dir_if_empty(exe_path, share_dir, ".cache");
     }
 
-    char installed_script[PATH_MAX];
-    snprintf(installed_script, sizeof(installed_script), "%s/yigitzra1n.sh", share_dir);
     if (file_exists(installed_script)) {
         snprintf(out_root, out_sz, "%s", share_dir);
     } else {
@@ -180,30 +273,45 @@ static void prepare_linux_workspace(char *out_root, size_t out_sz) {
     if (file_exists(cli_script)) {
         pid_t cp = fork();
         if (cp == 0) {
+            setsid();
             setenv("YIGITZRA1N_QUIET_INSTALL", "1", 1);
             setenv("YIGITZRA1N_NO_UPDATE", "1", 1);
             freopen("/dev/null", "w", stdout);
             freopen("/dev/null", "w", stderr);
             execlp("bash", "bash", cli_script, "version", "--no-update", (char *)NULL);
             _exit(0);
+        } else if (cp > 0) {
+            waitpid(cp, NULL, 0);
         }
     }
 }
 
 static void cleanup_bridge(void) {
     if (g_bridge_pid > 0) {
-        kill(g_bridge_pid, SIGTERM);
-        usleep(120000);
-        kill(g_bridge_pid, SIGKILL);
-        waitpid(g_bridge_pid, NULL, WNOHANG);
+        pid_t pid = g_bridge_pid;
         g_bridge_pid = -1;
+        kill(-pid, SIGTERM);
+        kill(pid, SIGTERM);
+        for (int i = 0; i < 25; i++) {
+            int st = 0;
+            if (waitpid(pid, &st, WNOHANG) == pid) {
+                return;
+            }
+            usleep(100000);
+        }
+        kill(-pid, SIGKILL);
+        kill(pid, SIGKILL);
+        waitpid(pid, NULL, 0);
     }
 }
 
 static void on_sig(int sig) {
     (void)sig;
-    cleanup_bridge();
-    _exit(0);
+    g_shutdown_req = 1;
+    if (g_bridge_pid > 0) {
+        kill(-g_bridge_pid, SIGTERM);
+        kill(g_bridge_pid, SIGTERM);
+    }
 }
 
 typedef void *(*fn_gtk_window_new)(int);
@@ -355,6 +463,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (pid == 0) {
+        setpgid(0, 0);
         close(pfd[0]);
         dup2(pfd[1], STDOUT_FILENO);
         close(pfd[1]);
@@ -362,6 +471,7 @@ int main(int argc, char **argv) {
         execlp("python3", "python3", bridge_py, "--root", root_dir, (char *)NULL);
         _exit(127);
     }
+    setpgid(pid, pid);
     close(pfd[1]);
     g_bridge_pid = pid;
 

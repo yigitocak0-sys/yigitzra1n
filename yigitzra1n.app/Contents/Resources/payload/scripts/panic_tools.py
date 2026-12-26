@@ -87,12 +87,15 @@ def pull_panic_files(host: str, port: int, password: str, ssh_opts: list[str], d
         "find /private/var/mobile/Library/Logs/CrashReporter /private/var/mobile/Library/Logs/CrashReporter/Panics "
         "-maxdepth 1 -type f -name 'panic-full*' 2>/dev/null | sort -u"
     )
-    r = subprocess.run(
-        ["sshpass", "-p", password, "ssh", *ssh_opts, f"root@{host}", remote_find],
-        capture_output=True,
-        text=True,
-        timeout=10.0,
-    )
+    try:
+        r = subprocess.run(
+            ["sshpass", "-p", password, "ssh", *ssh_opts, f"root@{host}", remote_find],
+            capture_output=True,
+            text=True,
+            timeout=10.0,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"Timed out listing panic logs over SSH after {exc.timeout}s") from exc
     if r.returncode != 0:
         raise RuntimeError(f"Failed listing panic logs over SSH: {r.stderr.strip()}")
     paths = [ln.strip() for ln in r.stdout.splitlines() if ln.strip()]
@@ -113,10 +116,22 @@ def pull_panic_files(host: str, port: int, password: str, ssh_opts: list[str], d
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
-    ext = subprocess.run(["tar", "-C", str(dest_dir), "-xf", "-"], stdin=ssh_tar.stdout, capture_output=True)
+    try:
+        ext = subprocess.run(["tar", "-C", str(dest_dir), "-xf", "-"], stdin=ssh_tar.stdout, capture_output=True, timeout=30.0)
+    except subprocess.TimeoutExpired as exc:
+        if ssh_tar.stdout:
+            ssh_tar.stdout.close()
+        ssh_tar.kill()
+        ssh_tar.wait()
+        raise RuntimeError("Timed out extracting panic logs") from exc
     if ssh_tar.stdout:
         ssh_tar.stdout.close()
-    _, err_b = ssh_tar.communicate(timeout=15.0)
+    try:
+        _, err_b = ssh_tar.communicate(timeout=15.0)
+    except subprocess.TimeoutExpired as exc:
+        ssh_tar.kill()
+        ssh_tar.wait()
+        raise RuntimeError("Timed out transferring panic logs") from exc
     if ssh_tar.returncode != 0 or ext.returncode != 0:
         raise RuntimeError(f"Failed transferring panic logs: {err_b.decode('utf-8', 'replace').strip()}")
 

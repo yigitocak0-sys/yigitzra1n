@@ -462,7 +462,7 @@ def main() -> None:
     ver = args.version.strip()
     if not ver:
         vf = root / "VERSION"
-        ver = vf.read_text(encoding="utf-8", errors="ignore").strip() if vf.is_file() else "3.0"
+        ver = vf.read_text(encoding="utf-8", errors="ignore").strip() if vf.is_file() else "5.4.3"
 
     app_zip = out_dir / "yigitzra1n-app.zip"
     app_out = root / "build/yigitzra1n.app"
@@ -525,7 +525,7 @@ def main() -> None:
                 "id": "sshd_launcher",
                 "version": pv["sshd_launcher"],
                 "title": "SSH, Boot & ElleKit Tweak Launcher",
-                "summary": "gmr v7.3 helper trust, dpkg self-heal, automatic Sileo app/tweak 4KB CS_ADHOC + DER re-signing hook & ElleKit tweak injection on boot.",
+                "summary": f"gmr v{pv['sshd_launcher']} helper trust, dpkg self-heal, automatic Sileo app/tweak 4KB CS_ADHOC + DER re-signing hook & ElleKit tweak injection on boot.",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [

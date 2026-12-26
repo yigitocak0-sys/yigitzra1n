@@ -611,7 +611,9 @@ check_cli_tools() {
     if [[ "$(id -u)" -eq 0 ]]; then
       echo "[!] Missing Homebrew tools: ${brew_missing[*]}" >&2
       echo "    Run as your normal user (not sudo):" >&2
-      echo "      brew install ${brew_pkgs[*]}" >&2
+      if (( ${#brew_pkgs[@]} > 0 )); then
+        echo "      brew install ${brew_pkgs[*]}" >&2
+      fi
       if (( need_sshpass == 1 )); then
         echo "      brew install hudochenkov/sshpass/sshpass" >&2
       fi

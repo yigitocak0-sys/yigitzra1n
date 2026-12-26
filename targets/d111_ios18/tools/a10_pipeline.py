@@ -36,7 +36,9 @@ def find_host_bin(name: str) -> str:
 
 def compile_a10_components() -> dict[str, str]:
     out_dir = os.path.join(BUILD_DIR, "compiled")
-    os.makedirs(out_dir, exist_ok=True)
+    if dst_out:
+        _clear_broken_symlink(dst_out)
+        os.makedirs(dst_out, exist_ok=True)
     env = a10_host.tool_env()
     ios_sdk = subprocess.check_output(
         [sys.executable, os.path.join(V5_ROOT, "scripts", "prepare_ios_sdk.py"), V5_ROOT], text=True, env=env
@@ -350,10 +352,32 @@ def verify_manifest(files: list[str], label: str) -> None:
 def _curl_download(url: str, dst: str, executable: bool = False) -> None:
     if os.path.isfile(dst) and os.path.getsize(dst) > 0:
         return
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    parent = os.path.dirname(dst)
+    if parent:
+        _clear_broken_symlink(parent)
+        os.makedirs(parent, exist_ok=True)
     part = dst + ".part"
     print(f"  [GET] {os.path.basename(dst)}...", flush=True)
-    subprocess.check_call(["curl", "-fsSL", "--retry", "5", "--retry-delay", "1", "-o", part, url])
+    try:
+        subprocess.check_call(
+            [
+                "curl", "-fsSL",
+                "--connect-timeout", "25",
+                "--max-time", "300",
+                "--speed-limit", "4096",
+                "--speed-time", "45",
+                "--retry", "5",
+                "--retry-delay", "2",
+                "-o", part, url,
+            ]
+        )
+    except Exception:
+        if os.path.exists(part):
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+        raise
     if executable:
         os.chmod(part, 0o755)
     if a10_host.IS_MACOS:
@@ -419,15 +443,28 @@ def ensure_ipsw_cli(bin_dir: str) -> None:
         last_err: Exception | None = None
         for dl_url in dl_urls:
             try:
-                subprocess.check_call(["curl", "-fsSL", "--retry", "3", "--retry-delay", "1", "-o", tgz, dl_url])
+                subprocess.check_call(
+                    [
+                        "curl", "-fsSL",
+                        "--connect-timeout", "25",
+                        "--max-time", "300",
+                        "--speed-limit", "4096",
+                        "--speed-time", "45",
+                        "--retry", "3",
+                        "--retry-delay", "2",
+                        "-o", tgz, dl_url,
+                    ]
+                )
                 if os.path.isfile(tgz) and os.path.getsize(tgz) > 100000:
                     last_err = None
                     break
+                last_err = RuntimeError(f"Downloaded ipsw archive too small ({os.path.getsize(tgz) if os.path.exists(tgz) else 0} bytes)")
             except Exception as exc:
                 last_err = exc
-        if last_err is not None or not os.path.isfile(tgz):
+        if last_err is not None or not os.path.isfile(tgz) or os.path.getsize(tgz) <= 100000:
             raise RuntimeError(f"Could not download ipsw CLI for {label}: {last_err}")
         subprocess.check_call(["tar", "-xzf", tgz, "-C", td, "ipsw"])
+        _clear_broken_symlink(bin_dir)
         os.makedirs(bin_dir, exist_ok=True)
         shutil.move(os.path.join(td, "ipsw"), dst)
         os.chmod(dst, 0o755)
@@ -553,6 +590,7 @@ def ensure_a10_built_images(deps_dir: str, env: dict[str, str], board: str = "d1
     bm = board_meta(board)
     raw = os.path.join(deps_dir, "raw")
     built = os.path.join(deps_dir, "built")
+    _clear_broken_symlink(built)
     os.makedirs(built, exist_ok=True)
 
     custom_sep = os.path.join(built, "custom_sep.im4p")
@@ -670,6 +708,7 @@ def _verify_boot_bundle(boot_dir: str, built_dir: str, bm: dict[str, str], img4:
 
 def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str = "d111ap", force_rebuild: bool = False, preserve_im4m: bool = False) -> None:
     bm = board_meta(board)
+    _clear_broken_symlink(boot_dir)
     os.makedirs(boot_dir, exist_ok=True)
     img4 = find_host_bin("img4")
     if not img4:
@@ -1114,9 +1153,7 @@ def cmd_boot(ecid: str, boot_args: str | None, board: str = "d111ap") -> int:
     sep = os.path.join(deps_dir, "built", "custom_sep.im4p")
     ygr_bp = os.path.join(BUILD_DIR, "ygr_binpack.dmg")
     verify_manifest([llb, sep, ygr_bp], "A10 boot")
-    env = os.environ.copy()
-    env["YIGITZRA1N_A10_DEPS"] = deps_dir
-    env["YGR_BINPACK_DMG"] = ygr_bp
+    env = a10_host.tool_env({"YIGITZRA1N_A10_DEPS": deps_dir, "YGR_BINPACK_DMG": ygr_bp})
     cmd = [sys.executable, os.path.join(SCRIPT_DIR, "a10_boot.py"), "--llb", llb, "--sep", sep, "--ecid", ecid, "--board", board]
     if boot_args:
         cmd += ["--boot-args", boot_args]

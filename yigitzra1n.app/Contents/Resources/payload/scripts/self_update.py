@@ -262,14 +262,39 @@ def sha256_file(path: pathlib.Path) -> str:
             h.update(b)
     return h.hexdigest()
 
+def _atomic_write_text(path: pathlib.Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".tmp_", dir=str(path.parent))
+    tmp_path = pathlib.Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.replace(tmp_path, path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
 def safe_extract_tarball(tar_path: pathlib.Path, dest_dir: pathlib.Path) -> pathlib.Path:
     dest_resolved = dest_dir.resolve()
     with tarfile.open(tar_path, "r:gz") as tf:
-        for member in tf.getmembers():
+        members = tf.getmembers()
+        for member in members:
+            if member.isdev() or member.isfifo():
+                raise RuntimeError(f"Unsafe tar member type: {member.name}")
+            if os.path.isabs(member.name):
+                raise RuntimeError(f"Unsafe absolute tar path: {member.name}")
             target = (dest_dir / member.name).resolve()
             if target != dest_resolved and dest_resolved not in target.parents:
                 raise RuntimeError(f"Unsafe tar member path: {member.name}")
-        tf.extractall(dest_dir)
+            if member.issym() or member.islnk():
+                link_tgt = member.linkname
+                if os.path.isabs(link_tgt):
+                    raise RuntimeError(f"Unsafe absolute tar link: {member.name} -> {link_tgt}")
+                base = target.parent if member.issym() else dest_resolved
+                link_res = (base / link_tgt).resolve()
+                if link_res != dest_resolved and dest_resolved not in link_res.parents:
+                    raise RuntimeError(f"Unsafe tar link target: {member.name} -> {link_tgt}")
+        tf.extractall(dest_dir, members=members)
     entries = [p for p in dest_dir.iterdir() if p.name != "__MACOSX"]
     if len(entries) == 1 and entries[0].is_dir():
         return entries[0]
@@ -371,22 +396,30 @@ def update_zip_install(
                 shutil.copyfileobj(resp, out)
         except Exception as e:
             if shutil.which("curl"):
-                cr = run_cmd(
-                    [
-                        "curl",
-                        "-fsSL",
-                        "--connect-timeout",
-                        str(timeout),
-                        "--max-time",
-                        str(max(timeout, 30)),
-                        "-A",
-                        "yigitzra1n-updater",
-                        "-o",
-                        str(tar_path),
-                        tarball_url,
-                    ],
-                    timeout=max(timeout + 5, 35),
-                )
+                try:
+                    cr = run_cmd(
+                        [
+                            "curl",
+                            "-fsSL",
+                            "--retry",
+                            "2",
+                            "--retry-delay",
+                            "2",
+                            "--connect-timeout",
+                            str(timeout),
+                            "--max-time",
+                            str(max(timeout, 30)),
+                            "-A",
+                            "yigitzra1n-updater",
+                            "-o",
+                            str(tar_path),
+                            tarball_url,
+                        ],
+                        timeout=max(timeout + 10, 45),
+                    )
+                except Exception as ce:
+                    print(f"[!] Update download failed: {ce}", file=sys.stderr if explicit else sys.stdout)
+                    return EXIT_ERR if explicit else EXIT_OK
                 if cr.returncode != 0 or not tar_path.is_file():
                     print(f"[!] Update download failed: {e}", file=sys.stderr if explicit else sys.stdout)
                     return EXIT_ERR if explicit else EXIT_OK
@@ -413,7 +446,7 @@ def update_zip_install(
                 return EXIT_OK
 
         if not force and tree_matches_source(src_root, root):
-            commit_file.write_text(remote_sha + "\n", encoding="utf-8")
+            _atomic_write_text(commit_file, remote_sha + "\n")
             if explicit or check_only:
                 print(f"[+] yigitzra1n is already up to date ({remote_sha[:7]}).")
             return EXIT_OK
@@ -426,7 +459,7 @@ def update_zip_install(
         print(f"[*] Updating yigitzra1n from GitHub ({label} -> {remote_sha[:7]})...")
         sync_from_source(src_root, root)
         ensure_exec_permissions(root)
-        commit_file.write_text(remote_sha + "\n", encoding="utf-8")
+        _atomic_write_text(commit_file, remote_sha + "\n")
         print(f"[+] Updated yigitzra1n to {remote_sha[:7]}.")
         return EXIT_UPDATED
 

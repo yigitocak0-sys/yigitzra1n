@@ -1813,7 +1813,11 @@ def extract_dylib(
     text_seg["buf"][:32] = mach_hdr
     text_seg["buf"][32 : 32 + len(cmds_blob)] = cmds_blob
 
-    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    out_dir = os.path.dirname(out_path)
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+    if os.path.islink(out_path) and not os.path.exists(out_path):
+        os.unlink(out_path)
     with open(out_path, "wb") as f:
         for seg in segs:
             f.write(seg["buf"])

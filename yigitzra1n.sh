@@ -86,8 +86,8 @@ ensure_desktop_gui_installed() {
     /tmp/*|/private/tmp/*|/var/folders/*) return 0 ;;
   esac
 
-  local cur_ver="3.0"
-  [[ -f "$ROOT_DIR/VERSION" ]] && cur_ver="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo 3.0)"
+  local cur_ver="5.4.3"
+  [[ -f "$ROOT_DIR/VERSION" ]] && cur_ver="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo 5.4.3)"
 
   if [[ "$(uname -s)" == "Darwin" ]]; then
     local src_app="$ROOT_DIR/yigitzra1n.app"
@@ -355,8 +355,8 @@ MESSAGE_PARTS=()
 ORIG_ARGS=("$@")
 
 usage() {
-  local ver="3.0"
-  [[ -f "$ROOT_DIR/VERSION" ]] && ver="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo 3.0)"
+  local ver="5.4.3"
+  [[ -f "$ROOT_DIR/VERSION" ]] && ver="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo 5.4.3)"
   cat <<EOF
 yigitzra1n v${ver} — Unified iOS 16.7.16 (iPhone 6s) & iOS 18.7.12 (iPhone 7 Plus)
 Prerequisite: Device must be running stock iOS 15.8.8 (19H422) before installation.
@@ -2499,6 +2499,16 @@ cmd_id() {
 cmd_clean() {
   local keep_tmp=""
   local safe_tmp="/tmp"
+  local bd_check="${BUILD_DIR:-}"
+  while [[ "$bd_check" == */ && "$bd_check" != "/" ]]; do bd_check="${bd_check%/}"; done
+  local rd_check="${ROOT_DIR:-}"
+  while [[ "$rd_check" == */ && "$rd_check" != "/" ]]; do rd_check="${rd_check%/}"; done
+  local hd_check="${HOME:-}"
+  while [[ "$hd_check" == */ && "$hd_check" != "/" ]]; do hd_check="${hd_check%/}"; done
+  if [[ -z "$bd_check" || "$bd_check" == "/" || "$bd_check" == "." || "$bd_check" == ".." || ( -n "$hd_check" && "$bd_check" == "$hd_check" ) || ( -n "$rd_check" && "$bd_check" == "$rd_check" ) ]]; then
+    echo "[ERROR] Refusing to clean unsafe BUILD_DIR: '${BUILD_DIR:-<empty>}'" >&2
+    return 1
+  fi
   if [[ "$TARGET_ID" == "d101_ios18" ]]; then
     echo "[*] Removing experimental iPhone 7 (D101AP) artifacts under $BUILD_DIR/d111_ios18 (keeping shared deps, iPhone 7 Plus overlay, saved boot bundles, and iPhone 6s build)..."
     rm -f "$BUILD_DIR/d111_ios18/ygr_overlay_d101.tar" \

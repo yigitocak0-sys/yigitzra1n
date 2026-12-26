@@ -1,8 +1,8 @@
-# yigitzra1n v5.4.2
+# yigitzra1n v5.4.3
 
 **iOS 16.7.16 for iPhone 6s and iOS 18.7.12 for iPhone 7 Plus & iPhone 7 (Experimental) — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
-> [English](#whats-new-in-v542) · [Türkçe](#türkçe)
+> [English](#whats-new-in-v543) · [Türkçe](#türkçe)
 
 I built yigitzra1n to install and tethered-boot newer iOS releases on devices Apple dropped after iOS 15:
 - **iPhone 6s (`N71` Samsung & `N71m` TSMC · A9):** iOS **16.7.16** (`20H392`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
@@ -11,7 +11,14 @@ I built yigitzra1n to install and tethered-boot newer iOS releases on devices Ap
 
 All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n.app` are built into the image during `prepare`.
 
-## What's new in v5.4.2
+## What's new in v5.4.3
+
+- **Linux launcher downgrade & `sudo` protection:** Launching an older extracted `yigitzra1n-gui` no longer overwrites a newer `~/.local/share/yigitzra1n` install, `sudo` launches resolve `SUDO_USER` home properly (keeping `HOME` consistent for child processes), `migrate_data_dir_if_empty` no longer deletes destination directories on `opendir` errors, and signal/process-group cleanup prevents orphan child processes.
+- **A10 boot & install reliability:** Stopped `a10_boot.py` from falling through to stage-3 after quarantining a stale LLB bundle, switched `p1-fakefs-rootdev` to use the discovered APFS `dev_prefix`, added `try/finally` unmounts in `ygr_a10_install.py`, prevented `direct <-> iproxy` ping-pong retries, added timeouts/cleanup to `curl` downloads, and guarded `ensure_ipsw_cli` against undersized archives.
+- **A10 `userspace-reboot` backend guard & helper hardening:** Added `is_a10_ios18_host()` / `DevicePlatform.isA10Ios18` guards in `yigitzra1n-helper` and `HelperBridge.swift`, restored `ensure_rootfs_ro()` on error/exit paths, hardened `is_allowed_ota_dst`, and cleaned up pipe file descriptors on helper timeout.
+- **Updater, UI & script hardening:** Fixed `gui/ui/app.js` path-based image sends and `askpass` Escape cancel handling, added safe tarball symlink/type checks and atomic commit writes in `self_update.py`, guarded `subprocess` timeouts across `scripts/`, fixed the `set -u` empty `brew_pkgs` bug in `00_check_env.sh`, and validated `$BUILD_DIR` before `cmd_clean`.
+
+### Earlier in v5.4.2
 
 - **iPhone 7 / 7 Plus CarPlay:** Added missing CarPlay system bundles and LaunchDaemons (`a10_carplay_fix` v1.0.0) so CarPlay Settings and `carkitd` work properly on iOS 18.7.12.
 - **iPhone 7 / 7 Plus Remove / Restore Jailbreak & Wi-Fi safety:** Re-enabled Remove/Restore Jailbreak on A10 (`a10_gmr_launcher` v1.1.2, `yigitzra1n-helper` updates), patched ElleKit `pspawn.dylib` to skip `DriverKit` (`a10_ellekit_fix` v1.0.0), and hid `Userspace Reboot` on A10 because `BCM4355` Wi-Fi requires a kernel reset (use Tethered Boot from your computer after Remove/Restore).
@@ -66,7 +73,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v5.4.2.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v5.4.3.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -170,7 +177,14 @@ Apple'ın iOS 15'ten sonra desteğini kestiği cihazlara güncel iOS sürümleri
 
 Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yigitzra1n.app` `prepare` aşamasında imaja gömülür.
 
-## v5.4.2 ile neler yeni?
+## v5.4.3 ile neler yeni?
+
+- **Linux başlatıcı downgrade ve `sudo` koruması:** Eski bir klasörden açılan `yigitzra1n-gui` artık `~/.local/share/yigitzra1n` içindeki daha yeni sürümü ezmiyor; `sudo` ile açılsa da `SUDO_USER` ev dizini çözülüp alt süreçlere aktarılıyor, `opendir` hatasında `rm -rf` çalışmıyor ve süreç grubu temizliği yetim süreç bırakmıyor.
+- **A10 boot ve kurulum güvenilirliği:** `a10_boot.py` eski LLB karantinasından sonra artık stage-3'e düşmüyor; `ygr_a10_install.py` sabit `disk1s` yerine algılanan `dev_prefix`'i kullanıyor, `/mnt6`/`/mnt8` için `try/finally` unmount ve `direct <-> iproxy` döngü koruması eklendi, `curl` zaman aşımı ve `.part` temizliği sertleştirildi.
+- **A10 `userspace-reboot` backend kilidi ve helper sertleştirmesi:** `yigitzra1n-helper` ve `HelperBridge.swift` içinde A10 koruması eklendi, hata/çıkış yollarına `ensure_rootfs_ro()` konuldu, `is_allowed_ota_dst` symlink/yol kontrolü ve timeout pipe temizliği eklendi.
+- **Güncelleyici, UI ve betik düzeltmeleri:** `gui/ui/app.js` içinde `path` görsel gönderimi ve `askpass` Esc iptali düzeltildi, `self_update.py` tarball symlink/tip kontrolü ve atomik yazma aldı, `scripts/` altındaki `subprocess` timeout'ları sarmalandı, `00_check_env.sh` `set -u` boş array hatası ve `cmd_clean` `$BUILD_DIR` doğrulaması düzeltildi.
+
+### v5.4.2 ile gelenler
 
 - **iPhone 7 / 7 Plus CarPlay:** Eksik CarPlay sistem paketleri ve LaunchDaemon'lar eklendi (`a10_carplay_fix` v1.0.0); iOS 18.7.12 üzerinde CarPlay ayarları ve `carkitd` çalışıyor.
 - **iPhone 7 / 7 Plus Jailbreak Kaldırma / Geri Yükleme ve Wi-Fi güvenliği:** A10 için Remove/Restore Jailbreak yeniden açıldı (`a10_gmr_launcher` v1.1.2, `yigitzra1n-helper` güncellemeleri), ElleKit `pspawn.dylib` içinde `DriverKit` hariç tutuldu (`a10_ellekit_fix` v1.0.0) ve `BCM4355` Wi-Fi çekirdek sıfırlaması gerektirdiği için A10'da `Userspace Reboot` gizlendi (kaldırma/geri yükleme sonrasında bilgisayardan Tethered Boot kullan).
@@ -225,7 +239,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v5.4.2.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v5.4.3.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash

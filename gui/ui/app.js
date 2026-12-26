@@ -1249,12 +1249,21 @@
     const r = pendingImage
       ? await api("/api/send_image", {
           method: "POST",
-          body: JSON.stringify({
-            data_url: pendingImage.dataUrl,
-            filename: pendingImage.filename,
-            message: txt,
-            sender_name: sname,
-          }),
+          body: JSON.stringify(
+            pendingImage.path
+              ? {
+                  path: pendingImage.path,
+                  filename: pendingImage.filename,
+                  message: txt,
+                  sender_name: sname,
+                }
+              : {
+                  data_url: pendingImage.dataUrl,
+                  filename: pendingImage.filename,
+                  message: txt,
+                  sender_name: sname,
+                }
+          ),
         })
       : await api("/api/message", {
           method: "POST",
@@ -1282,7 +1291,7 @@
       wsStatus.sender_name = r.data.sender_name || "";
       const b = e.currentTarget;
       b.textContent = "Saved";
-      setTimeout(() => { b.textContent = "Save Name"; }, 1000);
+      setTimeout(() => { b.textContent = "Save"; }, 1000);
       renderChat();
     }
   });
@@ -1298,6 +1307,12 @@
     await api("/api/askpass_submit", { method: "POST", body: JSON.stringify({ password: pw }) });
   });
   document.getElementById("askpass-cancel").addEventListener("click", async () => {
+    askInput.value = "";
+    askDlg.close();
+    await api("/api/askpass_submit", { method: "POST", body: JSON.stringify({ cancelled: true }) });
+  });
+  askDlg.addEventListener("cancel", async (e) => {
+    e.preventDefault();
     askInput.value = "";
     askDlg.close();
     await api("/api/askpass_submit", { method: "POST", body: JSON.stringify({ cancelled: true }) });

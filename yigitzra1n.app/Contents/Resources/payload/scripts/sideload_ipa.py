@@ -152,12 +152,15 @@ def cmd_list(host: str, port: int, password: str, opts: list[str]) -> int:
         "done"
     )
 
-    r = subprocess.run(
-        ["sshpass", "-p", password, "ssh", *opts, f"root@{host}", cmd],
-        capture_output=True,
-        text=True,
-        timeout=15.0,
-    )
+    try:
+        r = subprocess.run(
+            ["sshpass", "-p", password, "ssh", *opts, f"root@{host}", cmd],
+            capture_output=True,
+            text=True,
+            timeout=15.0,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"Timed out reading /Applications after {exc.timeout}s") from exc
     if r.returncode != 0:
         raise RuntimeError(f"Failed reading /Applications: {r.stderr.strip()}")
 
@@ -200,12 +203,15 @@ def cmd_uninstall(target: str, host: str, port: int, password: str, opts: list[s
         "base64 \"$d/Info.plist\" 2>/dev/null || true; "
         "done"
     )
-    r = subprocess.run(
-        ["sshpass", "-p", password, "ssh", *opts, f"root@{host}", cmd],
-        capture_output=True,
-        text=True,
-        timeout=15.0,
-    )
+    try:
+        r = subprocess.run(
+            ["sshpass", "-p", password, "ssh", *opts, f"root@{host}", cmd],
+            capture_output=True,
+            text=True,
+            timeout=15.0,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"Timed out listing /Applications after {exc.timeout}s") from exc
     if r.returncode != 0:
         raise RuntimeError(r.stderr.strip())
 
@@ -245,12 +251,15 @@ def cmd_uninstall(target: str, host: str, port: int, password: str, opts: list[s
         f"rm -rf '/Applications/{q_name}'; "
         "uicache -a >/dev/null 2>&1 || true"
     )
-    r2 = subprocess.run(
-        ["sshpass", "-p", password, "ssh", *opts, f"root@{host}", rm_cmd],
-        capture_output=True,
-        text=True,
-        timeout=25.0,
-    )
+    try:
+        r2 = subprocess.run(
+            ["sshpass", "-p", password, "ssh", *opts, f"root@{host}", rm_cmd],
+            capture_output=True,
+            text=True,
+            timeout=25.0,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"Uninstall timed out after {exc.timeout}s") from exc
     if r2.returncode != 0:
         raise RuntimeError(f"Uninstall failed: {r2.stderr.strip()}")
     print(f"[+] Uninstalled /Applications/{matched_app}")
@@ -330,15 +339,35 @@ def cmd_install(ipa_arg: str, caller_pwd: Path, host: str, port: int, password: 
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
-        ssh_p = subprocess.run(
-            ["sshpass", "-p", password, "ssh", *opts, f"root@{host}", remote_script],
-            stdin=tar_p.stdout,
-            capture_output=True,
-            timeout=120.0,
-        )
+        try:
+            ssh_p = subprocess.run(
+                ["sshpass", "-p", password, "ssh", *opts, f"root@{host}", remote_script],
+                stdin=tar_p.stdout,
+                capture_output=True,
+                timeout=120.0,
+            )
+        except subprocess.TimeoutExpired as exc:
+            if tar_p.stdout:
+                tar_p.stdout.close()
+            if tar_p.poll() is None:
+                tar_p.kill()
+            try:
+                tar_p.wait(timeout=5.0)
+            except Exception:
+                pass
+            raise RuntimeError(f"Sideload transfer/uicache timed out after {exc.timeout}s") from exc
         if tar_p.stdout:
             tar_p.stdout.close()
-        _, tar_err = tar_p.communicate(timeout=10.0)
+        try:
+            _, tar_err = tar_p.communicate(timeout=10.0)
+        except subprocess.TimeoutExpired as exc:
+            if tar_p.poll() is None:
+                tar_p.kill()
+            try:
+                tar_p.wait(timeout=5.0)
+            except Exception:
+                pass
+            raise RuntimeError(f"Sideload tar transfer timed out after {exc.timeout}s") from exc
         if tar_p.returncode != 0 or ssh_p.returncode != 0:
             err = ssh_p.stderr.decode("utf-8", "replace") or tar_err.decode("utf-8", "replace")
             raise RuntimeError(f"Sideload transfer/uicache failed: {err.strip()}")

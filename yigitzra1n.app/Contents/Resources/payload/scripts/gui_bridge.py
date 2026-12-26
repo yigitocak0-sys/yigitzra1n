@@ -512,11 +512,14 @@ def read_device_crash_log(source: str, path: str, cache_dir: Path) -> tuple[byte
         if not _is_allowed_crash_name(fname):
             raise ValueError("Unsupported crash log file type")
         with usb_ssh.open_usb_ssh(host="127.0.0.1", explicit_port=0, wait_tries=4) as (host, _port, pw, opts):
-            r = subprocess.run(
-                ["sshpass", "-p", pw, "ssh", *opts, f"root@{host}", f"head -c {MAX_CRASH_UPLOAD_BYTES + 1} '{path}'"],
-                capture_output=True,
-                timeout=20.0,
-            )
+            try:
+                r = subprocess.run(
+                    ["sshpass", "-p", pw, "ssh", *opts, f"root@{host}", f"head -c {MAX_CRASH_UPLOAD_BYTES + 1} '{path}'"],
+                    capture_output=True,
+                    timeout=20.0,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise RuntimeError(f"Timed out reading {fname} over USB SSH") from exc
             if r.returncode != 0:
                 raise RuntimeError(f"Failed reading {fname} over USB SSH: {r.stderr.decode('utf-8', 'replace').strip()}")
             raw = r.stdout
@@ -723,7 +726,7 @@ class BridgeState:
         self.askpass_path = askpass
 
     def cleanup(self) -> None:
-        self.stop_command()
+        self.stop_command(synchronous=True)
         shutil.rmtree(self.shim_dir, ignore_errors=True)
         shutil.rmtree(self.crash_cache_dir, ignore_errors=True)
 
@@ -944,7 +947,7 @@ class BridgeState:
         except OSError:
             return False
 
-    def stop_command(self) -> bool:
+    def stop_command(self, synchronous: bool = False) -> bool:
         with self.lock:
             proc = self.proc
             if proc is not None and proc.poll() is None:
@@ -969,7 +972,10 @@ class BridgeState:
                     time.sleep(0.05)
                 if proc.poll() is None:
                     _send_group(sig)
-        threading.Thread(target=_escalate, daemon=True).start()
+        if synchronous:
+            _escalate()
+        else:
+            threading.Thread(target=_escalate, daemon=True).start()
         return True
 
     def request_askpass(self, prompt: str) -> str | None:
@@ -1581,6 +1587,10 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=0)
     args = ap.parse_args()
 
+    try:
+        os.setpgrp()
+    except OSError:
+        pass
     root_dir = Path(args.root).resolve()
     ui_dir = root_dir / "gui/ui"
     token = secrets.token_urlsafe(24)

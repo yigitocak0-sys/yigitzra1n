@@ -54,14 +54,49 @@ def download_theos_iphoneos_sdk(cache_dir: Path) -> str:
         "https://github.com/theos/sdks/archive/refs/heads/master.tar.gz",
     )
     tmp_tar = cache_dir / "theos_sdks_master.tar.gz.part"
-    subprocess.run(["curl", "-fL", "-sS", "-o", str(tmp_tar), tar_url], check=True)
-    subprocess.run(
-        [
-            "tar", "-xzf", str(tmp_tar), "-C", str(sdk_root),
-            "--strip-components=1", "--wildcards", "*/iPhoneOS15.6.sdk*",
-        ],
-        check=True,
-    )
+    try:
+        subprocess.run(
+            [
+                "curl",
+                "-fL",
+                "-sS",
+                "--connect-timeout",
+                "25",
+                "--max-time",
+                "300",
+                "--retry",
+                "2",
+                "--retry-delay",
+                "2",
+                "-o",
+                str(tmp_tar),
+                tar_url,
+            ],
+            check=True,
+            timeout=960,
+        )
+    except subprocess.TimeoutExpired as exc:
+        tmp_tar.unlink(missing_ok=True)
+        raise RuntimeError(f"Timed out downloading Theos iPhoneOS15.6.sdk after {exc.timeout}s: {tar_url}") from exc
+    except subprocess.CalledProcessError as exc:
+        tmp_tar.unlink(missing_ok=True)
+        raise RuntimeError(f"curl failed downloading Theos iPhoneOS15.6.sdk (exit {exc.returncode}): {tar_url}") from exc
+
+    try:
+        subprocess.run(
+            [
+                "tar", "-xzf", str(tmp_tar), "-C", str(sdk_root),
+                "--strip-components=1", "--wildcards", "*/iPhoneOS15.6.sdk*",
+            ],
+            check=True,
+            timeout=180,
+        )
+    except subprocess.TimeoutExpired as exc:
+        tmp_tar.unlink(missing_ok=True)
+        raise RuntimeError(f"Timed out extracting Theos iPhoneOS15.6.sdk after {exc.timeout}s") from exc
+    except subprocess.CalledProcessError as exc:
+        tmp_tar.unlink(missing_ok=True)
+        raise RuntimeError(f"tar failed extracting Theos iPhoneOS15.6.sdk (exit {exc.returncode})") from exc
     tmp_tar.unlink(missing_ok=True)
     if target.is_dir() and (target / "usr/include").is_dir():
         return str(target.resolve())

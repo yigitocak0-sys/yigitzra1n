@@ -35,8 +35,13 @@ static void syncItemPreservingData(NSString *srcDir, NSString *dstDir, NSString 
 }
 
 static NSComparisonResult compareVersionStr(NSString *a, NSString *b) {
-    NSArray<NSString *> *pa = [[a stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] componentsSeparatedByString:@"."];
-    NSArray<NSString *> *pb = [[b stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] componentsSeparatedByString:@"."];
+    NSCharacterSet *trim = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    NSString *ca = [a stringByTrimmingCharactersInSet:trim];
+    NSString *cb = [b stringByTrimmingCharactersInSet:trim];
+    if ([ca hasPrefix:@"v"] || [ca hasPrefix:@"V"]) ca = [ca substringFromIndex:1];
+    if ([cb hasPrefix:@"v"] || [cb hasPrefix:@"V"]) cb = [cb substringFromIndex:1];
+    NSArray<NSString *> *pa = [ca componentsSeparatedByString:@"."];
+    NSArray<NSString *> *pb = [cb componentsSeparatedByString:@"."];
     NSUInteger n = MAX(pa.count, pb.count);
     for (NSUInteger i = 0; i < n; i++) {
         NSInteger va = (i < pa.count) ? pa[i].integerValue : 0;
@@ -71,7 +76,7 @@ static NSString *prepareWorkspaceAndInstall(void) {
     NSString *payVer = [NSString stringWithContentsOfFile:[payloadDir stringByAppendingPathComponent:@"VERSION"] encoding:NSUTF8StringEncoding error:nil];
     BOOL installedIsNewer = (instVer.length > 0 && payVer.length > 0 &&
                              [fm fileExistsAtPath:installedScript] &&
-                             compareVersionStr(instVer, payVer) == NSOrderedDescending);
+                             compareVersionStr(instVer, payVer) != NSOrderedAscending);
 
     if (!runningFromInstalled && !installedIsNewer && [fm fileExistsAtPath:[payloadDir stringByAppendingPathComponent:@"yigitzra1n.sh"]]) {
         [fm createDirectoryAtPath:appSup withIntermediateDirectories:YES attributes:nil error:nil];
@@ -259,10 +264,14 @@ static NSString *prepareWorkspaceAndInstall(void) {
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification;
     if (self.bridgeTask && self.bridgeTask.isRunning) {
+        pid_t bpid = self.bridgeTask.processIdentifier;
         [self.bridgeTask terminate];
-        usleep(120000);
-        if (self.bridgeTask.isRunning) {
-            kill(self.bridgeTask.processIdentifier, SIGKILL);
+        for (int i = 0; i < 25 && self.bridgeTask.isRunning; i++) {
+            usleep(100000);
+        }
+        if (self.bridgeTask.isRunning && bpid > 0) {
+            kill(-bpid, SIGKILL);
+            kill(bpid, SIGKILL);
         }
     }
 }

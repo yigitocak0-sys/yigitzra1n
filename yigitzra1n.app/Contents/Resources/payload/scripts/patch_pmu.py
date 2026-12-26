@@ -138,7 +138,7 @@ def read_tool_version(root_dir: Path) -> str:
         val = vf.read_text(encoding="utf-8", errors="ignore").strip()
         if val:
             return val
-    return "3.0"
+    return "5.4.3"
 
 def utc_now_iso() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -224,28 +224,43 @@ def verify_v22_dt_im4p(path: Path) -> tuple[bytes, str]:
     return raw, sha256_bytes(dec)
 
 def ssh_run(host: str, pw: str, opts: list[str], cmd: str, timeout: int = 30) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["sshpass", "-p", pw, "ssh", *opts, f"root@{host}", cmd],
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-    )
+    ssh_cmd = ["sshpass", "-p", pw, "ssh", *opts, f"root@{host}", cmd]
+    try:
+        return subprocess.run(
+            ssh_cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(
+            args=ssh_cmd,
+            returncode=124,
+            stdout="",
+            stderr=f"SSH command timed out after {timeout}s",
+        )
 
 def scp_get(host: str, pw: str, opts: list[str], remote: str, local: Path, timeout: int = 60) -> None:
     scp_opts = [o if o != "-p" else "-P" for o in opts]
-    subprocess.run(
-        ["sshpass", "-p", pw, "scp", *scp_opts, f"root@{host}:{remote}", str(local)],
-        check=True,
-        timeout=timeout,
-    )
+    try:
+        subprocess.run(
+            ["sshpass", "-p", pw, "scp", *scp_opts, f"root@{host}:{remote}", str(local)],
+            check=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"SCP get timed out after {timeout}s: {remote}") from exc
 
 def scp_put(host: str, pw: str, opts: list[str], local: Path, remote: str, timeout: int = 60) -> None:
     scp_opts = [o if o != "-p" else "-P" for o in opts]
-    subprocess.run(
-        ["sshpass", "-p", pw, "scp", *scp_opts, str(local), f"root@{host}:{remote}"],
-        check=True,
-        timeout=timeout,
-    )
+    try:
+        subprocess.run(
+            ["sshpass", "-p", pw, "scp", *scp_opts, str(local), f"root@{host}:{remote}"],
+            check=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"SCP put timed out after {timeout}s: {remote}") from exc
 
 def detect_board_from_text(txt: str) -> str:
     low = txt.lower()
@@ -556,12 +571,15 @@ def _find_or_fetch_libkrw0_tfp0(root_dir: Path, skip_download: bool) -> Path | N
     resolver = root_dir / "scripts/resolve_procursus_debs.py"
     if not resolver.is_file():
         return None
-    r = subprocess.run(
-        [sys.executable, str(resolver), "--cache-dir", str(cache_dir), "--packages", "libkrw0-tfp0"],
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
+    try:
+        r = subprocess.run(
+            [sys.executable, str(resolver), "--cache-dir", str(cache_dir), "--packages", "libkrw0-tfp0"],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+    except subprocess.TimeoutExpired:
+        return None
     if r.returncode != 0:
         return None
     existing = sorted(debs_dir.glob("libkrw0-tfp0_*.deb")) if debs_dir.is_dir() else []

@@ -768,7 +768,11 @@ def main() -> None:
     text_buf[:32] = mach_hdr
     text_buf[32 : 32 + len(cmds_blob)] = cmds_blob
 
-    os.makedirs(os.path.dirname(args.out), exist_ok=True)
+    out_dir = os.path.dirname(args.out)
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+    if os.path.islink(args.out) and not os.path.exists(args.out):
+        os.unlink(args.out)
     with open(args.out, "wb") as f:
         f.write(text_buf)
         f.write(dc_buf)

@@ -366,6 +366,7 @@ class YgrStreamClient:
 
     def connect(self, timeout_sec: float = 150.0) -> None:
         use_direct = True if sys.platform.startswith("linux") else os.path.exists(USBMUXD_SOCK)
+        direct_disabled = False
         direct_failures = 0
         last_nudge = 0.0
         mux_usb_seen_at = 0.0
@@ -408,7 +409,7 @@ class YgrStreamClient:
                             mux_usb_seen_at = time.monotonic()
                     else:
                         mux_usb_seen_at = 0.0
-                if not use_direct and os.path.exists(USBMUXD_SOCK) and self.proxy is None:
+                if not use_direct and not direct_disabled and os.path.exists(USBMUXD_SOCK) and self.proxy is None:
                     use_direct = True
                 if use_direct:
                     self._close_proxy()
@@ -447,6 +448,7 @@ class YgrStreamClient:
                             mux_state = "stopped"
                             direct_failures += 1
                         else:
+                            direct_disabled = True
                             use_direct = False
                     except Exception as exc:
                         last_err = f"direct usbmuxd error: {type(exc).__name__}: {exc}"
@@ -855,81 +857,86 @@ def install_a10(build_dir: str, boot_dir: str, overlay_tar: str, iproxy_bin: str
 
         print("[3/7] Streaming iPadOS 18.7.12 root.dmg & running apfs_invert...", flush=True)
         cli.exec(["/sbin/mount_apfs", f"/dev/{new_vol}", "/mnt8"])
-        cli.put(os.path.join(build_dir, "18images", "root.dmg"), "/mnt8/root.dmg")
-        cli.exec(["/sbin/umount", "/mnt8"])
+        try:
+            cli.put(os.path.join(build_dir, "18images", "root.dmg"), "/mnt8/root.dmg")
+        finally:
+            cli.exec(["/sbin/umount", "/mnt8"], check=False)
         cli.exec(["/System/Library/Filesystems/apfs.fs/apfs_invert", "-d", c_dev, "-s", str(vol_num), "-n", "root.dmg"], timeout=900.0)
 
         print("[4/7] Streaming SystemOS & AppOS cryptexes + v5 overlay + preboot...", flush=True)
         cli.exec(["/sbin/mount_apfs", preboot_dev, "/mnt6"])
-        cli.exec(["/sbin/mount_apfs", f"/dev/{new_vol}", "/mnt8"])
-        preboot_folder = cli.readfile("/mnt6/active").strip()
-        if not preboot_folder or "/" in preboot_folder:
-            raise RuntimeError(f"Unexpected /mnt6/active value: {preboot_folder!r}")
-
-        for p in ("/mnt6/cryptex1/current", "/mnt6/Cryptexes/OS", "/mnt6/Cryptexes/App"):
-            cli.mkdir(p)
-        cli.put(os.path.join(build_dir, "18images", "os.dmg"), "/mnt6/cryptex1/current/os.dmg")
-        cli.put(os.path.join(build_dir, "18images", "app.dmg"), "/mnt6/cryptex1/current/app.dmg")
-        cli.put(overlay_tar, "/mnt8/ygr_overlay.tar")
-        cli.put(os.path.join(boot_dir, "preboot.tar"), "/mnt8/preboot.tar")
-        cli.put(os.path.join(boot_dir, "cryptex.tar"), "/mnt8/cryptex.tar")
-
-        print("[5/7] Extracting overlay, preboot, cryptex & verifying Intel Baseband/FDR...", flush=True)
-        for d in (
-            "/mnt8/Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin",
-            "/mnt8/Library/Audio/Tunings/J171",
-            "/mnt8/Library/Audio/Tunings/J172",
-            "/mnt8/System/Library/Carrier Bundles/iPhone",
-        ):
-            cli.rm(d)
-
-        print("  [tar] overlay:", cli.untar("/mnt8/ygr_overlay.tar", "/mnt8"), flush=True)
-        print("  [tar] preboot:", cli.untar("/mnt8/preboot.tar", f"/mnt6/{preboot_folder}"), flush=True)
-        print("  [tar] cryptex:", cli.untar("/mnt8/cryptex.tar", "/mnt6/cryptex1/current"), flush=True)
-        for tmp in ("/mnt8/ygr_overlay.tar", "/mnt8/preboot.tar", "/mnt8/cryptex.tar"):
-            cli.rm(tmp, check=True)
-
-        cli.rename("/mnt8/private/var/staged_system_apps", "/mnt8/staged_system_apps")
-
-        bb_wired = 0
-        for rel_bb in ("usr/local/standalone/firmware/Baseband", "usr/standalone/firmware/Baseband"):
-            bb_dir = f"/mnt6/{preboot_folder}/{rel_bb}"
-            ice16_files = cli.listdir(f"{bb_dir}/ICE16", check=False)
-            if not ice16_files:
-                continue
-            cli.symlink("ICE16", f"{bb_dir}/ICE17", check=True)
-            for fn in ice16_files:
-                cli.symlink(f"ICE16/{fn}", f"{bb_dir}/{fn}", check=True)
-                bb_wired += 1
-            print(f"  [+] Verified & wired {len(ice16_files)} Intel ICE16 links in {rel_bb}", flush=True)
-        if bb_wired == 0:
-            raise RuntimeError(f"No ICE16 baseband firmware found under /mnt6/{preboot_folder}; cellular would fail!")
-
-        if not hw_dev:
-            raise RuntimeError("APFS Hardware volume not found; cannot wire FactoryData calibration links")
-        cli.exec(["/sbin/mount_apfs", hw_dev, "/mnt5"])
         try:
-            fd_dir = "/mnt5/FactoryData/System/Library/Caches/com.apple.factorydata"
-            fd_entries = cli.listdir(fd_dir, check=True)
-            linked = 0
-            existing_65 = sum(
-                1 for fn in fd_entries
-                if fn.startswith(("bbcl-00000065-", "bbpc-00000065-", "bbpv-00000065-"))
-            )
-            for fn in fd_entries:
-                for pref in ("bbcl-00000060-", "bbpc-00000060-", "bbpv-00000060-"):
-                    if fn.startswith(pref):
-                        dst_name = pref.replace("00000060", "00000065") + fn[len(pref):]
-                        cli.symlink(fn, f"{fd_dir}/{dst_name}", check=True)
-                        linked += 1
-            if linked == 0 and existing_65 == 0:
-                raise RuntimeError(f"No 00000060 or 00000065 baseband calibration files found in {fd_dir}!")
-            print(f"  [+] Verified & wired {linked} FactoryData calibration links (existing_65={existing_65})", flush=True)
-        finally:
-            cli.exec(["/sbin/umount", "/mnt5"], check=False)
+            cli.exec(["/sbin/mount_apfs", f"/dev/{new_vol}", "/mnt8"])
+            try:
+                preboot_folder = cli.readfile("/mnt6/active").strip()
+                if not preboot_folder or "/" in preboot_folder:
+                    raise RuntimeError(f"Unexpected /mnt6/active value: {preboot_folder!r}")
 
-        cli.exec(["/sbin/umount", "/mnt6"])
-        cli.exec(["/sbin/umount", "/mnt8"])
+                for p in ("/mnt6/cryptex1/current", "/mnt6/Cryptexes/OS", "/mnt6/Cryptexes/App"):
+                    cli.mkdir(p)
+                cli.put(os.path.join(build_dir, "18images", "os.dmg"), "/mnt6/cryptex1/current/os.dmg")
+                cli.put(os.path.join(build_dir, "18images", "app.dmg"), "/mnt6/cryptex1/current/app.dmg")
+                cli.put(overlay_tar, "/mnt8/ygr_overlay.tar")
+                cli.put(os.path.join(boot_dir, "preboot.tar"), "/mnt8/preboot.tar")
+                cli.put(os.path.join(boot_dir, "cryptex.tar"), "/mnt8/cryptex.tar")
+
+                print("[5/7] Extracting overlay, preboot, cryptex & verifying Intel Baseband/FDR...", flush=True)
+                for d in (
+                    "/mnt8/Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin",
+                    "/mnt8/Library/Audio/Tunings/J171",
+                    "/mnt8/Library/Audio/Tunings/J172",
+                    "/mnt8/System/Library/Carrier Bundles/iPhone",
+                ):
+                    cli.rm(d)
+
+                print("  [tar] overlay:", cli.untar("/mnt8/ygr_overlay.tar", "/mnt8"), flush=True)
+                print("  [tar] preboot:", cli.untar("/mnt8/preboot.tar", f"/mnt6/{preboot_folder}"), flush=True)
+                print("  [tar] cryptex:", cli.untar("/mnt8/cryptex.tar", "/mnt6/cryptex1/current"), flush=True)
+                for tmp in ("/mnt8/ygr_overlay.tar", "/mnt8/preboot.tar", "/mnt8/cryptex.tar"):
+                    cli.rm(tmp, check=True)
+
+                cli.rename("/mnt8/private/var/staged_system_apps", "/mnt8/staged_system_apps")
+
+                bb_wired = 0
+                for rel_bb in ("usr/local/standalone/firmware/Baseband", "usr/standalone/firmware/Baseband"):
+                    bb_dir = f"/mnt6/{preboot_folder}/{rel_bb}"
+                    ice16_files = cli.listdir(f"{bb_dir}/ICE16", check=False)
+                    if not ice16_files:
+                        continue
+                    cli.symlink("ICE16", f"{bb_dir}/ICE17", check=True)
+                    for fn in ice16_files:
+                        cli.symlink(f"ICE16/{fn}", f"{bb_dir}/{fn}", check=True)
+                        bb_wired += 1
+                    print(f"  [+] Verified & wired {len(ice16_files)} Intel ICE16 links in {rel_bb}", flush=True)
+                if bb_wired == 0:
+                    raise RuntimeError(f"No ICE16 baseband firmware found under /mnt6/{preboot_folder}; cellular would fail!")
+
+                if not hw_dev:
+                    raise RuntimeError("APFS Hardware volume not found; cannot wire FactoryData calibration links")
+                cli.exec(["/sbin/mount_apfs", hw_dev, "/mnt5"])
+                try:
+                    fd_dir = "/mnt5/FactoryData/System/Library/Caches/com.apple.factorydata"
+                    fd_entries = cli.listdir(fd_dir, check=True)
+                    linked = 0
+                    existing_65 = sum(
+                        1 for fn in fd_entries
+                        if fn.startswith(("bbcl-00000065-", "bbpc-00000065-", "bbpv-00000065-"))
+                    )
+                    for fn in fd_entries:
+                        for pref in ("bbcl-00000060-", "bbpc-00000060-", "bbpv-00000060-"):
+                            if fn.startswith(pref):
+                                dst_name = pref.replace("00000060", "00000065") + fn[len(pref):]
+                                cli.symlink(fn, f"{fd_dir}/{dst_name}", check=True)
+                                linked += 1
+                    if linked == 0 and existing_65 == 0:
+                        raise RuntimeError(f"No 00000060 or 00000065 baseband calibration files found in {fd_dir}!")
+                    print(f"  [+] Verified & wired {linked} FactoryData calibration links (existing_65={existing_65})", flush=True)
+                finally:
+                    cli.exec(["/sbin/umount", "/mnt5"], check=False)
+            finally:
+                cli.exec(["/sbin/umount", "/mnt8"], check=False)
+        finally:
+            cli.exec(["/sbin/umount", "/mnt6"], check=False)
 
         print("[6/7] Running built-in APFS Data + User split (--no-reboot, zero second DFU)...", flush=True)
         rc, split_out = cli.split_apfs()
@@ -938,7 +945,7 @@ def install_a10(build_dir: str, boot_dir: str, overlay_tar: str, iproxy_bin: str
             raise RuntimeError(f"Built-in APFS split failed (rc={rc}); stock iOS 15 boot config was NOT modified!")
 
         print("[7/7] APFS split verified — committing iOS 18 boot config & rebooting...", flush=True)
-        cli.exec(["/usr/sbin/nvram", f"p1-fakefs-rootdev=disk1s{vol_num}"])
+        cli.exec(["/usr/sbin/nvram", f"p1-fakefs-rootdev={dev_prefix}{vol_num}"])
         cli.exec(["/usr/sbin/nvram", "auto-boot=true"])
         cli.exec(["/sbin/mount_apfs", preboot_dev, "/mnt6"])
         try:
