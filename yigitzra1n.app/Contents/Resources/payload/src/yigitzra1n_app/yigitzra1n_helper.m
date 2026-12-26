@@ -2290,8 +2290,11 @@ static BOOL is_jb_symlink(const char *path) {
 }
 
 static int cmd_remove_jb(void) {
-    if (access("/var/jb/usr/bin/uicache", X_OK) == 0 && access("/Applications/Sileo.app", F_OK) == 0) {
-        run_tool(@"/var/jb/usr/bin/uicache", @[@"-u", @"/Applications/Sileo.app"]);
+    NSString *uicacheBin = (access("/var/jb/usr/bin/uicache", X_OK) == 0)
+        ? @"/var/jb/usr/bin/uicache"
+        : ((access("/cores/binpack/usr/bin/uicache", X_OK) == 0) ? @"/cores/binpack/usr/bin/uicache" : nil);
+    if (uicacheBin && access("/Applications/Sileo.app", F_OK) == 0) {
+        run_tool(uicacheBin, @[@"-u", @"/Applications/Sileo.app"]);
     }
 
     ensure_rootfs_rw();
@@ -2360,6 +2363,7 @@ static int cmd_remove_jb(void) {
     const char *ssh_plists[][2] = {
         { "/System/Library/LaunchDaemons/com.openssh.sshd.plist", JB_ROOT_STASH_DIR "/sys_com.openssh.sshd.plist" },
         { "/Library/LaunchDaemons/com.openssh.sshd.plist", JB_ROOT_STASH_DIR "/lib_com.openssh.sshd.plist" },
+        { "/private/etc/rc.d/99_ygr_sshd.sh", JB_ROOT_STASH_DIR "/99_ygr_sshd.sh" },
         { NULL, NULL }
     };
     for (int i = 0; ssh_plists[i][0]; i++) {
@@ -2382,9 +2386,9 @@ static int cmd_remove_jb(void) {
 
     // Stop SSH listener cleanly while keeping active GMR daemon socket alive
     pid_t gmrPid = read_gmr_pid();
-    native_kill_by_name_except(@[@"sshd"], SIGTERM, gmrPid);
+    native_kill_by_name_except(@[@"sshd", @"dropbear"], SIGTERM, gmrPid);
     usleep(300000);
-    native_kill_by_name_except(@[@"sshd"], SIGKILL, gmrPid);
+    native_kill_by_name_except(@[@"sshd", @"dropbear"], SIGKILL, gmrPid);
     native_kill_by_name_except(@[@"ios16_sshd_launcher"], SIGTERM, gmrPid);
 
     ensure_rootfs_ro();
@@ -2436,6 +2440,7 @@ static int cmd_restore_jb(void) {
     const char *ssh_plists[][2] = {
         { JB_ROOT_STASH_DIR "/sys_com.openssh.sshd.plist", "/System/Library/LaunchDaemons/com.openssh.sshd.plist" },
         { JB_ROOT_STASH_DIR "/lib_com.openssh.sshd.plist", "/Library/LaunchDaemons/com.openssh.sshd.plist" },
+        { JB_ROOT_STASH_DIR "/99_ygr_sshd.sh", "/private/etc/rc.d/99_ygr_sshd.sh" },
         { NULL, NULL }
     };
     for (int i = 0; ssh_plists[i][0]; i++) {
@@ -2445,6 +2450,10 @@ static int cmd_restore_jb(void) {
                             toPath:[NSString stringWithUTF8String:ssh_plists[i][1]] error:nil];
             }
         }
+    }
+    if (access("/private/etc/rc.d/99_ygr_sshd.sh", F_OK) == 0) {
+        chown("/private/etc/rc.d/99_ygr_sshd.sh", 0, 0);
+        chmod("/private/etc/rc.d/99_ygr_sshd.sh", 0755);
     }
 
     if (access("/var/jb/usr/bin/bash", X_OK) == 0) {
@@ -2467,8 +2476,14 @@ static int cmd_restore_jb(void) {
 
     unlink(JB_REMOVED_MARKER);
 
-    if (access("/var/jb/usr/bin/uicache", X_OK) == 0 && access("/Applications/Sileo.app", F_OK) == 0) {
-        run_tool(@"/var/jb/usr/bin/uicache", @[@"-p", @"/Applications/Sileo.app"]);
+    NSString *uicacheBin = (access("/var/jb/usr/bin/uicache", X_OK) == 0)
+        ? @"/var/jb/usr/bin/uicache"
+        : ((access("/cores/binpack/usr/bin/uicache", X_OK) == 0) ? @"/cores/binpack/usr/bin/uicache" : nil);
+    if (uicacheBin && access("/Applications/Sileo.app", F_OK) == 0) {
+        run_tool(uicacheBin, @[@"-p", @"/Applications/Sileo.app"]);
+    }
+    if (is_a10_ios18_host() && access("/private/etc/rc.d/99_ygr_sshd.sh", X_OK) == 0 && access("/cores/binpack/bin/sh", X_OK) == 0) {
+        run_tool(@"/cores/binpack/bin/sh", @[@"/private/etc/rc.d/99_ygr_sshd.sh"]);
     }
 
     // Restart non-GMR launcher so launchd brings sshd & ElleKit back while GMR stays up
@@ -4241,11 +4256,23 @@ static BOOL is_allowed_ota_dst(NSString *dst) {
         @"/usr/local/share/yigitzra1n/",
         @"/Applications/yigitzra1n.app/",
         @"/Applications/Sileo.app/",
+        @"/private/var/jb/usr/lib/ellekit/",
+        @"/usr/local/procursus/usr/lib/ellekit/",
+        @"/Applications/CarPlaySettings.app/",
+        @"/Applications/CarPlaySplashScreen.app/",
+        @"/Applications/CarPlayWallpaper.app/",
+        @"/System/Library/CoreServices/CarPlay.app/",
+        @"/System/Library/CoreServices/CarPlayTemplateUIHost.app/",
+        @"/System/Library/PreferenceBundles/CarKitSettings.bundle/",
         @"/System/Library/Audio/Plug-Ins/HAL/CarPlayHalogen.driver/",
         @"/System/Library/ThermalMonitor/"
     ];
     for (NSString *pref in prefixes) {
         if ([dst hasPrefix:pref]) return YES;
+    }
+    if ([dst isEqualToString:@"/System/Library/LaunchDaemons/com.apple.CarPlayApp.plist"] ||
+        [dst isEqualToString:@"/System/Library/LaunchDaemons/com.apple.carkitd.plist"]) {
+        return YES;
     }
     return NO;
 }

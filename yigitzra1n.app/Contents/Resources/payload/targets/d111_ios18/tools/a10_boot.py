@@ -83,7 +83,7 @@ def _on_signal(signum, _frame) -> None:
     raise SystemExit(128 + signum)
 
 atexit.register(_cleanup_active_subprocs)
-for _sig in (signal.SIGINT, signal.SIGTERM):
+for _sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     try:
         signal.signal(_sig, _on_signal)
     except Exception:
@@ -807,7 +807,17 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                         if bnch_mismatch:
                             attempt_reason = "post_llb_recovery_bnch_mismatch"
                             print(f"  [!] Stale boot bundle detected: llb.img4 BNCH ({llb_bnch[:12]}...) != device Recovery NONC ({rec_nonc[:12]}...).", flush=True)
-                            print("  [!] This device was likely restored or installed on another computer — refresh this device's boot bundle or re-run install here.", flush=True)
+                            bdir = os.path.dirname(os.path.abspath(llb_img4))
+                            for fn in ("llb.img4", "im4m", ".bundle_meta.json"):
+                                sp = os.path.join(bdir, fn)
+                                if os.path.isfile(sp):
+                                    try:
+                                        os.replace(sp, sp + ".stale")
+                                    except OSError:
+                                        pass
+                            print(f"  [!] Quarantined stale bundle in {bdir} (*.stale) — re-run 'install' (if restored/installed elsewhere) or 'boot' to re-sign.", flush=True)
+                            need_reset = True
+                            break
                         print("  [!] Device entered Recovery after LLB — saving auto-boot=true without rebooting...", flush=True)
                         if recovery_hits >= 2 and not bnch_mismatch:
                             print("  [!] Repeated post-LLB Recovery indicates stale device NVRAM (e.g. keybagd/auto-boot-once) or Preboot file mismatch.", flush=True)
@@ -838,6 +848,8 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                 if need_reset:
                     fix_recovery_autoboot()
                     time.sleep(1.5)
+                if attempt_reason == "post_llb_recovery_bnch_mismatch":
+                    break
             else:
                 p1_ctx = f", p1_rc={p1_rc}, p1_tail={p1_tail!r}" if (p1_rc is not None or p1_tail) else ""
                 hist_ctx = f", history={attempt_reasons}" if attempt_reasons else ""

@@ -10,6 +10,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 import zlib
 from pathlib import Path
@@ -150,36 +151,53 @@ def _ssl_ctx() -> ssl.SSLContext:
     return ssl.create_default_context()
 
 def fetch_head_size(url: str) -> int:
-    try:
-        req = urllib.request.Request(url, method="HEAD")
-        with urllib.request.urlopen(req, timeout=30, context=_ssl_ctx()) as resp:
-            return int(resp.headers["Content-Length"])
-    except Exception:
-        if not shutil.which("curl"):
-            raise
-        out = subprocess.check_output(
-            ["curl", "-fsSLI", "--connect-timeout", "20", "--max-time", "30", url],
-            text=True,
-        )
-        m = None
-        for hit in re.finditer(r"(?im)^content-length:\s*(\d+)\s*$", out):
-            m = hit
-        if not m:
-            raise RuntimeError("Content-Length header missing from curl HEAD response")
-        return int(m.group(1))
+    last_exc = None
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(url, method="HEAD")
+            with urllib.request.urlopen(req, timeout=30, context=_ssl_ctx()) as resp:
+                return int(resp.headers["Content-Length"])
+        except Exception as exc:
+            last_exc = exc
+            if shutil.which("curl"):
+                try:
+                    cmd = ["curl", "-fsSLI", "--connect-timeout", "25", "--max-time", "45", "--retry", "2", "--retry-delay", "2"]
+                    if attempt >= 1:
+                        cmd += ["-4", "--http1.1"]
+                    cmd.append(url)
+                    out = subprocess.check_output(cmd, text=True)
+                    m = None
+                    for hit in re.finditer(r"(?im)^content-length:\s*(\d+)\s*$", out):
+                        m = hit
+                    if m:
+                        return int(m.group(1))
+                    last_exc = RuntimeError("Content-Length header missing from curl HEAD response")
+                except Exception as cexc:
+                    last_exc = cexc
+            time.sleep(1 + attempt * 2)
+    raise last_exc if last_exc else RuntimeError("HEAD request failed")
 
 def fetch_range(url: str, start: int, length: int) -> bytes:
     end = start + length - 1
-    try:
-        req = urllib.request.Request(url, headers={"Range": f"bytes={start}-{end}"})
-        with urllib.request.urlopen(req, timeout=60, context=_ssl_ctx()) as resp:
-            return resp.read()
-    except Exception:
-        if not shutil.which("curl"):
-            raise
-        return subprocess.check_output(
-            ["curl", "-fsSL", "--connect-timeout", "20", "--max-time", "120", "-r", f"{start}-{end}", url]
-        )
+    last_exc = None
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(url, headers={"Range": f"bytes={start}-{end}"})
+            with urllib.request.urlopen(req, timeout=60, context=_ssl_ctx()) as resp:
+                return resp.read()
+        except Exception as exc:
+            last_exc = exc
+            if shutil.which("curl"):
+                try:
+                    cmd = ["curl", "-fsSL", "--connect-timeout", "25", "--max-time", "120", "--retry", "2", "--retry-delay", "2"]
+                    if attempt >= 1:
+                        cmd += ["-4", "--http1.1"]
+                    cmd += ["-r", f"{start}-{end}", url]
+                    return subprocess.check_output(cmd)
+                except Exception as cexc:
+                    last_exc = cexc
+            time.sleep(1 + attempt * 2)
+    raise last_exc if last_exc else RuntimeError("Range request failed")
 
 def ensure_donor_macho(cache_dir: Path) -> bytes:
     cache_dir.mkdir(parents=True, exist_ok=True)

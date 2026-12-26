@@ -204,13 +204,45 @@ def build_clt_ios_stub_sdk(cache_dir: Path) -> str:
     stamp_file.write_text(stamp_val, encoding="utf-8")
     return str(out_sdk)
 
+def _ensure_linux_iokit_headers(sdk_path: str) -> None:
+    if os.uname().sysname == "Darwin" or not sdk_path:
+        return
+    sdk = Path(sdk_path)
+    target = sdk / "usr/include/IOKit/IOReturn.h"
+    if target.is_file():
+        return
+    if (sdk / "System/Library/Frameworks/IOKit.framework/Headers/IOReturn.h").is_file():
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        "#ifndef _IOKIT_IORETURN_H\n"
+        "#define _IOKIT_IORETURN_H\n"
+        "#include <mach/error.h>\n"
+        "typedef kern_return_t IOReturn;\n"
+        "#ifndef sys_iokit\n"
+        "#define sys_iokit err_system(0x38)\n"
+        "#endif\n"
+        "#define sub_iokit_common err_sub(0)\n"
+        "#define iokit_common_err(ret) (sys_iokit|sub_iokit_common|(ret))\n"
+        "#define kIOReturnSuccess KERN_SUCCESS\n"
+        "#define kIOReturnError iokit_common_err(0x2bc)\n"
+        "#define kIOReturnNoMemory iokit_common_err(0x2bd)\n"
+        "#define kIOReturnBadArgument iokit_common_err(0x2c2)\n"
+        "#define kIOReturnNotFound iokit_common_err(0x2f0)\n"
+        "#endif\n",
+        encoding="utf-8",
+    )
+
 def resolve_ios_sdk(root_dir: Path) -> str:
     if os.environ.get("YIGITZRA1N_FORCE_CLT_SDK") != "1":
         real = find_real_iphoneos_sdk(root_dir)
         if real:
+            _ensure_linux_iokit_headers(real)
             return real
     if os.uname().sysname != "Darwin":
-        return download_theos_iphoneos_sdk(root_dir / ".cache")
+        sdk = download_theos_iphoneos_sdk(root_dir / ".cache")
+        _ensure_linux_iokit_headers(sdk)
+        return sdk
     return build_clt_ios_stub_sdk(root_dir / ".cache")
 
 def main() -> None:

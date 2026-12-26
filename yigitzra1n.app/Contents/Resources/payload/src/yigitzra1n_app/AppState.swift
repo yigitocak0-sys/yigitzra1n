@@ -578,7 +578,9 @@ final class AppState: ObservableObject {
                 self.isRunningJbAction = false
                 if res.ok {
                     self.needsUserspaceReboot = true
-                    self.infoBanner = "Jailbreak removed. Tap Reboot Userspace below to finish unloading ElleKit."
+                    self.infoBanner = self.isA10Ios18
+                        ? "Jailbreak removed. Run Tethered Boot from your computer to finish unloading ElleKit (do not use Userspace Reboot on A10)."
+                        : "Jailbreak removed. Tap Reboot Userspace below to finish unloading ElleKit."
                     self.refreshStatus()
                 } else {
                     self.errorMessage = res.error ?? "Failed to remove jailbreak"
@@ -598,7 +600,9 @@ final class AppState: ObservableObject {
                 self.isRunningJbAction = false
                 if res.ok {
                     self.needsUserspaceReboot = true
-                    self.infoBanner = "Jailbreak restored. Tap Reboot Userspace below to re-enable ElleKit and SSH."
+                    self.infoBanner = self.isA10Ios18
+                        ? "Jailbreak restored. Run Tethered Boot from your computer to re-enable ElleKit and SSH (do not use Userspace Reboot on A10)."
+                        : "Jailbreak restored. Tap Reboot Userspace below to re-enable ElleKit and SSH."
                     self.refreshStatus()
                 } else {
                     self.errorMessage = res.error ?? "Failed to restore jailbreak"
@@ -609,6 +613,10 @@ final class AppState: ObservableObject {
 
     func triggerUserspaceReboot() {
         guard !isApplying && !isRunningJbAction else { return }
+        if isA10Ios18 {
+            errorMessage = "Userspace reboot is disabled on iPhone 7/7 Plus because BCM4355 Wi-Fi cannot restart without a kernel reset. Run Tethered Boot from your computer instead."
+            return
+        }
         isRunningJbAction = true
         errorMessage = nil
         infoBanner = "Restarting userspace..."

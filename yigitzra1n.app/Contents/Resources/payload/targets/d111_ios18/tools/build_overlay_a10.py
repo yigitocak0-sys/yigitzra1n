@@ -608,6 +608,47 @@ def main():
                     os.chmod(cp_bin, 0o755)
                     print("  [+] Retargeted & signed /System/Library/Audio/Plug-Ins/HAL/CarPlayHalogen.driver")
 
+            cp_bundles = (
+                ("Applications/CarPlaySettings.app", "CarPlaySettings"),
+                ("Applications/CarPlaySplashScreen.app", "CarPlaySplashScreen"),
+                ("Applications/CarPlayWallpaper.app", "CarPlayWallpaper"),
+                ("System/Library/CoreServices/CarPlay.app", "CarPlay"),
+                ("System/Library/CoreServices/CarPlayTemplateUIHost.app", "CarPlayTemplateUIHost"),
+                ("System/Library/PreferenceBundles/CarKitSettings.bundle", "CarKitSettings"),
+            )
+            cp_staged = 0
+            for cp_rel, cp_exe in cp_bundles:
+                cp_src = os.path.join(SE2_DIR, cp_rel)
+                if not os.path.isdir(cp_src):
+                    continue
+                cp_dst = os.path.join(stage, cp_rel)
+                copy_tree_merge(cp_src, cp_dst)
+                cp_ident = f"com.apple.{cp_exe}"
+                cp_info = os.path.join(cp_dst, "Info.plist")
+                if os.path.isfile(cp_info):
+                    try:
+                        cp_ident = plistlib.load(open(cp_info, "rb")).get("CFBundleIdentifier") or cp_ident
+                    except Exception:
+                        pass
+                cp_bin = os.path.join(cp_dst, cp_exe)
+                if os.path.isfile(cp_bin):
+                    cp_ent = os.path.join(td, f"{cp_exe}.ent")
+                    cp_has_ent = macho_lc.dump_entitlements(cp_bin, cp_ent)
+                    retarget.retarget_binary(cp_bin, cp_ident, cp_ent if cp_has_ent else None)
+                    macho_lc.resign(cp_dst if a10_host.IS_MACOS else cp_bin, cp_ident, cp_ent if cp_has_ent else None)
+                    os.chmod(cp_bin, 0o755)
+                    cp_staged += 1
+            for cp_pl in ("com.apple.CarPlayApp.plist", "com.apple.carkitd.plist"):
+                pl_src = os.path.join(SE2_DIR, "System/Library/LaunchDaemons", cp_pl)
+                if os.path.isfile(pl_src):
+                    for dsub in ("System/Library/LaunchDaemons", "Library/LaunchDaemons"):
+                        pl_dst = os.path.join(stage, dsub, cp_pl)
+                        os.makedirs(os.path.dirname(pl_dst), exist_ok=True)
+                        shutil.copy2(pl_src, pl_dst)
+                        os.chmod(pl_dst, 0o644)
+            if cp_staged:
+                print(f"  [+] Staged & retargeted {cp_staged} CarPlay apps/bundles + LaunchDaemons")
+
             print("[5/7] Staging /Applications/yigitzra1n.app & yigitzra1n statusBarOverrides...")
             ygr_dst = os.path.join(stage, "Applications/yigitzra1n.app")
             if os.path.isdir(YGR_APP_SRC):
@@ -719,6 +760,17 @@ def main():
                     with open(prof_p, "w", encoding="utf-8") as pf:
                         pf.write('export PATH="/var/jb/usr/local/sbin:/var/jb/usr/local/bin:/var/jb/usr/sbin:/var/jb/usr/bin:/var/jb/sbin:/var/jb/bin:/cores/binpack/usr/sbin:/cores/binpack/usr/bin:/cores/binpack/sbin:/cores/binpack/bin:/usr/sbin:/usr/bin:/sbin:/bin"\n')
                     os.chmod(prof_p, 0o644)
+                    ek_pspawn_p = os.path.join(proc_dst, "usr", "lib", "ellekit", "pspawn.dylib")
+                    if os.path.isfile(ek_pspawn_p):
+                        ek_raw = open(ek_pspawn_p, "rb").read()
+                        ek_old = b"jailbreakd\x00\x00\x00\x00\x00\xea"
+                        ek_new = b"DriverKit\x00\x00\x00\x00\x00\x00\xe9"
+                        ek_cnt = ek_raw.count(ek_old)
+                        if ek_cnt in (1, 2):
+                            open(ek_pspawn_p, "wb").write(ek_raw.replace(ek_old, ek_new))
+                            a10_host.sign_macho(ek_pspawn_p, "pspawn.dylib")
+                            os.chmod(ek_pspawn_p, 0o644)
+                            print(f"  [+] Patched ElleKit pspawn.dylib ({ek_cnt} slice(s)) to skip DriverKit (preserves Wi-Fi on userspace reboot)")
                     print("  [+] Embedded Sileo.app, Procursus & ElleKit into overlay")
 
             print("[6/7] Installing yigitzra1n rc.d hooks & Wi-Fi SSH...")
@@ -738,11 +790,14 @@ def main():
                 "patches": {
                     "a10_tips_fix": {"version": "1.0.0"},
                     "a10_sensors_fix": {"version": "1.1.0"},
-                    "a10_audio_fix": {"version": "1.0.0"},
+                    "a10_audio_fix": {"version": "1.1.0"},
+                    "a10_thermal_fix": {"version": "1.0.0"},
+                    "a10_carplay_fix": {"version": "1.0.0"},
+                    "a10_ellekit_fix": {"version": "1.0.0"},
                     "a10_sileo_fix": {"version": "1.0.0"},
                     "a10_jetsam_fix": {"version": "1.0.0"},
                     "a10_sb_tweak": {"version": ygr_ver},
-                    "a10_gmr_launcher": {"version": "1.1.1"},
+                    "a10_gmr_launcher": {"version": "1.1.2"},
                 },
             }
             open(os.path.join(stage, "usr", "local", "share", "yigitzra1n", "patches.json"), "w").write(

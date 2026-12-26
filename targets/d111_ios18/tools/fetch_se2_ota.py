@@ -16,13 +16,21 @@ import fetch_deps as fd
 
 OTA_URL = "https://updates.cdn-apple.com/2026WinterFCS/patches/122-58490/E684DFDC-ADB9-4F8C-B10D-A2E05A324021/com_apple_MobileAsset_SoftwareUpdate/75ae41e13eb475497a4d2052576474246fb7fd8a.zip"
 OUT_ROOT = os.path.join(DEPS_DIR, "se2_18", "extracted")
-MARKER = os.path.join(DEPS_DIR, "se2_18", ".complete.v3")
+MARKER = os.path.join(DEPS_DIR, "se2_18", ".complete.v4")
 
 INCLUDE_PREFIXES = [
+    "Applications/CarPlaySettings.app",
+    "Applications/CarPlaySplashScreen.app",
+    "Applications/CarPlayWallpaper.app",
     "Applications/MobilePhone.app",
     "Applications/SIMSetupUIService.app/Localizable.loctable",
     "usr/sbin/fairplayd.H2",
     "System/Library/Audio/Plug-Ins/HAL/CarPlayHalogen.driver",
+    "System/Library/CoreServices/CarPlay.app",
+    "System/Library/CoreServices/CarPlayTemplateUIHost.app",
+    "System/Library/LaunchDaemons/com.apple.CarPlayApp.plist",
+    "System/Library/LaunchDaemons/com.apple.carkitd.plist",
+    "System/Library/PreferenceBundles/CarKitSettings.bundle",
     "Library/Wallpaper/Collections",
     "Library/Wallpaper/DefaultWallpapers~iphone.plist",
     "System/Library/AppPlaceholders/Passbook.app",
@@ -349,6 +357,11 @@ def main():
         "System/Library/Carrier Bundles/iPhone/Default.bundle",
         "System/Library/PrivateFrameworks/SettingsCellularUI.framework/Cellular.loctable",
         "System/Library/Audio/Plug-Ins/HAL/CarPlayHalogen.driver/CarPlayHalogen",
+        "Applications/CarPlaySettings.app/CarPlaySettings",
+        "System/Library/CoreServices/CarPlay.app/CarPlay",
+        "System/Library/PreferenceBundles/CarKitSettings.bundle/CarKitSettings",
+        "System/Library/LaunchDaemons/com.apple.CarPlayApp.plist",
+        "System/Library/LaunchDaemons/com.apple.carkitd.plist",
     ]
     missing = [r for r in reqs if not os.path.exists(os.path.join(OUT_ROOT, r))]
     if missing:

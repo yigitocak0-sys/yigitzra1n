@@ -325,17 +325,23 @@ class YgrStreamClient:
             return False
         pfx = [] if os.geteuid() == 0 else ["sudo", "-n"]
         if mode == "wedged":
-            r_k = subprocess.run(
-                [*pfx, "systemctl", "stop", "usbmuxd"],
-                capture_output=True, text=True, timeout=6.0, check=False,
-            )
+            try:
+                r_k = subprocess.run(
+                    [*pfx, "systemctl", "stop", "usbmuxd"],
+                    capture_output=True, text=True, timeout=10.0, check=False,
+                )
+            except (subprocess.TimeoutExpired, OSError):
+                return False
             if r_k.returncode != 0:
                 return False
             time.sleep(0.25)
-        r_s = subprocess.run(
-            [*pfx, "systemctl", "start", "usbmuxd"],
-            capture_output=True, text=True, timeout=6.0, check=False,
-        )
+        try:
+            r_s = subprocess.run(
+                [*pfx, "systemctl", "start", "usbmuxd"],
+                capture_output=True, text=True, timeout=10.0, check=False,
+            )
+        except (subprocess.TimeoutExpired, OSError):
+            return False
         return r_s.returncode == 0
 
     @staticmethod

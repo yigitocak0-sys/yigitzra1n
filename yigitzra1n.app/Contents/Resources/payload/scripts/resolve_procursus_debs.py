@@ -72,13 +72,18 @@ def _download_with_curl(url: str, part: Path, extra_flags=None) -> None:
         curl_bin,
         "-fsSL",
         "--connect-timeout",
-        "20",
+        "25",
         "--max-time",
-        "300",
+        "600",
         "--speed-limit",
-        "2048",
+        "1024",
         "--speed-time",
-        "30",
+        "60",
+        "--retry",
+        "3",
+        "--retry-delay",
+        "2",
+        "--retry-connrefused",
         "-A",
         "procursus-bootstrap-helper/1.0",
     ]
@@ -122,7 +127,7 @@ def _download_with_urllib(url: str, part: Path) -> None:
                     break
                 out.write(chunk)
 
-def download_if_needed(url: str, dest: Path, expected_sha256: str = "", max_attempts: int = 5) -> Path:
+def download_if_needed(url: str, dest: Path, expected_sha256: str = "", max_attempts: int = 6) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists() and expected_sha256:
         if sha256_file(dest) == expected_sha256:
@@ -138,6 +143,7 @@ def download_if_needed(url: str, dest: Path, expected_sha256: str = "", max_atte
         ("curl --http1.1", ["--http1.1"]),
         ("curl -4 --http1.1", ["-4", "--http1.1"]),
         ("curl -4 --http1.1 --tlsv1.2", ["-4", "--http1.1", "--tlsv1.2"]),
+        ("curl -4 --http1.1 (retry)", ["-4", "--http1.1"]),
         ("urllib", None),
     ]
     if not has_curl:

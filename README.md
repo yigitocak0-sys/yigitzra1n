@@ -1,8 +1,8 @@
-# yigitzra1n v5.4.1
+# yigitzra1n v5.4.2
 
 **iOS 16.7.16 for iPhone 6s and iOS 18.7.12 for iPhone 7 Plus & iPhone 7 (Experimental) — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
-> [English](#whats-new-in-v541) · [Türkçe](#türkçe)
+> [English](#whats-new-in-v542) · [Türkçe](#türkçe)
 
 I built yigitzra1n to install and tethered-boot newer iOS releases on devices Apple dropped after iOS 15:
 - **iPhone 6s (`N71` Samsung & `N71m` TSMC · A9):** iOS **16.7.16** (`20H392`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
@@ -11,7 +11,14 @@ I built yigitzra1n to install and tethered-boot newer iOS releases on devices Ap
 
 All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n.app` are built into the image during `prepare`.
 
-## What's new in v5.4.1
+## What's new in v5.4.2
+
+- **iPhone 7 / 7 Plus CarPlay:** Added missing CarPlay system bundles and LaunchDaemons (`a10_carplay_fix` v1.0.0) so CarPlay Settings and `carkitd` work properly on iOS 18.7.12.
+- **iPhone 7 / 7 Plus Remove / Restore Jailbreak & Wi-Fi safety:** Re-enabled Remove/Restore Jailbreak on A10 (`a10_gmr_launcher` v1.1.2, `yigitzra1n-helper` updates), patched ElleKit `pspawn.dylib` to skip `DriverKit` (`a10_ellekit_fix` v1.0.0), and hid `Userspace Reboot` on A10 because `BCM4355` Wi-Fi requires a kernel reset (use Tethered Boot from your computer after Remove/Restore).
+- **Linux `prepare` & boot hardening:** Fixed missing `IOKit/IOReturn.h` in Linux iPhoneOS 15.6 SDK (`sn2400_charger_daemon.c` build error), added `mkfs.hfsplus` checks, guarded `usbmuxd` recovery timeouts, cleared broken A10 build symlinks, hardened Apple CDN/Procursus downloads, and quarantined stale A10 LLB bundles on nonce mismatch.
+- **On-device `yigitzra1n.app` OTA reliability:** Increased helper timeout for `force-all` / OTA patch installs from 60s to 180s.
+
+### Earlier in v5.4.1
 
 - **iPhone 6s deep sleep (S2R) & charging:** Working A9 Suspend-to-RAM deep sleep with clean wake and reliable charging across sleep/wake cycles.
 - **iPhone 6s video recording & CarPlay:** Fixed Camera video recording save failure and enabled CarPlay support.
@@ -59,7 +66,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v5.4.1.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v5.4.2.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -163,7 +170,14 @@ Apple'ın iOS 15'ten sonra desteğini kestiği cihazlara güncel iOS sürümleri
 
 Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yigitzra1n.app` `prepare` aşamasında imaja gömülür.
 
-## v5.4.1 ile neler yeni?
+## v5.4.2 ile neler yeni?
+
+- **iPhone 7 / 7 Plus CarPlay:** Eksik CarPlay sistem paketleri ve LaunchDaemon'lar eklendi (`a10_carplay_fix` v1.0.0); iOS 18.7.12 üzerinde CarPlay ayarları ve `carkitd` çalışıyor.
+- **iPhone 7 / 7 Plus Jailbreak Kaldırma / Geri Yükleme ve Wi-Fi güvenliği:** A10 için Remove/Restore Jailbreak yeniden açıldı (`a10_gmr_launcher` v1.1.2, `yigitzra1n-helper` güncellemeleri), ElleKit `pspawn.dylib` içinde `DriverKit` hariç tutuldu (`a10_ellekit_fix` v1.0.0) ve `BCM4355` Wi-Fi çekirdek sıfırlaması gerektirdiği için A10'da `Userspace Reboot` gizlendi (kaldırma/geri yükleme sonrasında bilgisayardan Tethered Boot kullan).
+- **Linux `prepare` ve boot kararlılığı:** Linux iPhoneOS 15.6 SDK içindeki eksik `IOKit/IOReturn.h` sorunu giderildi (`sn2400_charger_daemon.c`), `mkfs.hfsplus` kontrolü eklendi, `usbmuxd` zaman aşımı korundu, kırık A10 symlink temizliği eklendi, Apple CDN/Procursus indirmeleri sertleştirildi ve nonce uyuşmazlığında eski LLB paketleri karantinaya alınıyor.
+- **Cihaz içi `yigitzra1n.app` OTA kararlılığı:** `force-all` / OTA yama kurulumlarında helper zaman aşımı 60s yerine 180s yapıldı.
+
+### v5.4.1 ile gelenler
 
 - **iPhone 6s derin uyku (S2R) ve şarj:** A9 Suspend-to-RAM derin uyku, sorunsuz uyanma ve uyku/uyanma döngülerinde kararlı şarj desteği.
 - **iPhone 6s video kaydı ve CarPlay:** Kamera video kaydetme hatası giderildi ve CarPlay desteği eklendi.
@@ -211,7 +225,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v5.4.1.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v5.4.2.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash

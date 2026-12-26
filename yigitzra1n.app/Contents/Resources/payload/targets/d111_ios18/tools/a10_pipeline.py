@@ -44,10 +44,11 @@ def compile_a10_components() -> dict[str, str]:
     print(f"[*] Using yigitzra1n iOS SDK: {ios_sdk}", flush=True)
     cc = a10_host.apple_clang_cmd(ios_sdk, ios_ver="15.0")
 
+    nw = [] if a10_host.IS_LINUX else ["-Wl,-no_warn_inits"]
     sb_out = os.path.join(out_dir, "libyigitzra1n_sb.dylib")
     subprocess.check_call([
         *cc, "-dynamiclib", "-fobjc-arc", "-framework", "Foundation", "-lobjc",
-        "-Wl,-no_warn_inits", "-install_name", "/usr/lib/libyigitzra1n_sb.dylib",
+        *nw, "-install_name", "/usr/lib/libyigitzra1n_sb.dylib",
         "-o", sb_out, os.path.join(V5_ROOT, "src", "libyigitzra1n_sb.m"),
     ], env=env)
     a10_host.sign_macho(sb_out, "com.yigitzra1n.sb")
@@ -55,7 +56,7 @@ def compile_a10_components() -> dict[str, str]:
     tips_out = os.path.join(out_dir, "libygr_tipsmodel.dylib")
     subprocess.check_call([
         *cc, "-dynamiclib", "-fobjc-arc", "-framework", "Foundation", "-lobjc",
-        "-Wl,-no_warn_inits", "-install_name", "/usr/lib/libygr_tipsmodel.dylib",
+        *nw, "-install_name", "/usr/lib/libygr_tipsmodel.dylib",
         "-o", tips_out, os.path.join(SRC_DYLIBS, "libygr_tipsmodel.m"),
     ], env=env)
     a10_host.sign_macho(tips_out, "com.yigitzra1n.libygr_tipsmodel")
@@ -81,11 +82,12 @@ def compile_a10_components() -> dict[str, str]:
     ], env=env)
     a10_host.sign_macho(gmr_cli_out, "com.yigitzra1n.givemeroot", ent_plist=gmr_ent, der=True)
 
+    dyn_extra = ["-Wl,-undefined,dynamic_lookup,-not_for_dyld_shared_cache"] if a10_host.IS_LINUX else ["-Wl,-undefined,dynamic_lookup,-not_for_dyld_shared_cache,-no_warn_inits"]
     for name, extra in [
-        ("libygr_cellular", ["-Wl,-no_warn_inits"]),
-        ("libygr_sensors", ["-framework", "CoreFoundation", "-Wl,-undefined,dynamic_lookup,-not_for_dyld_shared_cache,-no_warn_inits"]),
-        ("libygr_camera", ["-Wl,-no_warn_inits"]),
-        ("libygr_audiofix", ["-Wl,-undefined,dynamic_lookup,-not_for_dyld_shared_cache,-no_warn_inits"]),
+        ("libygr_cellular", nw),
+        ("libygr_sensors", ["-framework", "CoreFoundation", *dyn_extra]),
+        ("libygr_camera", nw),
+        ("libygr_audiofix", dyn_extra),
     ]:
         out_p = os.path.join(out_dir, f"{name}.dylib")
         subprocess.check_call([
@@ -320,9 +322,16 @@ def resolve_ecid(explicit_ecid: str | None, required: bool = True, board: str = 
         "Connect your device over USB or pass --ecid <HEX>."
     )
 
+def _clear_broken_symlink(path: str) -> None:
+    if os.path.islink(path) and not os.path.exists(path):
+        os.unlink(path)
+
 def ensure_v5_a10_workspace(ecid: str) -> tuple[str, str]:
+    _clear_broken_symlink(BUILD_DIR)
     deps_dir = os.path.join(BUILD_DIR, "deps")
     boot_dir = os.path.join(BUILD_DIR, "boot", ecid)
+    _clear_broken_symlink(deps_dir)
+    _clear_broken_symlink(boot_dir)
     legacy = os.environ.get("YIGITZRA1N_A10_LEGACY_7P", "")
     if legacy:
         if not os.path.exists(deps_dir) and os.path.isdir(os.path.join(legacy, "deps")):
@@ -426,6 +435,7 @@ def ensure_ipsw_cli(bin_dir: str) -> None:
             subprocess.call(["xattr", "-cr", dst], stderr=subprocess.DEVNULL)
 
 def ensure_a10_boot_tools(deps_dir: str) -> None:
+    _clear_broken_symlink(deps_dir)
     tools = os.path.join(deps_dir, "boot_tools")
     bin_dir = os.path.join(tools, "bin")
     os.makedirs(bin_dir, exist_ok=True)
@@ -679,10 +689,11 @@ def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str =
     ]
     missing_built = [p for p in req_built if not os.path.isfile(p) or os.path.getsize(p) == 0]
     if missing_built:
+        tgt_id = "d101_ios18" if board.lower() == "d101ap" else "d111_ios18"
         raise SystemExit(
             "[!] Missing prepared A10 build artifact(s):\n  "
             + "\n  ".join(missing_built)
-            + "\n    Run 'prepare' first."
+            + f"\n    Run 'yigitzra1n prepare --target {tgt_id}' first in: {V5_ROOT}"
         )
 
     if not force_rebuild:
@@ -790,6 +801,7 @@ def cmd_prepare(ecid: str, force_overlay: bool = False, board: str = "d111ap") -
     bm = board_meta(board)
     ecid_label = f"ECID {ecid}" if ecid else "device-agnostic"
     print_banner(f"Prepare — {bm['name']} ({bm['board_upper']} · iOS 18.7.12 · {ecid_label})")
+    _clear_broken_symlink(BUILD_DIR)
     os.makedirs(BUILD_DIR, exist_ok=True)
     deps_dir, boot_dir = ensure_v5_a10_workspace(ecid or "_pending")
     has_18_imgs = (

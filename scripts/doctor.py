@@ -173,7 +173,7 @@ def main() -> int:
         print("\n[2] Linux Compiler, Mach-O Cross-Toolchain & APFS/DMG Tools")
         ld_env = os.environ.copy()
         ld_env["LD_LIBRARY_PATH"] = f"{linux_tool_dir}:{ld_env.get('LD_LIBRARY_PATH', '')}".rstrip(":")
-        for tool in ("clang", "cc", "ld.lld", "llvm-otool", "ar", "arm64-apple-darwin-ld", "ldid", "apfs-tool", "dmg", "img4", "fsck.hfsplus", "curl", "tar", "unzip", "python3"):
+        for tool in ("clang", "cc", "ld.lld", "llvm-otool", "ar", "arm64-apple-darwin-ld", "ldid", "apfs-tool", "dmg", "img4", "mkfs.hfsplus", "fsck.hfsplus", "curl", "tar", "unzip", "python3"):
             path = which_bin(tool, extra_tool_dirs)
             if path:
                 if tool in ("arm64-apple-darwin-ld", "ldid", "apfs-tool", "dmg", "img4"):
@@ -187,7 +187,8 @@ def main() -> int:
                         continue
                 p_ok(f"{tool}: {path}")
             else:
-                p_fail(f"Missing Linux toolchain binary: {tool}")
+                hint = " (install hfsprogs)" if tool in ("mkfs.hfsplus", "fsck.hfsplus") else ""
+                p_fail(f"Missing Linux toolchain binary: {tool}{hint}")
         path_7z = which_bin("7z", extra_tool_dirs) or which_bin("7zz", extra_tool_dirs)
         if path_7z:
             p_ok(f"7z: {path_7z}")

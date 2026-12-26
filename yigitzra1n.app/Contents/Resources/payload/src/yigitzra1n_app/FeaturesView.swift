@@ -520,37 +520,37 @@ struct FeaturesView: View {
                         }
                         .listRowBackground(YGTheme.card)
 
-                        if state.status?.isA10Ios18 != true {
-                            if state.status?.jbRemoved == true {
-                                Button {
-                                    YGHaptics.impact(.medium)
-                                    state.restoreJailbreak()
-                                } label: {
-                                    YGRowLabel(
-                                        "Restore Jailbreak",
-                                        subtitle: "Restores Sileo, ElleKit, /var/jb and SSH",
-                                        icon: "arrow.uturn.up.circle",
-                                        color: YGTheme.accent
-                                    )
-                                }
-                                .disabled(state.isApplying || state.isRunningJbAction || state.status?.jbStashReady == false)
-                                .listRowBackground(YGTheme.card)
-                            } else {
-                                Button(role: .destructive) {
-                                    YGHaptics.notify(.warning)
-                                    showRemoveJbAlert = true
-                                } label: {
-                                    YGRowLabel(
-                                        "Remove Jailbreak",
-                                        subtitle: "Hides Sileo, ElleKit, /var/jb and SSH; keeps yigitzra1n",
-                                        icon: "shield.slash",
-                                        color: YGTheme.warn
-                                    )
-                                }
-                                .disabled(state.isApplying || state.isRunningJbAction)
-                                .listRowBackground(YGTheme.card)
+                        if state.status?.jbRemoved == true {
+                            Button {
+                                YGHaptics.impact(.medium)
+                                state.restoreJailbreak()
+                            } label: {
+                                YGRowLabel(
+                                    "Restore Jailbreak",
+                                    subtitle: "Restores Sileo, ElleKit, /var/jb and SSH",
+                                    icon: "arrow.uturn.up.circle",
+                                    color: YGTheme.accent
+                                )
                             }
+                            .disabled(state.isApplying || state.isRunningJbAction || state.status?.jbStashReady == false)
+                            .listRowBackground(YGTheme.card)
+                        } else {
+                            Button(role: .destructive) {
+                                YGHaptics.notify(.warning)
+                                showRemoveJbAlert = true
+                            } label: {
+                                YGRowLabel(
+                                    "Remove Jailbreak",
+                                    subtitle: "Hides Sileo, ElleKit, /var/jb and SSH; keeps yigitzra1n",
+                                    icon: "shield.slash",
+                                    color: YGTheme.warn
+                                )
+                            }
+                            .disabled(state.isApplying || state.isRunningJbAction)
+                            .listRowBackground(YGTheme.card)
+                        }
 
+                        if !state.isA10Ios18 {
                             Button {
                                 YGHaptics.impact(.medium)
                                 showUserspaceRebootAlert = true
@@ -583,57 +583,89 @@ struct FeaturesView: View {
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if state.needsUserspaceReboot || state.isRunningJbAction {
-                        HStack(spacing: 10) {
-                            if !state.isRunningJbAction {
+                        if state.isA10Ios18 && !state.isRunningJbAction {
+                            HStack(spacing: 10) {
+                                Image(systemName: "cable.connector")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundColor(YGTheme.warn)
+                                Text("Run Tethered Boot from your computer to apply changes. Avoid Userspace Reboot on A10 (disables Wi-Fi).")
+                                    .font(.caption)
+                                    .foregroundColor(YGTheme.primary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 4)
                                 Button {
                                     YGHaptics.impact(.light)
                                     withAnimation(.easeInOut(duration: 0.2)) {
                                         state.needsUserspaceReboot = false
                                     }
                                 } label: {
-                                    Text("Later")
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundColor(YGTheme.primary)
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 10)
-                                        .background(YGTheme.cardElevated)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                .stroke(YGTheme.border, lineWidth: 1)
-                                        )
-                                        .cornerRadius(10)
+                                    Text("Got It")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundColor(.black)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 8)
+                                        .background(YGTheme.primary)
+                                        .cornerRadius(8)
                                 }
                             }
-
-                            Button {
-                                YGHaptics.impact(.medium)
-                                state.triggerUserspaceReboot()
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Spacer(minLength: 0)
-                                    if state.isRunningJbAction {
-                                        ProgressView()
-                                            .tint(.black)
-                                    } else {
-                                        Image(systemName: "power.circle.fill")
-                                            .font(.subheadline.weight(.semibold))
-                                        Text("Reboot Userspace")
-                                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(YGTheme.bg.opacity(0.96))
+                            .overlay(Rectangle().frame(height: 0.5).foregroundColor(YGTheme.border), alignment: .top)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        } else {
+                            HStack(spacing: 10) {
+                                if !state.isRunningJbAction {
+                                    Button {
+                                        YGHaptics.impact(.light)
+                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                            state.needsUserspaceReboot = false
+                                        }
+                                    } label: {
+                                        Text("Later")
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundColor(YGTheme.primary)
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 10)
+                                            .background(YGTheme.cardElevated)
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                    .stroke(YGTheme.border, lineWidth: 1)
+                                            )
+                                            .cornerRadius(10)
                                     }
-                                    Spacer(minLength: 0)
                                 }
-                                .foregroundColor(.black)
-                                .padding(.vertical, 10)
-                                .background(YGTheme.primary)
-                                .cornerRadius(10)
+
+                                Button {
+                                    YGHaptics.impact(.medium)
+                                    state.triggerUserspaceReboot()
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Spacer(minLength: 0)
+                                        if state.isRunningJbAction {
+                                            ProgressView()
+                                                .tint(.black)
+                                        } else {
+                                            Image(systemName: "power.circle.fill")
+                                                .font(.subheadline.weight(.semibold))
+                                            Text("Reboot Userspace")
+                                                .font(.subheadline.weight(.semibold))
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
+                                    .foregroundColor(.black)
+                                    .padding(.vertical, 10)
+                                    .background(YGTheme.primary)
+                                    .cornerRadius(10)
+                                }
+                                .disabled(state.isRunningJbAction)
                             }
-                            .disabled(state.isRunningJbAction)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(YGTheme.bg.opacity(0.96))
+                            .overlay(Rectangle().frame(height: 0.5).foregroundColor(YGTheme.border), alignment: .top)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(YGTheme.bg.opacity(0.96))
-                        .overlay(Rectangle().frame(height: 0.5).foregroundColor(YGTheme.border), alignment: .top)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else if state.hasUnsavedChanges || state.isApplying {
                         HStack(spacing: 10) {
                             Button {
@@ -718,7 +750,9 @@ struct FeaturesView: View {
                     state.removeJailbreak()
                 }
             } message: {
-                Text("Sileo, ElleKit, /var/jb, procursus, shell symlinks and SSH will be stashed away so banking apps and games stop detecting jailbreak. yigitzra1n stays working and you can restore jailbreak anytime here. Run Userspace Reboot afterward.")
+                Text(state.isA10Ios18
+                     ? "Sileo, ElleKit, /var/jb, procursus, shell symlinks and SSH will be stashed away so banking apps and games stop detecting jailbreak. yigitzra1n stays working and you can restore jailbreak anytime here. Run Tethered Boot from your computer afterward (Userspace Reboot disables Wi-Fi on A10)."
+                     : "Sileo, ElleKit, /var/jb, procursus, shell symlinks and SSH will be stashed away so banking apps and games stop detecting jailbreak. yigitzra1n stays working and you can restore jailbreak anytime here. Run Userspace Reboot afterward.")
             }
             .alert("Userspace Reboot", isPresented: $showUserspaceRebootAlert) {
                 Button("Cancel", role: .cancel) {}

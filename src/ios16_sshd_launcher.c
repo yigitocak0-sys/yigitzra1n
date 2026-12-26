@@ -817,15 +817,17 @@ int main(int argc, char **argv) {
                     if (dn > STDERR_FILENO) close(dn);
                 }
                 sleep(2);
+                int jb_removed = (access("/var/mobile/Library/Preferences/com.yigitzra1n.jb_removed", F_OK) == 0);
                 const char *uc = resolve_uicache_bin();
-                if (uc && access("/Applications/Sileo.app/Sileo", X_OK) == 0 &&
+                if (!jb_removed && uc && access("/Applications/Sileo.app/Sileo", X_OK) == 0 &&
                     access("/private/var/jb/.yigitzra1n_sileo_ready", F_OK) != 0) {
                     char *uc_s[] = { (char *)uc, "-p", "/Applications/Sileo.app", NULL };
                     if (run_cmd(uc, uc_s) == 0) {
                         touch_marker("/private/var/jb/.yigitzra1n_sileo_ready");
                     }
                 }
-                if (access(SAFE_MODE_MARKER, F_OK) != 0 &&
+                if (!jb_removed &&
+                    access(SAFE_MODE_MARKER, F_OK) != 0 &&
                     access(ELLEKIT_LOADED_MARKER, F_OK) != 0 &&
                     access(ELLEKIT_LOADER_BIN, X_OK) == 0) {
                     (void)activate_ellekit_sync(0);

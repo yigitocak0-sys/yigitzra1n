@@ -462,12 +462,12 @@ $(_linux_udev_install_snippet)"
     sh -c "$install_script" || rc=$?
   fi
 
-  if [[ "$pm" == "pacman" ]] && (( rc == 0 )) && ! command -v fsck.hfsplus >/dev/null 2>&1 && [[ "$(id -u)" -ne 0 ]]; then
+  if [[ "$pm" == "pacman" ]] && (( rc == 0 )) && { ! command -v fsck.hfsplus >/dev/null 2>&1 || ! command -v mkfs.hfsplus >/dev/null 2>&1; } && [[ "$(id -u)" -ne 0 ]]; then
     if command -v yay >/dev/null 2>&1; then
-      echo "[*] Installing hfsprogs (fsck.hfsplus) from AUR via yay..."
+      echo "[*] Installing hfsprogs (mkfs.hfsplus/fsck.hfsplus) from AUR via yay..."
       yay -S --needed --noconfirm hfsprogs || true
     elif command -v paru >/dev/null 2>&1; then
-      echo "[*] Installing hfsprogs (fsck.hfsplus) from AUR via paru..."
+      echo "[*] Installing hfsprogs (mkfs.hfsplus/fsck.hfsplus) from AUR via paru..."
       paru -S --needed --noconfirm hfsprogs || true
     fi
   fi
@@ -496,7 +496,11 @@ check_linux_cli_tools() {
   fi
 
   if (( ${#LINUX_MISSING[@]} > 0 )); then
-    echo "[ERROR] Missing Linux dependencies: ${LINUX_MISSING[*]}" >&2
+    local extra_hint=""
+    case " ${LINUX_MISSING[*]} " in
+      *"mkfs.hfsplus"*|*"fsck.hfsplus"*) extra_hint=" (install package: hfsprogs on Debian/Ubuntu/Arch, hfsplus-tools on Fedora)" ;;
+    esac
+    echo "[ERROR] Missing Linux dependencies: ${LINUX_MISSING[*]}${extra_hint}" >&2
     _print_linux_manual_install_hint
     if declare -F telemetry_send >/dev/null 2>&1; then
       telemetry_send "install_fail" "${TELEMETRY_CMD:-${CMD:-unknown}}" "${TELEMETRY_STEP:-ENV_CHECK}" "00_check_env.sh" "$LINENO" 1 "missing_linux_tools" "Missing Linux tools: ${LINUX_MISSING[*]}"

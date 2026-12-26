@@ -282,12 +282,15 @@ def build_a10_ota_binaries(root: Path, sdk: Path, clang: Path, out_dir: Path) ->
         Path(os.environ.get("YIGITZRA1N_A10_DEPS", "")) / "se2_18/extracted" if os.environ.get("YIGITZRA1N_A10_DEPS") else None,
         Path.home() / ".ygr_deps_cache/se2_18/extracted",
         Path.home() / "Library/Application Support/yigitzra1n/build/d111_ios18/deps/se2_18/extracted",
+        Path.home() / "Desktop/yigitzra1n-v5/build/d111_ios18/deps/se2_18/extracted",
         root / "build/d111_ios18/deps/se2_18/extracted",
     ]
     cp_src_dir = None
+    se2_ext_dir = None
     for cand in se2_candidates:
         if cand is not None and (cand / "System/Library/Audio/Plug-Ins/HAL/CarPlayHalogen.driver/CarPlayHalogen").is_file():
             cp_src_dir = cand / "System/Library/Audio/Plug-Ins/HAL/CarPlayHalogen.driver"
+            se2_ext_dir = cand
             break
     if cp_src_dir is not None:
         a10_tools = str(root / "targets/d111_ios18/tools")
@@ -321,6 +324,7 @@ def build_a10_ota_binaries(root: Path, sdk: Path, clang: Path, out_dir: Path) ->
             Path(os.environ.get("YIGITZRA1N_A10_DEPS", "")) if os.environ.get("YIGITZRA1N_A10_DEPS") else None,
             Path.home() / ".ygr_deps_cache",
             Path.home() / "Library/Application Support/yigitzra1n/build/d111_ios18/deps",
+            Path.home() / "Desktop/yigitzra1n-v5/build/d111_ios18/deps",
             root / "build/d111_ios18/deps",
         ):
             if base_c is None:
@@ -347,6 +351,99 @@ def build_a10_ota_binaries(root: Path, sdk: Path, clang: Path, out_dir: Path) ->
             os.chmod(out_th, 0o644)
             res[f"{model_key}-Info.plist"] = out_th
             print(f"[+] Packaged native A10 thermal profile {model_key}-Info.plist for OTA")
+
+    ek_debs = sorted((root / ".cache/procursus/debs").glob("ellekit_*.deb"))
+    if not ek_debs:
+        ek_debs = sorted((Path.home() / "Desktop/yigitzra1n-v5/.cache/procursus/debs").glob("ellekit_*.deb"))
+    if ek_debs:
+        ek_td = out_dir / "_ek_extract"
+        shutil.rmtree(ek_td, ignore_errors=True)
+        ek_td.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["ar", "x", str(ek_debs[-1])], cwd=str(ek_td), check=True)
+        data_tars = sorted(ek_td.glob("data.tar.*"))
+        if data_tars:
+            ek_root = ek_td / "root"
+            ek_root.mkdir(exist_ok=True)
+            subprocess.run(["tar", "-xf", str(data_tars[0]), "-C", str(ek_root)], check=True)
+            cand_ps = list(ek_root.rglob("ellekit/pspawn.dylib"))
+            if cand_ps:
+                ps_raw = cand_ps[0].read_bytes()
+                ek_old = b"jailbreakd\x00\x00\x00\x00\x00\xea"
+                ek_new = b"DriverKit\x00\x00\x00\x00\x00\x00\xe9"
+                ek_cnt = ps_raw.count(ek_old)
+                if ek_cnt in (1, 2):
+                    ps_out = out_dir / "pspawn_dk.dylib"
+                    ps_out.write_bytes(ps_raw.replace(ek_old, ek_new))
+                    subprocess.run(["codesign", "-f", "-s", "-", "--pagesize", "4096", "-i", "pspawn.dylib", str(ps_out)], check=True)
+                    os.chmod(ps_out, 0o644)
+                    res["pspawn_dk.dylib"] = ps_out
+                    print(f"[+] Packaged DriverKit-safe ElleKit pspawn.dylib ({ek_cnt} slice(s)) for OTA")
+        shutil.rmtree(ek_td, ignore_errors=True)
+
+    se2_cp_dir = None
+    for cand in se2_candidates:
+        if cand is not None and (cand / "Applications/CarPlaySettings.app/CarPlaySettings").is_file():
+            se2_cp_dir = cand
+            break
+    if se2_cp_dir is not None:
+        se2_ext_dir = se2_cp_dir
+        import plistlib as _plistlib
+        a10_tools = str(root / "targets/d111_ios18/tools")
+        if a10_tools not in sys.path:
+            sys.path.insert(0, a10_tools)
+        import ygr_arm64_retarget as a10_retarget
+        import macho_lc as a10_macho_lc
+        cp_stage = out_dir / "carplay_stage"
+        shutil.rmtree(cp_stage, ignore_errors=True)
+        cp_stage.mkdir(parents=True, exist_ok=True)
+        cp_bundles = (
+            ("Applications/CarPlaySettings.app", "CarPlaySettings"),
+            ("Applications/CarPlaySplashScreen.app", "CarPlaySplashScreen"),
+            ("Applications/CarPlayWallpaper.app", "CarPlayWallpaper"),
+            ("System/Library/CoreServices/CarPlay.app", "CarPlay"),
+            ("System/Library/CoreServices/CarPlayTemplateUIHost.app", "CarPlayTemplateUIHost"),
+            ("System/Library/PreferenceBundles/CarKitSettings.bundle", "CarKitSettings"),
+        )
+        cp_entries: list[tuple[str, str, str, Path]] = []
+        for cp_rel, cp_exe in cp_bundles:
+            b_src = se2_ext_dir / cp_rel
+            if not b_src.is_dir():
+                continue
+            b_dst = cp_stage / cp_rel
+            b_dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(b_src, b_dst, symlinks=True)
+            cp_ident = f"com.apple.{cp_exe}"
+            info_p = b_dst / "Info.plist"
+            if info_p.is_file():
+                try:
+                    cp_ident = _plistlib.loads(info_p.read_bytes()).get("CFBundleIdentifier") or cp_ident
+                except Exception:
+                    pass
+            bin_p = b_dst / cp_exe
+            if bin_p.is_file():
+                ent_p = out_dir / f"{cp_exe}.ent"
+                has_ent = a10_macho_lc.dump_entitlements(str(bin_p), str(ent_p))
+                a10_retarget.retarget_binary(str(bin_p), cp_ident, str(ent_p) if has_ent else None)
+                a10_macho_lc.resign(str(b_dst), cp_ident, str(ent_p) if has_ent else None)
+                os.chmod(bin_p, 0o755)
+            for f_p in sorted(b_dst.rglob("*")):
+                if f_p.is_file() and not f_p.is_symlink():
+                    rel_in = str(f_p.relative_to(cp_stage))
+                    mode_s = "0755" if f_p == bin_p else "0644"
+                    cp_entries.append((f"files/carplay/{rel_in}", f"/{rel_in}", mode_s, f_p))
+        for cp_pl in ("com.apple.CarPlayApp.plist", "com.apple.carkitd.plist"):
+            pl_src = se2_ext_dir / "System/Library/LaunchDaemons" / cp_pl
+            if pl_src.is_file():
+                for dsub in ("System/Library/LaunchDaemons", "Library/LaunchDaemons"):
+                    pl_dst = cp_stage / dsub / cp_pl
+                    pl_dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(pl_src, pl_dst)
+                    os.chmod(pl_dst, 0o644)
+                    rel_in = f"{dsub}/{cp_pl}"
+                    cp_entries.append((f"files/carplay/{rel_in}", f"/{rel_in}", "0644", pl_dst))
+        if cp_entries:
+            res["carplay_entries"] = cp_entries  # type: ignore[assignment]
+            print(f"[+] Packaged {len(cp_entries)} retargeted A10 CarPlay files for OTA")
 
     return res
 
@@ -663,6 +760,17 @@ def main() -> None:
         for mk in ("D111AP", "D101AP"):
             if f"{mk}-Info.plist" in a10_bins:
                 a10_files[f"files/ThermalMonitor/{mk}-Info.plist"] = a10_bins[f"{mk}-Info.plist"]
+        if "pspawn_dk.dylib" in a10_bins:
+            a10_files["files/ellekit/pspawn.dylib"] = a10_bins["pspawn_dk.dylib"]
+        a10_carplay_files = []
+        for c_src, c_dst, c_mode, c_path in a10_bins.get("carplay_entries", []):  # type: ignore[assignment]
+            a10_files[c_src] = c_path
+            a10_carplay_files.append({
+                "src": c_src,
+                "dst": c_dst,
+                "mode": c_mode,
+                "sha256": sha256_file(c_path),
+            })
         a10_patches_list = [
             {
                 "id": "a10_tips_fix",
@@ -777,11 +885,56 @@ def main() -> None:
                 ],
                 "actions": ["respring"],
             },
+            *(
+                [
+                    {
+                        "id": "a10_carplay_fix",
+                        "version": "1.0.0",
+                        "title": "A10 CarPlay Settings & Daemons",
+                        "summary": "Installs retargeted SE 2 iOS 18 CarPlaySettings, CarKitSettings, CarPlay apps and LaunchDaemons so Settings > General > CarPlay works on iPhone 7 / 7 Plus.",
+                        "requires_respring": False,
+                        "requires_reboot": True,
+                        "files": a10_carplay_files,
+                        "actions": [],
+                    }
+                ]
+                if a10_carplay_files
+                else []
+            ),
+            *(
+                [
+                    {
+                        "id": "a10_ellekit_fix",
+                        "version": "1.0.0",
+                        "title": "ElleKit DriverKit Wi-Fi Fix",
+                        "summary": "Patches ElleKit pspawn.dylib to skip DriverKit extensions so Wi-Fi (DriverKit-AppleBCMWLAN) stays working after userspace reboot.",
+                        "requires_respring": False,
+                        "requires_reboot": True,
+                        "files": [
+                            {
+                                "src": "files/ellekit/pspawn.dylib",
+                                "dst": "/private/var/jb/usr/lib/ellekit/pspawn.dylib",
+                                "mode": "0644",
+                                "sha256": sha256_file(a10_files["files/ellekit/pspawn.dylib"]),
+                            },
+                            {
+                                "src": "files/ellekit/pspawn.dylib",
+                                "dst": "/usr/local/procursus/usr/lib/ellekit/pspawn.dylib",
+                                "mode": "0644",
+                                "sha256": sha256_file(a10_files["files/ellekit/pspawn.dylib"]),
+                            },
+                        ],
+                        "actions": [],
+                    }
+                ]
+                if "files/ellekit/pspawn.dylib" in a10_files
+                else []
+            ),
             {
                 "id": "a10_gmr_launcher",
-                "version": "1.1.1",
+                "version": "1.1.2",
                 "title": "GMR Root Helper Daemon",
-                "summary": "Updates /usr/local/libexec/ios16_sshd_launcher (gmr daemon) for yigitzra1n.app root actions.",
+                "summary": "Updates /usr/local/libexec/ios16_sshd_launcher (gmr daemon) for yigitzra1n.app root actions and Remove Jailbreak safety.",
                 "requires_respring": False,
                 "requires_reboot": True,
                 "files": [

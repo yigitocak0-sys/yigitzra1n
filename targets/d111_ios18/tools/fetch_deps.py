@@ -32,16 +32,49 @@ URLS = {
 }
 
 def curl_range_bytes(url: str, start: int, end: int) -> bytes:
-    out = subprocess.check_output(
-        ["curl", "--http1.1", "-fsSL", "--retry", "5", "--retry-delay", "1", "--retry-all-errors", "-r", f"{start}-{end}", url],
-        stderr=subprocess.DEVNULL,
-    )
-    return out
+    last_err = None
+    for attempt in range(4):
+        cmd = [
+            "curl", "-fsSL", "--retry", "5", "--retry-delay", "1",
+            "--retry-all-errors", "--retry-connrefused", "--connect-timeout", "20",
+            "-r", f"{start}-{end}", url,
+        ]
+        if attempt % 2 == 0:
+            cmd.insert(1, "--http1.1")
+        if attempt >= 1:
+            cmd.insert(1, "-4")
+        try:
+            return subprocess.check_output(cmd, stderr=subprocess.DEVNULL)
+        except Exception as exc:
+            last_err = exc
+            time.sleep(min(6, 1 + attempt))
+    raise RuntimeError(f"Range fetch failed ({start}-{end}): {last_err}")
 
 def http_size(url: str) -> int:
-    req = urllib.request.Request(url, method="HEAD")
-    with urllib.request.urlopen(req, timeout=20) as r:
-        return int(r.headers["Content-Length"])
+    last_err = None
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(url, method="HEAD")
+            with urllib.request.urlopen(req, timeout=20) as r:
+                cl = r.headers.get("Content-Length")
+                if cl and cl.isdigit():
+                    return int(cl)
+        except Exception as exc:
+            last_err = exc
+            time.sleep(1 + attempt)
+    try:
+        out = subprocess.check_output(
+            ["curl", "--http1.1", "-fsSLI", "--retry", "3", "--connect-timeout", "20", url],
+            stderr=subprocess.DEVNULL, text=True,
+        )
+        for line in reversed(out.splitlines()):
+            if line.lower().startswith("content-length:"):
+                val = line.split(":", 1)[1].strip()
+                if val.isdigit():
+                    return int(val)
+    except Exception as exc:
+        last_err = exc
+    raise RuntimeError(f"HEAD Content-Length failed for {url}: {last_err}")
 
 def parse_zip_cd(url: str) -> dict:
     size = http_size(url)
@@ -120,10 +153,11 @@ def fetch_member(url: str, entries: dict, name: str, dst: str) -> None:
             part_file = f"{tmp}.c{idx:04d}"
             expected = rel_e - rel_s + 1
             if not (os.path.exists(part_file) and os.path.getsize(part_file) == expected):
-                for attempt in range(10):
+                for attempt in range(12):
                     cmd = [
-                        "curl", "-fsSL", "--speed-limit", "10000", "--speed-time", "30",
-                        "--connect-timeout", "20", "--retry-connrefused",
+                        "curl", "-fsSL", "--speed-limit", "4096", "--speed-time", "45",
+                        "--connect-timeout", "25", "--retry", "2", "--retry-delay", "2",
+                        "--retry-connrefused",
                         "-r", f"{data_off + rel_s}-{data_off + rel_e}",
                         "-o", part_file, url,
                     ]
@@ -134,7 +168,7 @@ def fetch_member(url: str, entries: dict, name: str, dst: str) -> None:
                     rc = subprocess.call(cmd, stderr=subprocess.DEVNULL)
                     if rc == 0 and os.path.exists(part_file) and os.path.getsize(part_file) == expected:
                         break
-                    time.sleep(min(8, 1 + attempt))
+                    time.sleep(min(12, 2 + attempt))
                 else:
                     raise RuntimeError(f"Chunk {idx} failed after retries")
             with lock:
@@ -165,13 +199,17 @@ def fetch_member(url: str, entries: dict, name: str, dst: str) -> None:
         if os.path.exists(done_log):
             os.remove(done_log)
     else:
-        for attempt in range(3):
-            cmd = ["curl", "--http1.1", "-fsSL", "--retry", "5", "--retry-delay", "1", "--retry-all-errors", "--retry-connrefused", "-r", f"{data_off}-{data_off + csize - 1}", "-o", tmp, url]
+        for attempt in range(5):
+            cmd = [
+                "curl", "--http1.1", "-fsSL", "--retry", "5", "--retry-delay", "1",
+                "--retry-all-errors", "--retry-connrefused", "--connect-timeout", "25",
+                "-r", f"{data_off}-{data_off + csize - 1}", "-o", tmp, url,
+            ]
             if attempt >= 1:
                 cmd.insert(1, "-4")
             if subprocess.call(cmd, stderr=subprocess.DEVNULL) == 0 and os.path.exists(tmp) and os.path.getsize(tmp) == csize:
                 break
-            time.sleep(1 + attempt)
+            time.sleep(min(8, 1 + attempt))
         else:
             raise RuntimeError(f"Download failed for {name}")
     if method == 0:

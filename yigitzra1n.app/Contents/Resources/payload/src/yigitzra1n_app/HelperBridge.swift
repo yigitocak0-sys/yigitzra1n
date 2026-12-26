@@ -163,7 +163,7 @@ final class HelperBridge {
     }
 
     func removeJailbreak() -> HelperResult {
-        let r = run(["remove-jb"], timeoutSeconds: 45.0)
+        let r = run(["remove-jb"], timeoutSeconds: 90.0)
         if let hr = try? JSONDecoder().decode(HelperResult.self, from: r.stdout) {
             return hr
         }
@@ -171,7 +171,7 @@ final class HelperBridge {
     }
 
     func restoreJailbreak() -> HelperResult {
-        let r = run(["restore-jb"], timeoutSeconds: 45.0)
+        let r = run(["restore-jb"], timeoutSeconds: 90.0)
         if let hr = try? JSONDecoder().decode(HelperResult.self, from: r.stdout) {
             return hr
         }
@@ -207,7 +207,7 @@ final class HelperBridge {
     }
 
     func applyOtaPatch(zipPath: String, expectedSha: String = "", patchId: String = "all") -> OtaApplyResult {
-        let r = run(["apply-ota-patch", zipPath, expectedSha, patchId], timeoutSeconds: 60.0)
+        let r = run(["apply-ota-patch", zipPath, expectedSha, patchId], timeoutSeconds: 180.0)
         if let res = try? JSONDecoder().decode(OtaApplyResult.self, from: r.stdout) {
             return res
         }

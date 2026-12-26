@@ -1,8 +1,8 @@
-# yigitzra1n v5.3.3
+# yigitzra1n v5.4.2
 
 **iOS 16.7.16 for iPhone 6s and iOS 18.7.12 for iPhone 7 Plus & iPhone 7 (Experimental) — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
-> [English](#whats-new-in-v500) · [Türkçe](#türkçe)
+> [English](#whats-new-in-v542) · [Türkçe](#türkçe)
 
 I built yigitzra1n to install and tethered-boot newer iOS releases on devices Apple dropped after iOS 15:
 - **iPhone 6s (`N71` Samsung & `N71m` TSMC · A9):** iOS **16.7.16** (`20H392`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
@@ -11,13 +11,24 @@ I built yigitzra1n to install and tethered-boot newer iOS releases on devices Ap
 
 All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n.app` are built into the image during `prepare`.
 
-## What's new in v5.0.0
+## What's new in v5.4.2
 
-- **iPhone 7 Plus (`D111AP`) iOS 18.7.12 support (macOS & Linux `x86_64`):** Same `prepare -> install -> boot` workflow, Guided DFU, desktop app, and CLI as iPhone 6s.
-- **Experimental iPhone 7 Intel (`D101AP`) iOS 18.7.12 target:** Shares the A10 iOS 18.7.12 kernel/SEP/cryptex cache with 7 Plus and builds dedicated `D101` LLB, DeviceTree, camera/audio/haptics/thermal files, and 4.7" Dynamic Island layout.
-- **Pre-installed Sileo, Procursus, ElleKit & `yigitzra1n.app`:** Embedded directly during `prepare` on both A9 and A10 targets.
-- **iPhone 6s tweak fixes:** Auto-signing covers `MobileSubstrate/DynamicLibraries`, `Frameworks`, `PreferenceBundles`, and `usr/lib`, fixes fat `arm64`/`arm64e` slice selection, and retries ElleKit activation at boot.
-- **iPhone 7 / 7 Plus hardware & UI support:** Real SEP + Touch ID, Intel baseband voice/SMS/LTE, Wi-Fi, Bluetooth, camera, 4-column Control Center (7 Plus), thermal tuning, `VirtualAudio` fix, Dynamic Island + Dynamic Split status bar, and `yigitzra1n` boot logo.
+- **iPhone 7 / 7 Plus CarPlay:** Added missing CarPlay system bundles and LaunchDaemons (`a10_carplay_fix` v1.0.0) so CarPlay Settings and `carkitd` work properly on iOS 18.7.12.
+- **iPhone 7 / 7 Plus Remove / Restore Jailbreak & Wi-Fi safety:** Re-enabled Remove/Restore Jailbreak on A10 (`a10_gmr_launcher` v1.1.2, `yigitzra1n-helper` updates), patched ElleKit `pspawn.dylib` to skip `DriverKit` (`a10_ellekit_fix` v1.0.0), and hid `Userspace Reboot` on A10 because `BCM4355` Wi-Fi requires a kernel reset (use Tethered Boot from your computer after Remove/Restore).
+- **Linux `prepare` & boot hardening:** Fixed missing `IOKit/IOReturn.h` in Linux iPhoneOS 15.6 SDK (`sn2400_charger_daemon.c` build error), added `mkfs.hfsplus` checks, guarded `usbmuxd` recovery timeouts, cleared broken A10 build symlinks, hardened Apple CDN/Procursus downloads, and quarantined stale A10 LLB bundles on nonce mismatch.
+- **On-device `yigitzra1n.app` OTA reliability:** Increased helper timeout for `force-all` / OTA patch installs from 60s to 180s.
+
+### Earlier in v5.4.1
+
+- **iPhone 6s deep sleep (S2R) & charging:** Working A9 Suspend-to-RAM deep sleep with clean wake and reliable charging across sleep/wake cycles.
+- **iPhone 6s video recording & CarPlay:** Fixed Camera video recording save failure and enabled CarPlay support.
+- **iPhone 7 / 7 Plus Bluetooth audio:** Fixed Bluetooth headphones and speakers in `VirtualAudio` without `audiomxd` crashes.
+- **iPhone 7 / 7 Plus overheating & thermal control:** Added missing `CarPlayHalogen.driver` (resolving the ~80% `audiomxd` CPU loop) and switched to native A10 `D101AP`/`D111AP` thermal profiles — also available via OTA in `yigitzra1n.app` (`a10_audio_fix` v1.1.0, `a10_thermal_fix` v1.0.0).
+- **Desktop app & boot reliability:** Bounded window sizing and full-width layout on macOS & Linux, A10 stale-LLB nonce mismatch detection, Linux SDK build fix, and `yigitzra1n.app` UI/OTA improvements.
+
+### Earlier in v5.0
+
+- **iPhone 7 Plus (`D111AP`) & Experimental iPhone 7 (`D101AP`) iOS 18.7.12 support (macOS & Linux `x86_64`):** Same `prepare -> install -> boot` workflow, Guided DFU, desktop app, and CLI as iPhone 6s, with real SEP + Touch ID, Intel baseband, camera, Dynamic Island, and pre-installed Sileo/Procursus/ElleKit/`yigitzra1n.app`.
 
 ## Supported devices
 
@@ -55,7 +66,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v5.3.3.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v5.4.2.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -159,13 +170,24 @@ Apple'ın iOS 15'ten sonra desteğini kestiği cihazlara güncel iOS sürümleri
 
 Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yigitzra1n.app` `prepare` aşamasında imaja gömülür.
 
-## v5.0.0 ile neler yeni?
+## v5.4.2 ile neler yeni?
 
-- **iPhone 7 Plus (`D111AP`) iOS 18.7.12 desteği (macOS & Linux `x86_64`):** iPhone 6s ile aynı `prepare -> install -> boot`, Guided DFU ve masaüstü uygulama akışı.
-- **Deneysel iPhone 7 Intel (`D101AP`) iOS 18.7.12 hedefi:** 7 Plus ile ortak A10 18.7.12 kernel/SEP/cryptex önbelleğini paylaşır; kendine özel `D101` LLB, DeviceTree, kamera/ses/haptics/termal dosyaları ve 4.7" Dinamik Ada düzenini üretir.
-- **Önceden yüklü Sileo, Procursus, ElleKit ve `yigitzra1n.app`:** Hem A9 hem A10 hedeflerinde `prepare` sırasında doğrudan sisteme gömülü gelir.
-- **iPhone 6s tweak düzeltmeleri:** Rootless otomatik imzalama `MobileSubstrate/DynamicLibraries`, `Frameworks`, `PreferenceBundles` ve `usr/lib` yollarını kapsayacak şekilde genişletildi, fat `arm64`/`arm64e` slice seçimi düzeltildi ve ElleKit açılış retry'ı eklendi.
-- **iPhone 7 / 7 Plus donanım ve arayüz desteği:** Gerçek SEP + Touch ID, Intel baseband ses/SMS/LTE, Wi-Fi, Bluetooth, kamera, 4 sütunlu Denetim Merkezi (7 Plus), termal ayarlar, `VirtualAudio` düzeltmesi, Dinamik Ada + Dynamic Split durum çubuğu ve `yigitzra1n` açılış logosu.
+- **iPhone 7 / 7 Plus CarPlay:** Eksik CarPlay sistem paketleri ve LaunchDaemon'lar eklendi (`a10_carplay_fix` v1.0.0); iOS 18.7.12 üzerinde CarPlay ayarları ve `carkitd` çalışıyor.
+- **iPhone 7 / 7 Plus Jailbreak Kaldırma / Geri Yükleme ve Wi-Fi güvenliği:** A10 için Remove/Restore Jailbreak yeniden açıldı (`a10_gmr_launcher` v1.1.2, `yigitzra1n-helper` güncellemeleri), ElleKit `pspawn.dylib` içinde `DriverKit` hariç tutuldu (`a10_ellekit_fix` v1.0.0) ve `BCM4355` Wi-Fi çekirdek sıfırlaması gerektirdiği için A10'da `Userspace Reboot` gizlendi (kaldırma/geri yükleme sonrasında bilgisayardan Tethered Boot kullan).
+- **Linux `prepare` ve boot kararlılığı:** Linux iPhoneOS 15.6 SDK içindeki eksik `IOKit/IOReturn.h` sorunu giderildi (`sn2400_charger_daemon.c`), `mkfs.hfsplus` kontrolü eklendi, `usbmuxd` zaman aşımı korundu, kırık A10 symlink temizliği eklendi, Apple CDN/Procursus indirmeleri sertleştirildi ve nonce uyuşmazlığında eski LLB paketleri karantinaya alınıyor.
+- **Cihaz içi `yigitzra1n.app` OTA kararlılığı:** `force-all` / OTA yama kurulumlarında helper zaman aşımı 60s yerine 180s yapıldı.
+
+### v5.4.1 ile gelenler
+
+- **iPhone 6s derin uyku (S2R) ve şarj:** A9 Suspend-to-RAM derin uyku, sorunsuz uyanma ve uyku/uyanma döngülerinde kararlı şarj desteği.
+- **iPhone 6s video kaydı ve CarPlay:** Kamera video kaydetme hatası giderildi ve CarPlay desteği eklendi.
+- **iPhone 7 / 7 Plus Bluetooth ses:** `VirtualAudio` yamasıyla Bluetooth kulaklık ve hoparlör sesi `audiomxd` çökmeden çalışıyor.
+- **iPhone 7 / 7 Plus ısınma ve termal kontrol:** Eksik `CarPlayHalogen.driver` eklendi (`audiomxd` ~%80 CPU döngüsü giderildi) ve yerel A10 `D101AP`/`D111AP` termal profillerine geçildi — `yigitzra1n.app` içinden OTA olarak da yüklenebilir (`a10_audio_fix` v1.1.0, `a10_thermal_fix` v1.0.0).
+- **Masaüstü uygulaması ve boot kararlılığı:** macOS ve Linux için pencere boyut sınırları ve tam genişlik düzeni, A10 eski LLB nonce uyuşmazlığı uyarısı, Linux SDK derleme düzeltmesi ve `yigitzra1n.app` arayüz/OTA iyileştirmeleri.
+
+### v5.0 ile gelenler
+
+- **iPhone 7 Plus (`D111AP`) ve Deneysel iPhone 7 (`D101AP`) iOS 18.7.12 desteği (macOS & Linux `x86_64`):** iPhone 6s ile aynı `prepare -> install -> boot`, Guided DFU ve masaüstü uygulama akışı; gerçek SEP + Touch ID, Intel baseband, kamera, Dinamik Ada ve gömülü Sileo/Procursus/ElleKit/`yigitzra1n.app`.
 
 ## Desteklenen cihazlar
 
@@ -203,7 +225,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v5.3.3.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v5.4.2.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash
