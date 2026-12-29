@@ -1,4 +1,4 @@
-# yigitzra1n v6.0.4
+# yigitzra1n v6.0.5
 
 **iOS 16.7.16 for iPhone 6s & iPhone 6s Plus, and iOS 18.7.12 for iPhone 7 & iPhone 7 Plus — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
@@ -24,11 +24,10 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 - **SSH & Security:** Fresh installs keep `sshd` on USB localhost by default; added Wi-Fi SSH toggle and root password settings inside `yigitzra1n.app`.
 - **Stability fixes:** Auto-recovery for stale A10 LLB bundles, PosterBoard dylib check on `patch`, and macOS `fetch_deps` mount fix.
 
-### v6.0.4
+### v6.0.5
 
-- Fixed `CommCenter` signing identity on iPhone 6s / 6s Plus back to stock `com.apple.coretelephony` with strict XML/DER entitlement verification.
-- Made Carrier Bundle staging and patching safe and deterministic (removed the `iPad` fallback and blind `N66`/`N71` override deletion, added OTA rollback).
-- Bumped `bbvoice_fix` to `1.1` with SHA-256 verification and accurate status reporting. *(Note: carrier-specific VoLTE/IMS overrides for `N71`/`N66` are still under investigation for VoLTE-only carriers — please share redacted `CommCenter` logs via Messages if calls/SMS fail.)*
+- Fixed `yigitzra1n.app` stalling on `Loading device info...` and `Updates` timing out by promoting `GMR` (`ios16_sshd_launcher`) and `yigitzra1n-helper` out of iOS background priority (`ProcessType = Interactive`, `LowPriorityIO = false`).
+- Existing devices are patched automatically on update to `v6.0.5` (`cmd_self_update` + `a10_gmr_launcher` `1.1.4` / `sshd_launcher` `7.6`), and future RootFS builds include the interactive LaunchDaemon keys by default.
 
 ## Supported devices
 
@@ -148,6 +147,12 @@ Use this at your own risk and always back up your data first. Reach me via the i
 - **X (Twitter):** `@springboard_app`
 
 ## Previous releases
+
+### Earlier in v6.0.4
+
+- Fixed `CommCenter` signing identity on iPhone 6s / 6s Plus back to stock `com.apple.coretelephony` with strict XML/DER entitlement verification.
+- Made Carrier Bundle staging and patching safe and deterministic (removed the `iPad` fallback and blind `N66`/`N71` override deletion, added OTA rollback).
+- Bumped `bbvoice_fix` to `1.1` with SHA-256 verification and accurate status reporting.
 
 ### Earlier in v6.0.3
 
@@ -294,11 +299,10 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 - **SSH ve Güvenlik:** Yeni kurulumlarda `sshd` varsayılan olarak USB üzerinden çalışır; `yigitzra1n.app` içine Wi-Fi SSH ve root parolası ayarları eklendi.
 - **Kararlılık düzeltmeleri:** Eskiyen A10 LLB için otomatik yenileme, `patch` sırasında PosterBoard dylib kontrolü ve macOS `fetch_deps` mount düzeltmesi.
 
-### v6.0.4
+### v6.0.5
 
-- iPhone 6s / 6s Plus `CommCenter` imzalama kimliği stok `com.apple.coretelephony` değerine düzeltildi ve XML/DER entitlement doğrulaması eklendi.
-- Carrier Bundle kopyalama ve yedekleme güvenilir hale getirildi (`iPad` fallback'i ve kör `N66`/`N71` override silme kaldırıldı, OTA rollback eklendi).
-- `bbvoice_fix` `1.1` ile SHA-256 ve dürüst kurulum durumu raporlaması eklendi. *(Not: VoLTE-only bazı operatörlerde eksik `N71`/`N66` IMS ayarları hâlâ inceleniyor; arama/SMS çalışmıyorsa sansürlü `CommCenter` logunu Mesajlar üzerinden paylaşabilirsin.)*
+- `GMR` (`ios16_sshd_launcher`) ve `yigitzra1n-helper` süreçlerini iOS arka plan önceliğinden çıkararak (`ProcessType = Interactive`, `LowPriorityIO = false`) uygulamanın `Loading device info...` ekranında takılmasını ve `Updates` zaman aşımını düzelttim.
+- Mevcut cihazlar `v6.0.5` güncellemesiyle otomatik yamalanıyor (`cmd_self_update` + `a10_gmr_launcher` `1.1.4` / `sshd_launcher` `7.6`); sonraki tüm RootFS kurulumları bu ayarlarla doğrudan üretiliyor.
 
 ## Desteklenen cihazlar
 
@@ -418,6 +422,12 @@ Tüm sorumluluk sana ait; başlamadan önce mutlaka yedeğini al. Uygulamadaki *
 - **X (Twitter):** `@springboard_app`
 
 ## Önceki sürümler
+
+### v6.0.4 ile gelenler
+
+- iPhone 6s / 6s Plus `CommCenter` imzalama kimliği stok `com.apple.coretelephony` değerine düzeltildi ve XML/DER entitlement doğrulaması eklendi.
+- Carrier Bundle kopyalama ve yedekleme güvenilir hale getirildi (`iPad` fallback'i ve kör `N66`/`N71` override silme kaldırıldı, OTA rollback eklendi).
+- `bbvoice_fix` `1.1` ile SHA-256 ve dürüst kurulum durumu raporlaması eklendi.
 
 ### v6.0.3 ile gelenler
 

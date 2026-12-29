@@ -1154,6 +1154,9 @@ def main() -> int:
     sshd_dict = {
         "Label": "com.openssh.sshd",
         "ProgramArguments": ["/usr/local/libexec/ios16_sshd_launcher"],
+        "ProcessType": "Interactive",
+        "LowPriorityIO": False,
+        "LowPriorityBackgroundIO": False,
         "RunAtLoad": True,
         "KeepAlive": True,
         "EnablePressuredExit": False,

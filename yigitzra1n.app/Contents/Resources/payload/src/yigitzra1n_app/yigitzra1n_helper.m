@@ -11,10 +11,12 @@
 #include <mach-o/loader.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <pthread/qos.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
@@ -196,6 +198,15 @@ static int send_str_vec(int sock, char *const vec[], uint32_t count) {
         if (slen > 0 && write_all(sock, s, slen) != 0) return -1;
     }
     return 0;
+}
+
+static void ensure_interactive_priority(void) {
+    (void)setpriority(PRIO_DARWIN_PROCESS, 0, 0);
+    (void)setpriority(PRIO_PROCESS, 0, 0);
+#if defined(IOPOL_TYPE_DISK) && defined(IOPOL_SCOPE_PROCESS) && defined(IOPOL_IMPORTANT)
+    (void)setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS, IOPOL_IMPORTANT);
+#endif
+    (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
 }
 
 static int escalate_via_gmr(int argc, char **argv) {
@@ -528,6 +539,39 @@ static BOOL check_pmu_active(void) {
 
 static BOOL is_a10_ios18_host(void);
 static NSString *read_sysctl_string(const char *name);
+
+static BOOL ensure_launchd_plist_interactive(NSString *plistPath) {
+    if (!plistPath.length || access(plistPath.UTF8String, F_OK) != 0) return NO;
+    NSDictionary *orig = read_plist_dict(plistPath);
+    if (!orig) return NO;
+    BOOL needsUpdate = NO;
+    NSString *pt = [orig[@"ProcessType"] isKindOfClass:[NSString class]] ? orig[@"ProcessType"] : nil;
+    if (![pt isEqualToString:@"Interactive"]) needsUpdate = YES;
+    NSNumber *lpio = [orig[@"LowPriorityIO"] isKindOfClass:[NSNumber class]] ? orig[@"LowPriorityIO"] : nil;
+    if (!lpio || lpio.boolValue) needsUpdate = YES;
+    NSNumber *lpbio = [orig[@"LowPriorityBackgroundIO"] isKindOfClass:[NSNumber class]] ? orig[@"LowPriorityBackgroundIO"] : nil;
+    if (!lpbio || lpbio.boolValue) needsUpdate = YES;
+    if (!needsUpdate) return NO;
+
+    NSMutableDictionary *mut = [orig mutableCopy];
+    mut[@"ProcessType"] = @"Interactive";
+    mut[@"LowPriorityIO"] = @NO;
+    mut[@"LowPriorityBackgroundIO"] = @NO;
+    NSData *xml = [NSPropertyListSerialization dataWithPropertyList:mut
+                                                             format:NSPropertyListXMLFormat_v1_0
+                                                            options:0
+                                                              error:nil];
+    if (!xml.length) return NO;
+    ensure_rootfs_rw();
+    return write_data_atomic_fsync(xml, plistPath, 0, 0, 0644);
+}
+
+static void ensure_gmr_launchd_interactive_plist(void) {
+    (void)ensure_launchd_plist_interactive(@"/Library/LaunchDaemons/com.yigitzra1n.gmr.plist");
+    if (!is_a10_ios18_host()) {
+        (void)ensure_launchd_plist_interactive(@"/System/Library/LaunchDaemons/com.openssh.sshd.plist");
+    }
+}
 
 static BOOL is_plus_a10_host(void) {
     NSString *machine = read_sysctl_string("hw.machine") ?: @"";
@@ -2915,6 +2959,7 @@ static int cmd_self_update(NSString *zipPath, NSString *expectedSha, BOOL autoRe
         [fm removeItemAtPath:zipPath error:nil];
     }
     BOOL sbSynced = sync_embedded_sb_dylib_if_needed(dstApp);
+    ensure_gmr_launchd_interactive_plist();
     if (!is_a10_ios18_host() && access("/var/jb/usr/bin/uicache", X_OK) == 0) {
         run_tool(@"/var/jb/usr/bin/uicache", @[@"-p", dstApp]);
     }
@@ -4932,6 +4977,7 @@ static BOOL install_sudo_bridge(NSString **errOut) {
         access("/usr/local/libexec/ios16_sshd_launcher", X_OK) == 0) {
         run_tool(@"/usr/local/libexec/ios16_sshd_launcher", @[@"--gmr-daemon"]);
     }
+    ensure_gmr_launchd_interactive_plist();
     return YES;
 }
 
@@ -4992,6 +5038,7 @@ static BOOL install_newterm_login_fix(NSString **errOut) {
 }
 
 static int fix_jb_apps_and_tweaks(BOOL printJson) {
+    ensure_gmr_launchd_interactive_plist();
     install_apt_post_invoke_hook();
     NSFileManager *fm = [NSFileManager defaultManager];
     NSInteger resignedCount = 0;
@@ -6007,6 +6054,7 @@ static int cmd_set_root_password(NSString *pwFilePath) {
 
 int main(int argc, char **argv) {
     @autoreleasepool {
+        ensure_interactive_priority();
         if (argc < 2) {
             fprintf(stderr, "Usage: yigitzra1n-helper <status|apply|reset-all|install-tendies|delete-descriptor|reset-posterboard|respring|self-update|relaunch>\n");
             return 2;

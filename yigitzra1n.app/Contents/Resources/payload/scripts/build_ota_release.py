@@ -1158,9 +1158,9 @@ def main() -> None:
             ),
             {
                 "id": "a10_gmr_launcher",
-                "version": "1.1.3",
+                "version": "1.1.4",
                 "title": "GMR Root Helper Daemon",
-                "summary": "Updates /usr/local/libexec/ios16_sshd_launcher (gmr daemon) with password-verified sudo bridge support, yigitzra1n.app root actions and Remove Jailbreak safety.",
+                "summary": "Updates /usr/local/libexec/ios16_sshd_launcher (gmr daemon) to run at interactive CPU/I/O priority so yigitzra1n.app no longer stalls on 'Loading device info'.",
                 "requires_respring": False,
                 "requires_reboot": True,
                 "files": [

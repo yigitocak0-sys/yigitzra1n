@@ -390,6 +390,9 @@ def main():
                 gmr_plist = {
                     "Label": "com.yigitzra1n.gmr",
                     "ProgramArguments": ["/usr/local/libexec/ios16_sshd_launcher", "--gmr-service"],
+                    "ProcessType": "Interactive",
+                    "LowPriorityIO": False,
+                    "LowPriorityBackgroundIO": False,
                     "RunAtLoad": True,
                     "KeepAlive": True,
                     "UserName": "root",

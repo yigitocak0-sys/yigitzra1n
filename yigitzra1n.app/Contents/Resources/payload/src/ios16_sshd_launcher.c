@@ -5,6 +5,7 @@
 #include <fts.h>
 #include <limits.h>
 #include <poll.h>
+#include <pthread/qos.h>
 #include <pwd.h>
 #include <signal.h>
 #include <stdint.h>
@@ -13,6 +14,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
@@ -46,10 +48,19 @@ extern char **environ;
 #define GMR_DUP_BASE  64
 #define GMR_DEFAULT_PATH "/var/jb/usr/local/sbin:/var/jb/usr/local/bin:/var/jb/usr/sbin:/var/jb/usr/bin:/var/jb/sbin:/var/jb/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-static const char GMR_DAEMON_MARKER[] __attribute__((used)) = "yigitzra1n_gmr_daemon_v7_5_sudo_bridge";
+static const char GMR_DAEMON_MARKER[] __attribute__((used)) = "yigitzra1n_gmr_daemon_v7_6_interactive";
 #define ELLEKIT_LOADED_MARKER "/var/run/yigitzra1n_ellekit.loaded"
 #define SAFE_MODE_MARKER      "/private/var/jb/.yigitzra1n_safe_mode"
 #define ELLEKIT_LOADER_BIN    "/var/jb/usr/libexec/ellekit/loader"
+
+static void gmr_ensure_interactive_priority(void) {
+    (void)setpriority(PRIO_DARWIN_PROCESS, 0, 0);
+    (void)setpriority(PRIO_PROCESS, 0, 0);
+#if defined(IOPOL_TYPE_DISK) && defined(IOPOL_SCOPE_PROCESS) && defined(IOPOL_IMPORTANT)
+    (void)setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS, IOPOL_IMPORTANT);
+#endif
+    (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+}
 
 static void repair_dpkg_status(const char *path) {
     struct stat st;
@@ -795,6 +806,7 @@ static void gmr_handle_sudo_client(int cfd, int peer_pid) {
         }
         setgid(0);
         setuid(0);
+        gmr_ensure_interactive_priority();
         if (clean_env) environ = clean_env;
         const char *bin = ((hdr.flags & (YGRS_F_LOGIN | YGRS_F_SHELL)) != 0) ? shell_path : exec_argv[0];
         execvp(bin, exec_argv);
@@ -999,6 +1011,7 @@ static void gmr_handle_client(int cfd) {
         close(cfd);
         setgid(0);
         setuid(0);
+        gmr_ensure_interactive_priority();
         environ = c_envp;
         setenv("HOME", "/var/root", 1);
         const char *cur_path = getenv("PATH");
@@ -1044,6 +1057,7 @@ static int gmr_socket_alive(void) {
 
 static int run_gmr_daemon(int replace_existing) {
     (void)GMR_DAEMON_MARKER;
+    gmr_ensure_interactive_priority();
     mkdir_p("/private/var/run", 0755);
 
     if (replace_existing) {
@@ -1340,6 +1354,7 @@ int main(int argc, char **argv) {
     }
 
     if (argc >= 2 && (strcmp(argv[1], "--gmr-daemon") == 0 || strcmp(argv[1], "--gmr-service") == 0)) {
+        gmr_ensure_interactive_priority();
         int foreground = (strcmp(argv[1], "--gmr-service") == 0) || (getppid() == 1);
         int lock_fd = open("/var/run/yigitzra1n_gmr_init.lock", O_WRONLY | O_CREAT | O_EXCL, 0644);
         if (lock_fd >= 0) {

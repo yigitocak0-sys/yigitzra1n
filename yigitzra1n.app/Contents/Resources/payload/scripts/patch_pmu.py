@@ -60,7 +60,7 @@ PATCH_VERSIONS: dict[str, str] = {
     "pmu_kernel_dt": "2.6.0",
     "usb_charger_dt_fix": "1.0.0",
     "thermal_relief": "2.0",
-    "sshd_launcher": "7.5",
+    "sshd_launcher": "7.6",
     "sileo_dpkg_krw0": "1.0",
     "photos_poster_fix": "1.0",
     "posterboard_alpha_fix": "1.0",
