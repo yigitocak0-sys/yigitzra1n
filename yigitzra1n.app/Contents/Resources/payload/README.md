@@ -1,4 +1,4 @@
-# yigitzra1n v6.0.5
+# yigitzra1n v6.0.6
 
 **iOS 16.7.16 for iPhone 6s & iPhone 6s Plus, and iOS 18.7.12 for iPhone 7 & iPhone 7 Plus — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
@@ -24,10 +24,10 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 - **SSH & Security:** Fresh installs keep `sshd` on USB localhost by default; added Wi-Fi SSH toggle and root password settings inside `yigitzra1n.app`.
 - **Stability fixes:** Auto-recovery for stale A10 LLB bundles, PosterBoard dylib check on `patch`, and macOS `fetch_deps` mount fix.
 
-### v6.0.5
+### v6.0.6
 
-- Fixed `yigitzra1n.app` stalling on `Loading device info...` and `Updates` timing out by promoting `GMR` (`ios16_sshd_launcher`) and `yigitzra1n-helper` out of iOS background priority (`ProcessType = Interactive`, `LowPriorityIO = false`).
-- Existing devices are patched automatically on update to `v6.0.5` (`cmd_self_update` + `a10_gmr_launcher` `1.1.4` / `sshd_launcher` `7.6`), and future RootFS builds include the interactive LaunchDaemon keys by default.
+- Fixed A10 (`iPhone 7` / `7 Plus`) Stage 1 install boot (`a10_boot.py`) where detecting PongoOS USB was conflated with KPF/ramdisk preload (`pongo_present` vs `pongo_preloaded_stage1`), which could run `bootx` into stock iOS 15.8.8 instead of the Stage 1 ramdisk.
+- Stage 1 now boots clean PongoOS (`palera1n -l -p`) and always uploads `checkra1n-kpf-pongo`, `palera1n_flags`, and the Stage 1 ramdisk deterministically before `bootx`.
 
 ## Supported devices
 
@@ -147,6 +147,11 @@ Use this at your own risk and always back up your data first. Reach me via the i
 - **X (Twitter):** `@springboard_app`
 
 ## Previous releases
+
+### Earlier in v6.0.5
+
+- Fixed `yigitzra1n.app` stalling on `Loading device info...` and `Updates` timing out by promoting `GMR` (`ios16_sshd_launcher`) and `yigitzra1n-helper` out of iOS background priority (`ProcessType = Interactive`, `LowPriorityIO = false`).
+- Existing devices are patched automatically on update (`cmd_self_update` + `a10_gmr_launcher` `1.1.4` / `sshd_launcher` `7.6`), and future RootFS builds include the interactive LaunchDaemon keys by default.
 
 ### Earlier in v6.0.4
 
@@ -299,10 +304,10 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 - **SSH ve Güvenlik:** Yeni kurulumlarda `sshd` varsayılan olarak USB üzerinden çalışır; `yigitzra1n.app` içine Wi-Fi SSH ve root parolası ayarları eklendi.
 - **Kararlılık düzeltmeleri:** Eskiyen A10 LLB için otomatik yenileme, `patch` sırasında PosterBoard dylib kontrolü ve macOS `fetch_deps` mount düzeltmesi.
 
-### v6.0.5
+### v6.0.6
 
-- `GMR` (`ios16_sshd_launcher`) ve `yigitzra1n-helper` süreçlerini iOS arka plan önceliğinden çıkararak (`ProcessType = Interactive`, `LowPriorityIO = false`) uygulamanın `Loading device info...` ekranında takılmasını ve `Updates` zaman aşımını düzelttim.
-- Mevcut cihazlar `v6.0.5` güncellemesiyle otomatik yamalanıyor (`cmd_self_update` + `a10_gmr_launcher` `1.1.4` / `sshd_launcher` `7.6`); sonraki tüm RootFS kurulumları bu ayarlarla doğrudan üretiliyor.
+- A10 (`iPhone 7` / `7 Plus`) Stage 1 kurulum boot'unda (`a10_boot.py`) PongoOS USB algılanmasını KPF/ramdisk önceden yüklenmiş gibi yorumlayan hatayı düzelttim (`pongo_present` ve `pongo_preloaded_stage1` ayrıldı).
+- Stage 1 artık temiz PongoOS (`palera1n -l -p`) ile açılıp `checkra1n-kpf-pongo`, `palera1n_flags` ve Stage 1 ramdisk'ini `bootx` öncesinde her zaman deterministik olarak yüklüyor.
 
 ## Desteklenen cihazlar
 
@@ -422,6 +427,11 @@ Tüm sorumluluk sana ait; başlamadan önce mutlaka yedeğini al. Uygulamadaki *
 - **X (Twitter):** `@springboard_app`
 
 ## Önceki sürümler
+
+### v6.0.5 ile gelenler
+
+- `GMR` (`ios16_sshd_launcher`) ve `yigitzra1n-helper` süreçleri iOS arka plan önceliğinden çıkarıldı (`ProcessType = Interactive`, `LowPriorityIO = false`) ve `Loading device info...` / `Updates` zaman aşımı düzeltildi.
+- Mevcut cihazlar güncelleme sırasında otomatik yamalanır; sonraki tüm RootFS kurulumları bu ayarlarla doğrudan üretilir.
 
 ### v6.0.4 ile gelenler
 

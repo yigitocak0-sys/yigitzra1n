@@ -554,6 +554,93 @@ class TestSecurityDefaults(unittest.TestCase):
         self.assertGreaterEqual(readme.count("https://github.com/gmdz666/yigitzra1n-n66ap"), 2)
 
 
+class TestA10Stage1DirectPongo(unittest.TestCase):
+    def _run_stage1(self, preconnected: bool):
+        import importlib.util
+        from unittest import mock
+
+        mod_path = ROOT / "targets/d111_ios18/tools/a10_boot.py"
+        spec = importlib.util.spec_from_file_location("a10_boot_test_mod", str(mod_path))
+        a10_boot = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(a10_boot)
+
+        events = []
+
+        class FakePongo:
+            def __init__(self, timeout_sec=30.0):
+                events.append(("open", timeout_sec))
+
+            def upload_file(self, path, label=""):
+                events.append(("upload", label, Path(path).name))
+
+            def cmd(self, line, wait=True):
+                events.append(("cmd", line, wait))
+
+            def close(self, after_bootx=False):
+                events.append(("close", after_bootx))
+
+        pal_calls = []
+
+        def fake_pal(cmd, timeout=90, check=False):
+            pal_calls.append(list(cmd))
+            return subprocess.CompletedProcess(cmd, 0, stdout="PongoOS ready\n", stderr=""), False
+
+        probe_state = {"calls": 0}
+
+        def fake_probe():
+            probe_state["calls"] += 1
+            if preconnected:
+                return (True, 0, True)
+            # First call before wait_for_dfu -> False; after palera1n -> True
+            return (False, -5, False) if probe_state["calls"] == 1 else (True, 0, True)
+
+        with tempfile.TemporaryDirectory() as td:
+            kpf = Path(td) / "checkra1n-kpf-pongo"
+            rd = Path(td) / "rd1.dmg"
+            kpf.write_bytes(b"KPF")
+            rd.write_bytes(b"RD1")
+            with (
+                mock.patch.object(a10_boot, "KPF_PONGO", str(kpf)),
+                mock.patch.object(a10_boot, "A10_BOOTLOGO_MOD", str(Path(td) / "missing_logo.bin")),
+                mock.patch.object(a10_boot, "_cleanup_stale_boot_procs"),
+                mock.patch.object(a10_boot, "is_pongo_connected", return_value=preconnected),
+                mock.patch.object(a10_boot, "probe_pongo_usb", side_effect=fake_probe),
+                mock.patch.object(a10_boot, "wait_for_dfu"),
+                mock.patch.object(a10_boot, "_run_palera1n", side_effect=fake_pal),
+                mock.patch.object(a10_boot, "PongoSession", FakePongo),
+                mock.patch.object(a10_boot.time, "sleep"),
+            ):
+                a10_boot.boot_a10(
+                    None,
+                    None,
+                    rd_dmg=str(rd),
+                    with_overlay=False,
+                    expected_ecid="0x1234",
+                    direct_pongo=True,
+                    board="d101ap",
+                )
+        return pal_calls, events, a10_boot
+
+    def test_stage1_clean_pongo_uploads_kpf_and_ramdisk(self):
+        pal_calls, events, a10_boot = self._run_stage1(preconnected=False)
+        self.assertEqual(pal_calls, [[a10_boot.PALERA1N, "-l", "-p"]])
+        self.assertIn(("upload", "checkra1n-kpf-pongo", "checkra1n-kpf-pongo"), events)
+        self.assertIn(("cmd", "modload", True), events)
+        self.assertIn(("cmd", f"palera1n_flags {a10_boot.P1_RAMDISK_FLAGS}", True), events)
+        self.assertIn(("upload", "rd1.dmg", "rd1.dmg"), events)
+        self.assertIn(("cmd", "ramdisk", True), events)
+        self.assertIn(("cmd", "bootx", False), events)
+        self.assertIn(("close", True), events)
+
+    def test_stage1_preconnected_pongo_still_uploads_kpf_and_ramdisk(self):
+        pal_calls, events, a10_boot = self._run_stage1(preconnected=True)
+        self.assertEqual(pal_calls, [])
+        self.assertIn(("upload", "checkra1n-kpf-pongo", "checkra1n-kpf-pongo"), events)
+        self.assertIn(("upload", "rd1.dmg", "rd1.dmg"), events)
+        self.assertIn(("cmd", "ramdisk", True), events)
+        self.assertIn(("cmd", "bootx", False), events)
+
+
 class TestSyntaxChecks(unittest.TestCase):
     def test_all_python_scripts_compile(self):
         py_files = sorted(

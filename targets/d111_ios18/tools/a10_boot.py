@@ -619,6 +619,7 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
     except Exception:
         pass
 
+    pongo_present = False
     pongo_preloaded_stage1 = False
     p1_rc = None
     p1_tail = ""
@@ -631,21 +632,21 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
     run_llb_chain = not direct_pongo
     if is_pongo_connected():
         print("  [1/5] Boot stage USB already active — continuing...", flush=True)
+        pongo_present = True
         run_llb_chain = False
     elif direct_pongo:
-        use_rd = rd_dmg or PALERA1N_RD
         last_res = None
         for s1_try in range(1, 4):
             ok_p, err_p, seen_p = probe_pongo_usb()
             if ok_p or seen_p:
                 if err_p == -3:
                     raise RuntimeError("Permission denied opening PongoOS USB (0x05ac:0x4141). Install /etc/udev/rules.d/70-yigitzra1n.rules or run with sudo.")
-                pongo_preloaded_stage1 = True
+                pongo_present = True
                 break
             wait_for_dfu(expected_ecid=expected_ecid, board=board)
-            print(f"  [1/3] Starting stock-15.8.8 PongoOS + native KPF directly from DFU{'' if s1_try == 1 else f' (attempt {s1_try}/3)'}...", flush=True)
+            print(f"  [1/3] Starting stock-15.8.8 clean PongoOS directly from DFU{'' if s1_try == 1 else f' (attempt {s1_try}/3)'}...", flush=True)
             print("        (If stuck >5s on Apple logo or black screen, briefly unplug & replug Lightning cable; use USB-A)", flush=True)
-            last_res, exp_to = _run_palera1n([PALERA1N, "-l", "-P", "-r", use_rd], timeout=90, check=False)
+            last_res, exp_to = _run_palera1n([PALERA1N, "-l", "-p"], timeout=90, check=False)
             p_deadline = time.time() + 15.0
             last_probe_err = 0
             last_sysfs = False
@@ -654,16 +655,16 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                 last_probe_err = err_p
                 last_sysfs = seen_p
                 if ok_p:
-                    pongo_preloaded_stage1 = True
+                    pongo_present = True
                     break
                 if err_p == -3:
                     raise RuntimeError("Permission denied opening PongoOS USB (0x05ac:0x4141). Install /etc/udev/rules.d/70-yigitzra1n.rules or run with sudo.")
                 time.sleep(0.25)
-            if pongo_preloaded_stage1:
+            if pongo_present:
                 break
             if last_sysfs:
                 _log_raw(f"[stage1] 05ac:4141 visible in sysfs (open_err={last_probe_err}), handing off to PongoSession")
-                pongo_preloaded_stage1 = True
+                pongo_present = True
                 break
             p1_rc = last_res.returncode if last_res is not None else None
             p1_lines = [ln.strip() for ln in (last_res.stdout or "").splitlines() if ln.strip()] if last_res else []
@@ -673,7 +674,7 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
             if s1_try < 3 and not exp_to:
                 print(f"  [!] PongoOS USB did not enumerate (err={last_probe_err}) — retrying...", flush=True)
             time.sleep(1.5)
-        if pongo_preloaded_stage1:
+        if pongo_present:
             time.sleep(1.0)
         elif can_linux_llb_fallback and not _is_pongo_visible_sysfs():
             print("  [!] Direct Stage 1 did not enter PongoOS — falling back to LLB boot chain...", flush=True)
@@ -946,6 +947,10 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
             print("  [2/3] Booting native 15.8.8 Preboot bootstrap ramdisk...", flush=True)
             if not pongo_preloaded_stage1:
                 use_rd = rd_dmg or PALERA1N_RD
+                if not os.path.isfile(KPF_PONGO):
+                    raise FileNotFoundError(f"Missing checkra1n-kpf-pongo ({KPF_PONGO}); run 'yigitzra1n prepare' first.")
+                if not os.path.isfile(use_rd):
+                    raise FileNotFoundError(f"Missing Stage 1 ramdisk ({use_rd}); run 'yigitzra1n prepare' first.")
                 pongo.upload_file(KPF_PONGO, "checkra1n-kpf-pongo")
                 pongo.cmd("modload")
                 pongo.cmd(f"palera1n_flags {P1_RAMDISK_FLAGS}")
