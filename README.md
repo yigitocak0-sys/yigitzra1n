@@ -1,4 +1,4 @@
-# yigitzra1n v6.0.6
+# yigitzra1n v6.1.0
 
 **iOS 16.7.16 for iPhone 6s & iPhone 6s Plus, and iOS 18.7.12 for iPhone 7 & iPhone 7 Plus — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
@@ -23,6 +23,14 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 - **Desktop App redesign & USB fix:** Cleaner UI, faster background USB/DFU detection that doesn't conflict with `irecovery`, and fixed Manual DFU timing.
 - **SSH & Security:** Fresh installs keep `sshd` on USB localhost by default; added Wi-Fi SSH toggle and root password settings inside `yigitzra1n.app`.
 - **Stability fixes:** Auto-recovery for stale A10 LLB bundles, PosterBoard dylib check on `patch`, and macOS `fetch_deps` mount fix.
+
+### v6.1.0
+
+- Fixed `yigitzra1n-helper` timeouts on iOS 18, caused by synchronous `cfprefsd` XPC waits and throttled background GMR env (`a10_gmr_launcher 1.1.5` / `sshd_launcher 7.7`).
+- Fixed Qualcomm A10 (`d10_ios18` / `d11_ios18`) Stage 2 boot failure, caused by space-padded `<true />` XML tags in `__PRELINK_INFO`.
+- Fixed A10 `rc=44` stale LLB boot loop, caused by re-signing with a hardcoded generator instead of the device nonce.
+- Fixed macOS 12 Monterey `verify_macho_sig.py` build failure, caused by missing DER entitlement generation during ad-hoc signing.
+- Improved MobileGestalt backup diagnostics, A10 USB no-response detection, and `usb_ssh.py` support for 6s Plus and Qualcomm 7/7 Plus.
 
 ### v6.0.6
 
@@ -68,7 +76,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v6.0.3.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v6.1.0.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -304,6 +312,14 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 - **SSH ve Güvenlik:** Yeni kurulumlarda `sshd` varsayılan olarak USB üzerinden çalışır; `yigitzra1n.app` içine Wi-Fi SSH ve root parolası ayarları eklendi.
 - **Kararlılık düzeltmeleri:** Eskiyen A10 LLB için otomatik yenileme, `patch` sırasında PosterBoard dylib kontrolü ve macOS `fetch_deps` mount düzeltmesi.
 
+### v6.1.0
+
+- iOS 18'de `yigitzra1n-helper` zaman aşımını düzelttim; senkron `cfprefsd` XPC beklemesi ve GMR arka plan ortamı buna yol açıyordu (`a10_gmr_launcher 1.1.5` / `sshd_launcher 7.7`).
+- Qualcomm A10 (`d10_ios18` / `d11_ios18`) Stage 2 açılış hatasını düzelttim; `__PRELINK_INFO` içindeki boşluklu `<true />` etiketleri buna sebep oluyordu.
+- A10 `rc=44` stale LLB döngüsünü düzelttim; cihaz nonce'u yerine sabit generator ile imzalama buna yol açıyordu.
+- macOS 12 Monterey `verify_macho_sig.py` hatasını düzelttim; ad-hoc imzalamada eksik DER entitlement üretimi buna sebep oluyordu.
+- MobileGestalt yedek hata mesajını, A10 USB yanıt ayrımını ve `usb_ssh.py` 6s Plus / Qualcomm 7 desteğini iyileştirdim.
+
 ### v6.0.6
 
 - A10 (`iPhone 7` / `7 Plus`) Stage 1 kurulum boot'unda (`a10_boot.py`) PongoOS USB algılanmasını KPF/ramdisk önceden yüklenmiş gibi yorumlayan hatayı düzelttim (`pongo_present` ve `pongo_preloaded_stage1` ayrıldı).
@@ -348,7 +364,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.0.3.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.1.0.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash

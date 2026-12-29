@@ -54,7 +54,7 @@ def detect_target_device() -> tuple[str, str]:
                     stderr=subprocess.DEVNULL,
                     timeout=3.0,
                 ).strip()
-                if ptype in ("iPhone8,1", "iPhone9,3", "iPhone9,4"):
+                if ptype in ("iPhone8,1", "iPhone8,2", "iPhone9,1", "iPhone9,2", "iPhone9,3", "iPhone9,4"):
                     return uid, ptype
             except Exception:
                 continue
@@ -87,7 +87,7 @@ def open_usb_ssh(host: str = "127.0.0.1", explicit_port: int = 0, password: str 
 
     is_local = host in ("127.0.0.1", "localhost")
     udid, ptype = detect_target_device() if is_local else ("", "")
-    is_a10 = ptype in ("iPhone9,3", "iPhone9,4")
+    is_a10 = ptype in ("iPhone9,1", "iPhone9,2", "iPhone9,3", "iPhone9,4")
     ssh_key = _find_a10_ssh_key() if is_a10 else ""
     remote_port = 2222 if is_a10 else 22
     if not ssh_key and not shutil.which("sshpass"):
@@ -189,7 +189,7 @@ def open_usb_ssh(host: str = "127.0.0.1", explicit_port: int = 0, password: str 
             time.sleep(1.5)
 
         if not ready:
-            raise RuntimeError("Could not connect to iOS SSH over USB. Boot into iOS 16 and keep USB connected.")
+            raise RuntimeError("Could not connect to iOS SSH over USB. Boot into iOS 16/18 and keep USB connected.")
 
         yield host, port, password, ssh_opts(port)
     finally:

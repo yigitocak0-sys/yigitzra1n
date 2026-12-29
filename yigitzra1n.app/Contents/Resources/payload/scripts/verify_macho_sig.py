@@ -336,12 +336,25 @@ def main(argv: list[str] | None = None) -> int:
     group = ap.add_mutually_exclusive_group(required=True)
     group.add_argument("--signed", help="Signed Mach-O binary to verify")
     group.add_argument("--check", help="Alias for --signed")
+    group.add_argument("--dump-xml-ent", help="Extract raw XML entitlements plist from a thin 64-bit Mach-O")
     ap.add_argument("--orig", help="Original Mach-O binary to compare entitlements against")
-    ap.add_argument("--expect-id", required=True, help="Expected CodeDirectory identifier")
+    ap.add_argument("--expect-id", help="Expected CodeDirectory identifier")
     ap.add_argument("--require-ent", action="store_true", help="Fail if XML/DER entitlements are missing")
     ap.add_argument("--no-require-der", action="store_true", help="Allow XML-only entitlements when explicitly requested")
     ap.add_argument("--require-adhoc", action="store_true", help="Fail if CS_ADHOC flag is not set")
     args = ap.parse_args(argv)
+
+    if args.dump_xml_ent:
+        info = parse_macho_cs_info(Path(args.dump_xml_ent).read_bytes())
+        if info and info.get("ent_xml_raw"):
+            sys.stdout.buffer.write(info["ent_xml_raw"])
+            if not info["ent_xml_raw"].endswith(b"\n"):
+                sys.stdout.buffer.write(b"\n")
+            return 0
+        return 1
+
+    if not args.expect_id:
+        ap.error("--expect-id is required when verifying a binary")
 
     signed_p = Path(args.signed or args.check)
     orig_p = Path(args.orig) if args.orig else None

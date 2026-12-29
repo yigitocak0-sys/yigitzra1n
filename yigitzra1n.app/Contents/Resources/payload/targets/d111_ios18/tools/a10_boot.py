@@ -264,16 +264,24 @@ def _env():
         e["DYLD_LIBRARY_PATH"] = BIN
     return e
 
-def query_irecovery() -> dict[str, str]:
+def _query_irecovery_ex() -> tuple[dict[str, str], str]:
     try:
         r = subprocess.run([IRECOVERY, "-q"], capture_output=True, text=True, env=_env(), timeout=5.0)
-    except (subprocess.TimeoutExpired, OSError):
-        return {}
+    except subprocess.TimeoutExpired:
+        return {}, "timeout"
+    except OSError as exc:
+        return {}, f"oserror:{exc.errno}"
     info = {}
-    for line in (r.stdout + "\n" + r.stderr).splitlines():
+    for line in ((r.stdout or "") + "\n" + (r.stderr or "")).splitlines():
         if ":" in line:
             k, v = line.split(":", 1)
             info[k.strip().upper()] = v.strip()
+    if info:
+        return info, ""
+    return {}, f"rc={r.returncode}"
+
+def query_irecovery() -> dict[str, str]:
+    info, _ = _query_irecovery_ex()
     return info
 
 def fix_recovery_autoboot(do_reboot: bool = False) -> None:
@@ -725,13 +733,17 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                 print(f"  [1/5] Preparing A10 DFU boot chain (attempt {attempt}/3)...", flush=True)
                 r_s1 = _run_quiet([OPENRA1N, PONGO_BIN], timeout=45)
                 last_s1_rc = r_s1.returncode
+                s1_tail = " ".join((r_s1.stdout or "").split())[-140:]
                 time.sleep(4.5)
                 info = {}
-                s1_deadline = time.time() + 12.0
+                last_qerr = ""
+                s1_deadline = time.time() + (15.0 if a10_host.IS_LINUX else 12.0)
                 while time.time() < s1_deadline:
                     if is_pongo_connected() or _is_pongo_visible_sysfs():
                         break
-                    cur = query_irecovery()
+                    cur, qerr = _query_irecovery_ex()
+                    if qerr:
+                        last_qerr = qerr
                     cur_mode = cur.get("MODE", "")
                     cur_cpid = cur.get("CPID", "").lower()
                     if cur_mode == "Recovery":
@@ -747,7 +759,7 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                     print("  [2/5] Boot stage USB active.", flush=True)
                     break
                 last_s1 = _short_info(info)
-                _log_raw(f"post-stage1: {info}")
+                _log_raw(f"post-stage1: info={info} qerr={last_qerr!r} s1_rc={last_s1_rc} s1_tail={s1_tail!r}")
                 if info.get("MODE") == "Recovery":
                     attempt_reason = "post_stage1_recovery"
                     last_reason = attempt_reason
@@ -755,6 +767,12 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                     print("  [!] Device dropped to Recovery Mode — resetting auto-boot and waiting for DFU...", flush=True)
                     fix_recovery_autoboot()
                     time.sleep(1.5)
+                    continue
+                if not info:
+                    attempt_reason = f"post_stage1_no_usb:{last_qerr or 'empty'}"
+                    last_reason = attempt_reason
+                    attempt_reasons.append(attempt_reason)
+                    print(f"  [!] No DFU/PongoOS USB response after boot chain prep ({last_qerr or 'no device'}) — unplug/replug USB-A cable & re-enter DFU...", flush=True)
                     continue
                 if info.get("MODE") != "DFU" or info.get("CPID", "").lower() != "0x8010":
                     attempt_reason = f"post_stage1_bad_mode:{info.get('MODE', '?')}:{info.get('CPID', '?')}"
@@ -829,6 +847,12 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                             attempt_reason = "post_llb_recovery_bnch_mismatch"
                             print(f"  [!] Stale boot bundle detected: llb.img4 BNCH ({llb_bnch[:12]}...) != device Recovery NONC ({rec_nonc[:12]}...).", flush=True)
                             bdir = os.path.dirname(os.path.abspath(llb_img4))
+                            if len(rec_nonc) in (40, 64) and all(c in "0123456789abcdef" for c in rec_nonc):
+                                try:
+                                    with open(os.path.join(bdir, ".last_device_nonc"), "w", encoding="utf-8") as nf:
+                                        nf.write(rec_nonc + "\n")
+                                except OSError:
+                                    pass
                             for fn in ("llb.img4", "im4m", ".bundle_meta.json"):
                                 sp = os.path.join(bdir, fn)
                                 if os.path.isfile(sp):

@@ -1013,14 +1013,18 @@ patch_offline_macho() {
   fi
   local orig_copy="$MNT_R16/usr/local/share/backups/$bkp"
   cp -p "$target" "$orig_copy"
+  : > "$TMP_WORK/$bkp.ent.plist"
+  codesign -d --entitlements - --xml "$target" 2>/dev/null > "$TMP_WORK/$bkp.ent.plist" || true
+  if [[ ! -s "$TMP_WORK/$bkp.ent.plist" ]] || ! grep -q "<plist" "$TMP_WORK/$bkp.ent.plist"; then
+    "$VENV_PY" "$ROOT_DIR/scripts/verify_macho_sig.py" --dump-xml-ent "$orig_copy" > "$TMP_WORK/$bkp.ent.plist" 2>/dev/null || true
+  fi
   if [[ "$req_ent_flag" == "--require-ent" ]]; then
-    codesign -d --entitlements - --xml "$target" > "$TMP_WORK/$bkp.ent.plist"
     if [[ ! -s "$TMP_WORK/$bkp.ent.plist" ]] || ! grep -q "<plist" "$TMP_WORK/$bkp.ent.plist"; then
       echo "[-] ERROR: Failed extracting required XML entitlements from $target" >&2
+      telemetry_mark_reported
+      telemetry_send "install_fail" "${TELEMETRY_CMD:-prepare}" "${TELEMETRY_STEP:-PREPARE_7_ROOTFS}" "06_build_rootfs.sh" "$LINENO" 1 "extract_entitlements_failed" "${bkp}: missing XML entitlements"
       exit 1
     fi
-  else
-    codesign -d --entitlements - --xml "$target" 2>/dev/null > "$TMP_WORK/$bkp.ent.plist" || true
   fi
   if [[ "$weak_flag" == "--weak" ]]; then
     "$VENV_PY" "$ROOT_DIR/scripts/inject_dylib.py" --weak "$target" "$dylib" "$TMP_WORK/$bkp.patched"
@@ -1028,14 +1032,24 @@ patch_offline_macho() {
     "$VENV_PY" "$ROOT_DIR/scripts/inject_dylib.py" "$target" "$dylib" "$TMP_WORK/$bkp.patched"
   fi
   if [[ -s "$TMP_WORK/$bkp.ent.plist" ]]; then
-    codesign -f -s - --pagesize 4096 -i "$bid" --entitlements "$TMP_WORK/$bkp.ent.plist" "$TMP_WORK/$bkp.patched"
+    codesign -f -s - --pagesize 4096 -i "$bid" --entitlements "$TMP_WORK/$bkp.ent.plist" --generate-entitlement-der "$TMP_WORK/$bkp.patched"
   else
     codesign -f -s - --pagesize 4096 -i "$bid" "$TMP_WORK/$bkp.patched"
   fi
+  local verr=""
+  local vrc=0
   if [[ "$req_ent_flag" == "--require-ent" ]]; then
-    "$VENV_PY" "$ROOT_DIR/scripts/verify_macho_sig.py" --orig "$orig_copy" --signed "$TMP_WORK/$bkp.patched" --expect-id "$bid" --require-adhoc --require-ent
+    verr="$("$VENV_PY" "$ROOT_DIR/scripts/verify_macho_sig.py" --orig "$orig_copy" --signed "$TMP_WORK/$bkp.patched" --expect-id "$bid" --require-adhoc --require-ent 2>&1)" || vrc=$?
   else
-    "$VENV_PY" "$ROOT_DIR/scripts/verify_macho_sig.py" --orig "$orig_copy" --signed "$TMP_WORK/$bkp.patched" --expect-id "$bid" --require-adhoc
+    verr="$("$VENV_PY" "$ROOT_DIR/scripts/verify_macho_sig.py" --orig "$orig_copy" --signed "$TMP_WORK/$bkp.patched" --expect-id "$bid" --require-adhoc 2>&1)" || vrc=$?
+  fi
+  if [[ -n "$verr" ]]; then
+    echo "$verr"
+  fi
+  if [[ "$vrc" -ne 0 ]]; then
+    telemetry_mark_reported
+    telemetry_send "install_fail" "${TELEMETRY_CMD:-prepare}" "${TELEMETRY_STEP:-PREPARE_7_ROOTFS}" "06_build_rootfs.sh" "$LINENO" "$vrc" "verify_macho_sig_failed" "${bkp}: ${verr}"
+    exit "$vrc"
   fi
   rm -f "$target"
   mv "$TMP_WORK/$bkp.patched" "$target"
@@ -1071,7 +1085,7 @@ if [[ -f "$MNT_R16/Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio" 
     "$VENV_PY" "$ROOT_DIR/scripts/patch_virtualaudio_vspd.py" "$TMP_WORK/VirtualAudio.patched"
   fi
   if [[ -s "$TMP_WORK/VirtualAudio.ent.plist" ]]; then
-    codesign -f -s - --pagesize 4096 -i "com.apple.audio.CoreAudio.VirtualAudio" --entitlements "$TMP_WORK/VirtualAudio.ent.plist" "$TMP_WORK/VirtualAudio.patched"
+    codesign -f -s - --pagesize 4096 -i "com.apple.audio.CoreAudio.VirtualAudio" --entitlements "$TMP_WORK/VirtualAudio.ent.plist" --generate-entitlement-der "$TMP_WORK/VirtualAudio.patched"
   else
     codesign -f -s - --pagesize 4096 -i "com.apple.audio.CoreAudio.VirtualAudio" "$TMP_WORK/VirtualAudio.patched"
   fi
@@ -1090,7 +1104,7 @@ if [[ -f "$MNT_R16/usr/libexec/backboardd" ]]; then
   codesign -d --entitlements - --xml "$MNT_R16/usr/libexec/backboardd" > "$TMP_WORK/backboardd.ent.plist" 2>/dev/null || true
   "$VENV_PY" "$ROOT_DIR/scripts/patch_backboardd.py" "$MNT_R16/usr/libexec/backboardd" "$TMP_WORK/backboardd.patched"
   if [[ -s "$TMP_WORK/backboardd.ent.plist" ]]; then
-    codesign -f -s - -i "com.apple.backboardd" --entitlements "$TMP_WORK/backboardd.ent.plist" "$TMP_WORK/backboardd.patched"
+    codesign -f -s - -i "com.apple.backboardd" --entitlements "$TMP_WORK/backboardd.ent.plist" --generate-entitlement-der "$TMP_WORK/backboardd.patched"
   else
     codesign -f -s - -i "com.apple.backboardd" "$TMP_WORK/backboardd.patched"
   fi
@@ -1133,7 +1147,7 @@ if [[ "$TARGET_MODEL" == "n66" ]]; then
     cp -p "$CLM_BIN" "$TMP_WORK/CoreLocationMigrator.patched"
     "$VENV_PY" "$ROOT_DIR/scripts/patch_clmigrator_n66.py" "$TMP_WORK/CoreLocationMigrator.patched"
     if [[ -s "$TMP_WORK/CoreLocationMigrator.ent.plist" ]]; then
-      codesign -f -s - --pagesize 4096 -i "com.apple.locationd.migrator" --entitlements "$TMP_WORK/CoreLocationMigrator.ent.plist" "$TMP_WORK/CoreLocationMigrator.patched"
+      codesign -f -s - --pagesize 4096 -i "com.apple.locationd.migrator" --entitlements "$TMP_WORK/CoreLocationMigrator.ent.plist" --generate-entitlement-der "$TMP_WORK/CoreLocationMigrator.patched"
     else
       codesign -f -s - --pagesize 4096 -i "com.apple.locationd.migrator" "$TMP_WORK/CoreLocationMigrator.patched"
     fi

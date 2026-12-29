@@ -7,6 +7,7 @@
 #include <fts.h>
 #include <limits.h>
 #include <mach/mach.h>
+#include <mach/task_policy.h>
 #include <mach-o/fat.h>
 #include <mach-o/loader.h>
 #include <objc/message.h>
@@ -202,10 +203,22 @@ static int send_str_vec(int sock, char *const vec[], uint32_t count) {
 
 static void ensure_interactive_priority(void) {
     (void)setpriority(PRIO_DARWIN_PROCESS, 0, 0);
+    (void)setpriority(PRIO_DARWIN_THREAD, 0, 0);
     (void)setpriority(PRIO_PROCESS, 0, 0);
 #if defined(IOPOL_TYPE_DISK) && defined(IOPOL_SCOPE_PROCESS) && defined(IOPOL_IMPORTANT)
     (void)setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS, IOPOL_IMPORTANT);
 #endif
+    task_category_policy_data_t cat;
+    cat.role = TASK_FOREGROUND_APPLICATION;
+    (void)task_policy_set(mach_task_self(), TASK_CATEGORY_POLICY, (task_policy_t)&cat, TASK_CATEGORY_POLICY_COUNT);
+    struct task_qos_policy qos;
+    qos.task_latency_qos_tier = LATENCY_QOS_TIER_0;
+    qos.task_throughput_qos_tier = THROUGHPUT_QOS_TIER_0;
+    (void)task_policy_set(mach_task_self(), TASK_BASE_QOS_POLICY, (task_policy_t)&qos, TASK_QOS_POLICY_COUNT);
+    (void)task_policy_set(mach_task_self(), TASK_OVERRIDE_QOS_POLICY, (task_policy_t)&qos, TASK_QOS_POLICY_COUNT);
+    integer_t sup[16];
+    memset(sup, 0, sizeof(sup));
+    (void)task_policy_set(mach_task_self(), TASK_SUPPRESSION_POLICY, (task_policy_t)sup, 16);
     (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
 }
 
@@ -429,28 +442,54 @@ static NSMutableDictionary *read_plist_dict(NSString *path) {
     return nil;
 }
 
-static BOOL write_data_atomic_fsync(NSData *data, NSString *path, uid_t uid, gid_t gid, mode_t mode) {
+static BOOL write_data_atomic_fsync_err(NSData *data, NSString *path, uid_t uid, gid_t gid, mode_t mode, NSString **errOut) {
     NSString *dir = [path stringByDeletingLastPathComponent];
-    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSError *dirErr = nil;
+    if (![[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:&dirErr]) {
+        if (errOut) *errOut = [NSString stringWithFormat:@"mkdir failed (%@)", dirErr.localizedDescription ?: @"unknown"];
+        return NO;
+    }
     NSString *tmp = [NSString stringWithFormat:@"%@.ygtmp.%d", path, (int)getpid()];
     int fd = open(tmp.UTF8String, O_WRONLY | O_CREAT | O_TRUNC, mode);
-    if (fd < 0) return NO;
-    BOOL ok = (write_all(fd, data.bytes, data.length) == 0);
-    if (ok) {
-        fsync(fd);
-        fchmod(fd, mode);
-        fchown(fd, uid, gid);
+    if (fd < 0) {
+        int e = errno;
+        if (errOut) *errOut = [NSString stringWithFormat:@"open failed (euid=%u, errno=%d: %s)", (unsigned)geteuid(), e, strerror(e)];
+        return NO;
     }
-    close(fd);
+    BOOL ok = (write_all(fd, data.bytes, data.length) == 0);
+    int werr = ok ? 0 : errno;
+    if (ok && fsync(fd) != 0) {
+        ok = NO;
+        werr = errno;
+    }
+    if (ok && fchmod(fd, mode) != 0) {
+        ok = NO;
+        werr = errno;
+    }
+    if (ok && fchown(fd, uid, gid) != 0) {
+        ok = NO;
+        werr = errno;
+    }
+    if (close(fd) != 0 && ok) {
+        ok = NO;
+        werr = errno;
+    }
     if (!ok) {
         unlink(tmp.UTF8String);
+        if (errOut) *errOut = [NSString stringWithFormat:@"write/sync failed (euid=%u, errno=%d: %s)", (unsigned)geteuid(), werr, strerror(werr)];
         return NO;
     }
     if (rename(tmp.UTF8String, path.UTF8String) != 0) {
+        int e = errno;
         unlink(tmp.UTF8String);
+        if (errOut) *errOut = [NSString stringWithFormat:@"rename failed (euid=%u, errno=%d: %s)", (unsigned)geteuid(), e, strerror(e)];
         return NO;
     }
     return YES;
+}
+
+static BOOL write_data_atomic_fsync(NSData *data, NSString *path, uid_t uid, gid_t gid, mode_t mode) {
+    return write_data_atomic_fsync_err(data, path, uid, gid, mode, NULL);
 }
 
 static BOOL write_plist_atomic(NSDictionary *dict, NSString *path, uid_t uid, gid_t gid, mode_t mode) {
@@ -460,15 +499,48 @@ static BOOL write_plist_atomic(NSDictionary *dict, NSString *path, uid_t uid, gi
     return write_data_atomic_fsync(data, path, uid, gid, mode);
 }
 
-static BOOL ensure_mg_backup(void) {
+static BOOL ensure_mg_backup(NSString **errOut) {
     NSFileManager *fm = [NSFileManager defaultManager];
-    if ([fm fileExistsAtPath:@MG_BACKUP_PATH]) return YES;
-    if (![fm fileExistsAtPath:@MG_PLIST_PATH]) return NO;
-    NSData *orig = [NSData dataWithContentsOfFile:@MG_PLIST_PATH];
-    if (!orig || orig.length < 100) return NO;
-    if (![orig writeToFile:@MG_BACKUP_PATH options:NSDataWritingAtomic error:nil]) return NO;
-    chmod(MG_BACKUP_PATH, 0644);
-    chown(MG_BACKUP_PATH, 0, 0);
+    if ([fm fileExistsAtPath:@MG_BACKUP_PATH]) {
+        NSDictionary *existing = read_plist_dict(@MG_BACKUP_PATH);
+        if (existing && [existing[@"CacheExtra"] isKindOfClass:[NSDictionary class]]) {
+            return YES;
+        }
+        if (errOut) {
+            *errOut = [NSString stringWithFormat:@"Existing MobileGestalt backup is unreadable or corrupt (euid=%u)", (unsigned)geteuid()];
+        }
+        return NO;
+    }
+    if (access(MG_PLIST_PATH, R_OK) != 0) {
+        int e = errno;
+        if (errOut) {
+            *errOut = [NSString stringWithFormat:@"MobileGestalt.plist not accessible (euid=%u, errno=%d: %s)", (unsigned)geteuid(), e, strerror(e)];
+        }
+        return NO;
+    }
+    NSError *readErr = nil;
+    NSData *orig = [NSData dataWithContentsOfFile:@MG_PLIST_PATH options:0 error:&readErr];
+    if (!orig || orig.length < 100) {
+        if (errOut) {
+            *errOut = [NSString stringWithFormat:@"Cannot read MobileGestalt.plist (euid=%u, %@)", (unsigned)geteuid(), readErr.localizedDescription ?: @"empty"];
+        }
+        return NO;
+    }
+    NSError *parseErr = nil;
+    id parsed = [NSPropertyListSerialization propertyListWithData:orig options:NSPropertyListImmutable format:NULL error:&parseErr];
+    if (![parsed isKindOfClass:[NSDictionary class]] || ![((NSDictionary *)parsed)[@"CacheExtra"] isKindOfClass:[NSDictionary class]]) {
+        if (errOut) {
+            *errOut = [NSString stringWithFormat:@"MobileGestalt.plist is not a valid plist dictionary (%@)", parseErr.localizedDescription ?: @"missing CacheExtra"];
+        }
+        return NO;
+    }
+    NSString *writeDetail = nil;
+    if (!write_data_atomic_fsync_err(orig, @MG_BACKUP_PATH, 0, 0, 0644, &writeDetail)) {
+        if (errOut) {
+            *errOut = [NSString stringWithFormat:@"Failed to create MobileGestalt backup (%@)", writeDetail ?: @"write error"];
+        }
+        return NO;
+    }
     return YES;
 }
 
@@ -793,7 +865,7 @@ static NSDictionary *read_posterboard_status(void) {
     NSMutableArray *descs = [NSMutableArray array];
     NSMutableSet<NSString *> *ygIds = [NSMutableSet set];
 
-    NSArray<NSString *> *sysItems = [[fm contentsOfDirectoryAtPath:@WP_COLLECTIONS_DIR error:nil] sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
+    NSArray<NSString *> *sysItems = [[fm contentsOfDirectoryAtPath:@WP_COLLECTIONS_DIR error:nil] sortedArrayUsingSelector:@selector(compare:)];
     for (NSString *it in sysItems) {
         if (![it hasPrefix:@"yg_"] || ![it hasSuffix:@".wallpaperCollection"]) continue;
         NSString *full = [@WP_COLLECTIONS_DIR stringByAppendingPathComponent:it];
@@ -1154,7 +1226,13 @@ static NSDictionary *read_installed_patches(void) {
             a10Out[@"a10_sb_tweak"] = @"installed";
         }
         if (!a10Out[@"a10_gmr_launcher"] && access("/usr/local/libexec/ios16_sshd_launcher", F_OK) == 0) {
-            a10Out[@"a10_gmr_launcher"] = @"installed";
+            if (file_contains_ascii(@"/usr/local/libexec/ios16_sshd_launcher", "yigitzra1n_gmr_daemon_v7_7_cleanenv")) {
+                a10Out[@"a10_gmr_launcher"] = @"1.1.5";
+            } else if (file_contains_ascii(@"/usr/local/libexec/ios16_sshd_launcher", "yigitzra1n_gmr_daemon_v7_6_interactive")) {
+                a10Out[@"a10_gmr_launcher"] = @"1.1.4";
+            } else {
+                a10Out[@"a10_gmr_launcher"] = @"1.1.3";
+            }
         }
         if (!a10Out[@"a10_sileo_fix"] && access("/var/jb/etc/pwd.db", R_OK) == 0 && access("/var/jb/etc/spwd.db", R_OK) == 0) {
             a10Out[@"a10_sileo_fix"] = @"installed";
@@ -1455,7 +1533,21 @@ static BOOL sync_embedded_sb_dylib_if_needed(NSString *appDir) {
     NSString *srcSha = sha256_file_hex(src);
     if (!srcSha.length) return NO;
     NSString *dstSha = [fm fileExistsAtPath:dst] ? sha256_file_hex(dst) : nil;
-    if (dstSha && [dstSha isEqualToString:srcSha]) return NO;
+    if (dstSha && [dstSha isEqualToString:srcSha]) {
+        NSDictionary *info = read_plist_dict([baseDir stringByAppendingPathComponent:@"Info.plist"]);
+        NSString *appVer = [info[@"CFBundleShortVersionString"] isKindOfClass:[NSString class]]
+            ? info[@"CFBundleShortVersionString"]
+            : @"";
+        if (appVer.length > 0) {
+            NSString *patchId = is_a10_ios18_host() ? @"a10_sb_tweak" : @"sb_tweak";
+            NSDictionary *cur = read_installed_patches();
+            NSString *curVer = [cur[patchId] isKindOfClass:[NSString class]] ? cur[patchId] : @"";
+            if (![curVer isEqualToString:appVer]) {
+                save_installed_patches_updates(@{ patchId: appVer }, @{}, appVer);
+            }
+        }
+        return NO;
+    }
 
     ensure_rootfs_rw();
     NSString *tmp = [dst stringByAppendingString:@".ygnew"];
@@ -1482,8 +1574,9 @@ static BOOL sync_embedded_sb_dylib_if_needed(NSString *appDir) {
 }
 
 static BOOL apply_tweaks_dict(NSDictionary *cfg, BOOL saveState, NSString **errOut) {
-    if (!ensure_mg_backup()) {
-        if (errOut) *errOut = @"Failed to create MobileGestalt backup";
+    NSString *bakErr = nil;
+    if (!ensure_mg_backup(&bakErr)) {
+        if (errOut) *errOut = bakErr ?: @"Failed to create MobileGestalt backup";
         return NO;
     }
 
@@ -2045,7 +2138,7 @@ static void ensure_collections_plist_backup(void) {
 
 static void collect_wallpaper_bundles(NSString *dir, NSMutableArray<NSString *> *out) {
     NSFileManager *fm = [NSFileManager defaultManager];
-    NSArray<NSString *> *items = [[fm contentsOfDirectoryAtPath:dir error:nil] sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
+    NSArray<NSString *> *items = [[fm contentsOfDirectoryAtPath:dir error:nil] sortedArrayUsingSelector:@selector(compare:)];
     for (NSString *name in items) {
         if ([name hasPrefix:@"."] || [name isEqualToString:@"__MACOSX"]) continue;
         NSString *full = [dir stringByAppendingPathComponent:name];
@@ -2300,7 +2393,7 @@ static void merge_tree_mobile(NSString *srcDir, NSString *dstDir) {
 
 static void scan_tendies_dir(NSString *curDir, NSString *containerPath, BOOL allowUnsafe, NSMutableArray *installed, BOOL *sawUnsafe, BOOL *didContainer) {
     NSFileManager *fm = [NSFileManager defaultManager];
-    NSArray<NSString *> *items = [[fm contentsOfDirectoryAtPath:curDir error:nil] sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
+    NSArray<NSString *> *items = [[fm contentsOfDirectoryAtPath:curDir error:nil] sortedArrayUsingSelector:@selector(compare:)];
     for (NSString *name in items) {
         if ([name hasPrefix:@"."] || [name isEqualToString:@"__MACOSX"]) continue;
         NSString *full = [curDir stringByAppendingPathComponent:name];
@@ -2320,14 +2413,14 @@ static void scan_tendies_dir(NSString *curDir, NSString *containerPath, BOOL all
             NSString *prbBase = [full stringByAppendingPathComponent:@"Library/Application Support/PRBPosterExtensionDataStore"];
             BOOL prbIsDir = NO;
             if ([fm fileExistsAtPath:prbBase isDirectory:&prbIsDir] && prbIsDir) {
-                NSArray<NSString *> *verDirs = [[fm contentsOfDirectoryAtPath:prbBase error:nil] sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
+                NSArray<NSString *> *verDirs = [[fm contentsOfDirectoryAtPath:prbBase error:nil] sortedArrayUsingSelector:@selector(compare:)];
                 NSUInteger beforeCount = installed.count;
                 for (NSString *vdir in verDirs) {
                     if ([vdir hasPrefix:@"."]) continue;
                     NSString *extRoot = [[prbBase stringByAppendingPathComponent:vdir] stringByAppendingPathComponent:@"Extensions"];
                     BOOL extIsDir = NO;
                     if (![fm fileExistsAtPath:extRoot isDirectory:&extIsDir] || !extIsDir) continue;
-                    NSArray<NSString *> *exts = [[fm contentsOfDirectoryAtPath:extRoot error:nil] sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
+                    NSArray<NSString *> *exts = [[fm contentsOfDirectoryAtPath:extRoot error:nil] sortedArrayUsingSelector:@selector(compare:)];
                     for (NSString *ext in exts) {
                         if ([ext hasPrefix:@"."]) continue;
                         NSString *descDir = [[extRoot stringByAppendingPathComponent:ext] stringByAppendingPathComponent:@"descriptors"];
@@ -2336,7 +2429,7 @@ static void scan_tendies_dir(NSString *curDir, NSString *containerPath, BOOL all
                         NSString *dstBase = [containerPath stringByAppendingPathComponent:
                             [NSString stringWithFormat:@"Library/Application Support/PRBPosterExtensionDataStore/59/Extensions/%@/descriptors", ext]];
                         [fm createDirectoryAtPath:dstBase withIntermediateDirectories:YES attributes:nil error:nil];
-                        NSArray<NSString *> *subs = [[fm contentsOfDirectoryAtPath:descDir error:nil] sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
+                        NSArray<NSString *> *subs = [[fm contentsOfDirectoryAtPath:descDir error:nil] sortedArrayUsingSelector:@selector(compare:)];
                         for (NSString *sub in subs) {
                             if ([sub hasPrefix:@"."] || [sub isEqualToString:@"__MACOSX"]) continue;
                             NSString *subFull = [descDir stringByAppendingPathComponent:sub];
@@ -2369,7 +2462,7 @@ static void scan_tendies_dir(NSString *curDir, NSString *containerPath, BOOL all
                 [NSString stringWithFormat:@"Library/Application Support/PRBPosterExtensionDataStore/59/Extensions/%@/descriptors", ext]];
             [fm createDirectoryAtPath:dstBase withIntermediateDirectories:YES attributes:nil error:nil];
 
-            NSArray<NSString *> *subs = [[fm contentsOfDirectoryAtPath:full error:nil] sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
+            NSArray<NSString *> *subs = [[fm contentsOfDirectoryAtPath:full error:nil] sortedArrayUsingSelector:@selector(compare:)];
             BOOL ordered = ([low rangeOfString:@"ordered"].location != NSNotFound);
             NSInteger baseId = 10000 + (NSInteger)arc4random_uniform(80000);
             NSInteger idx = 0;

@@ -527,7 +527,14 @@ def resolve_xml_ids_in_dict(xml_raw: str, bid: str) -> bytes:
         return ne
 
     clean_d = clone_clean(target_d)
-    return ET.tostring(clean_d, encoding="utf-8")
+    raw_d = (
+        ET.tostring(clean_d, encoding="utf-8", short_empty_elements=True)
+        .replace(b" />", b"/>")
+        .replace(b"<dict/>", b"<dict></dict>")
+        .replace(b"<array/>", b"<array></array>")
+        .replace(b"<string/>", b"<string></string>")
+    )
+    return raw_d
 
 
 def update_dict_integer(dict_bytes: bytes, key: str, new_val: int) -> bytes:
@@ -777,6 +784,20 @@ def relink_qc_kernel(kc18_path: str, kc17_path: str, out_raw: str, out_im4p: str
     if n_k != 1:
         raise RuntimeError("Failed updating _PrelinkLinkKASLROffsets")
 
+    if re.search(rb"<[a-zA-Z0-9_-]+\s+/>", xml_bytes):
+        raise RuntimeError("Invalid space before '/>' in Qualcomm __PRELINK_INFO XML")
+    if re.search(rb"<(dict|array|string)\s*/>", xml_bytes):
+        raise RuntimeError("Invalid self-closing container tag in Qualcomm __PRELINK_INFO XML")
+    _seen_ids = set()
+    for _m in re.finditer(rb'(ID|IDREF)="(\d+)"', xml_bytes):
+        _k, _v = _m.group(1), _m.group(2)
+        if _k == b"ID":
+            if _v in _seen_ids:
+                raise RuntimeError(f"Duplicate XML ID {_v!r} in Qualcomm __PRELINK_INFO")
+            _seen_ids.add(_v)
+        elif _v not in _seen_ids:
+            raise RuntimeError(f"Dangling or forward XML IDREF {_v!r} in Qualcomm __PRELINK_INFO")
+
     new_pi_vm = extra1_vm + extra1_sz
     new_pi_foff = extra1_foff + extra1_sz
     new_pi_sz = align_up(len(xml_bytes) + 1, PAGE_SIZE)
@@ -793,7 +814,7 @@ def relink_qc_kernel(kc18_path: str, kc17_path: str, out_raw: str, out_im4p: str
     nsects_pi = struct.unpack_from("<I", out, pi_lc_off + 64)[0]
     if nsects_pi >= 1:
         sp = pi_lc_off + 72
-        struct.pack_into("<QQI", out, sp + 32, new_pi_vm, len(xml_bytes) + 1, new_pi_foff)
+        struct.pack_into("<QQI", out, sp + 32, new_pi_vm, new_pi_sz, new_pi_foff)
 
     new_lc = struct.pack(
         "<II16sQQQQIIII",
@@ -809,8 +830,8 @@ def relink_qc_kernel(kc18_path: str, kc17_path: str, out_raw: str, out_im4p: str
         0,
         0,
     )
-    if lc_end + 72 > segs18[0][3] and segs18[0][3] > 0:
-        pass
+    if not all(b == 0 for b in out[lc_end : lc_end + 72]):
+        raise RuntimeError("No header padding space for extra 1 LC_SEGMENT_64")
     out[lc_end : lc_end + 72] = new_lc
     struct.pack_into("<2I", out, 16, ncmds + 1, sizeofcmds + 72)
 

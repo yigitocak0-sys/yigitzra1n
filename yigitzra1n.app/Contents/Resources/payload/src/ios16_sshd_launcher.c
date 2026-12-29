@@ -23,6 +23,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <mach/mach.h>
+#include <mach/task_policy.h>
 #include "ygr_sudo_crypt.h"
 #include "ygr_sudo_proto.h"
 
@@ -48,17 +50,33 @@ extern char **environ;
 #define GMR_DUP_BASE  64
 #define GMR_DEFAULT_PATH "/var/jb/usr/local/sbin:/var/jb/usr/local/bin:/var/jb/usr/sbin:/var/jb/usr/bin:/var/jb/sbin:/var/jb/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-static const char GMR_DAEMON_MARKER[] __attribute__((used)) = "yigitzra1n_gmr_daemon_v7_6_interactive";
+static const char GMR_DAEMON_MARKER[] __attribute__((used)) = "yigitzra1n_gmr_daemon_v7_7_cleanenv";
 #define ELLEKIT_LOADED_MARKER "/var/run/yigitzra1n_ellekit.loaded"
 #define SAFE_MODE_MARKER      "/private/var/jb/.yigitzra1n_safe_mode"
 #define ELLEKIT_LOADER_BIN    "/var/jb/usr/libexec/ellekit/loader"
 
-static void gmr_ensure_interactive_priority(void) {
+static void gmr_ensure_interactive_priority_child(void) {
     (void)setpriority(PRIO_DARWIN_PROCESS, 0, 0);
+    (void)setpriority(PRIO_DARWIN_THREAD, 0, 0);
     (void)setpriority(PRIO_PROCESS, 0, 0);
 #if defined(IOPOL_TYPE_DISK) && defined(IOPOL_SCOPE_PROCESS) && defined(IOPOL_IMPORTANT)
     (void)setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS, IOPOL_IMPORTANT);
 #endif
+    task_category_policy_data_t cat;
+    cat.role = TASK_FOREGROUND_APPLICATION;
+    (void)task_policy_set(mach_task_self(), TASK_CATEGORY_POLICY, (task_policy_t)&cat, TASK_CATEGORY_POLICY_COUNT);
+    struct task_qos_policy qos;
+    qos.task_latency_qos_tier = LATENCY_QOS_TIER_0;
+    qos.task_throughput_qos_tier = THROUGHPUT_QOS_TIER_0;
+    (void)task_policy_set(mach_task_self(), TASK_BASE_QOS_POLICY, (task_policy_t)&qos, TASK_QOS_POLICY_COUNT);
+    (void)task_policy_set(mach_task_self(), TASK_OVERRIDE_QOS_POLICY, (task_policy_t)&qos, TASK_QOS_POLICY_COUNT);
+    integer_t sup[16];
+    memset(sup, 0, sizeof(sup));
+    (void)task_policy_set(mach_task_self(), TASK_SUPPRESSION_POLICY, (task_policy_t)sup, 16);
+}
+
+static void gmr_ensure_interactive_priority(void) {
+    gmr_ensure_interactive_priority_child();
     (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
 }
 
@@ -1011,9 +1029,18 @@ static void gmr_handle_client(int cfd) {
         close(cfd);
         setgid(0);
         setuid(0);
-        gmr_ensure_interactive_priority();
+        gmr_ensure_interactive_priority_child();
         environ = c_envp;
+        unsetenv("DYLD_INSERT_LIBRARIES");
+        unsetenv("XPC_SERVICE_NAME");
+        unsetenv("XPC_FLAGS");
+        unsetenv("CFFIXED_USER_HOME");
+        unsetenv("CFUserTextEncoding");
         setenv("HOME", "/var/root", 1);
+        setenv("USER", "root", 1);
+        setenv("LOGNAME", "root", 1);
+        setenv("LANG", "C", 1);
+        setenv("LC_ALL", "C", 1);
         const char *cur_path = getenv("PATH");
         if (!cur_path || !strstr(cur_path, "/var/jb/usr/bin")) {
             setenv("PATH", GMR_DEFAULT_PATH, 1);

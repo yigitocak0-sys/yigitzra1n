@@ -544,10 +544,54 @@ def ensure_a10_boot_tools(deps_dir: str) -> None:
         _curl_download(url, os.path.join(tools, rel), executable=is_exec)
     ensure_ipsw_cli(bin_dir)
 
-def fetch_im4m_tss(bm15_path: str, ecid_hex: str, out_im4m: str, board: str = "d111ap") -> None:
+def _normalize_apnonce_hex(apnonce_hex: str | None) -> str | None:
+    if not apnonce_hex:
+        return None
+    clean = apnonce_hex.strip().lower()
+    if clean.startswith("0x"):
+        clean = clean[2:]
+    if len(clean) in (40, 64) and all(c in "0123456789abcdef" for c in clean):
+        return clean
+    return None
+
+def _read_live_or_cached_nonc(boot_dir: str) -> str | None:
+    cache_p = os.path.join(boot_dir, ".last_device_nonc")
+    cached = None
+    if os.path.isfile(cache_p):
+        try:
+            with open(cache_p, "r", encoding="utf-8") as cf:
+                cached = _normalize_apnonce_hex(cf.read())
+        except OSError:
+            cached = None
+        try:
+            os.remove(cache_p)
+        except OSError:
+            pass
+    if cached:
+        return cached
+    irec = find_host_bin("irecovery")
+    if not irec:
+        return None
+    try:
+        r = subprocess.run([irec, "-q"], capture_output=True, text=True, env=a10_host.tool_env(), timeout=5.0)
+    except Exception:
+        return None
+    for ln in ((r.stdout or "") + "\n" + (r.stderr or "")).splitlines():
+        if ":" in ln:
+            k, v = ln.split(":", 1)
+            if k.strip().upper() == "NONC":
+                norm = _normalize_apnonce_hex(v)
+                if norm:
+                    return norm
+    return None
+
+def fetch_im4m_tss(bm15_path: str, ecid_hex: str, out_im4m: str, board: str = "d111ap", apnonce_hex: str | None = None) -> None:
     if os.path.isfile(out_im4m) and os.path.getsize(out_im4m) > 1000:
         return
-    print(f"[*] Fetching Apple-signed 15.8.8 IM4M ticket via TSS (ECID={ecid_hex}, board={board})...", flush=True)
+    norm_nonc = _normalize_apnonce_hex(apnonce_hex)
+    ap_nonce = bytes.fromhex(norm_nonc) if norm_nonc else hashlib.sha384(b"\x11" * 8).digest()[:32]
+    nonc_lbl = f"device NONC {norm_nonc[:12]}..." if norm_nonc else "default generator"
+    print(f"[*] Fetching Apple-signed 15.8.8 IM4M ticket via TSS (ECID={ecid_hex}, board={board}, {nonc_lbl})...", flush=True)
     bm = plistlib.load(open(bm15_path, "rb"))
     bi = next(
         b for b in bm["BuildIdentities"]
@@ -562,7 +606,7 @@ def fetch_im4m_tss(bm15_path: str, ecid_hex: str, out_im4m: str, board: str = "d
         "ApBoardID": int(bi["ApBoardID"], 16),
         "ApChipID": int(bi["ApChipID"], 16),
         "ApECID": int(ecid_hex, 16),
-        "ApNonce": hashlib.sha384(b"\x11" * 8).digest()[:32],
+        "ApNonce": ap_nonce,
         "ApProductionMode": True,
         "ApSecurityDomain": int(bi["ApSecurityDomain"], 16),
         "ApSecurityMode": True,
@@ -766,10 +810,19 @@ def _verify_boot_bundle(boot_dir: str, built_dir: str, bm: dict[str, str], img4:
 
     return True, "ok"
 
-def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str = "d111ap", force_rebuild: bool = False, preserve_im4m: bool = False) -> None:
+def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str = "d111ap", force_rebuild: bool = False, preserve_im4m: bool = False, apnonce_hex: str | None = None) -> None:
     bm = board_meta(board)
     _clear_broken_symlink(boot_dir)
-    os.makedirs(boot_dir, exist_ok=True)
+    try:
+        os.makedirs(boot_dir, exist_ok=True)
+        if not os.access(os.path.dirname(os.path.abspath(boot_dir)), os.W_OK):
+            raise PermissionError(f"Not writable: {os.path.dirname(os.path.abspath(boot_dir))}")
+    except PermissionError as exc:
+        base_parent = os.path.dirname(os.path.abspath(boot_dir))
+        raise SystemExit(
+            f"[!] Permission denied writing A10 boot directory ({exc}). "
+            f"Run 'sudo chown -R $(id -u):$(id -g) \"{base_parent}\"' and retry."
+        )
     img4 = find_host_bin("img4")
     if not img4:
         raise SystemExit("[!] img4 tool not found in tools/host_bin")
@@ -802,9 +855,10 @@ def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str =
         if os.path.isfile(os.path.join(boot_dir, "llb.img4")) or os.path.isfile(os.path.join(boot_dir, "preboot.tar")):
             print(f"[*] Rebuilding boot bundle for {bm['board_upper']} ({reason})...", flush=True)
 
+    norm_nonc = _normalize_apnonce_hex(apnonce_hex)
     im4m_existing = os.path.join(boot_dir, "im4m")
     reuse_im4m = False
-    im4m_source = "tss"
+    im4m_source = "tss_device_nonc" if norm_nonc else "tss"
     meta_path = os.path.join(boot_dir, ".bundle_meta.json")
     prev_meta = {}
     if os.path.isfile(meta_path):
@@ -836,7 +890,7 @@ def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str =
             bm15_path = os.path.join(raw, bm["manifest"])
             if not os.path.isfile(bm15_path):
                 raise SystemExit(f"[!] Missing prepared iOS 15.8.8 manifest ({bm15_path}). Run 'prepare' first.")
-            fetch_im4m_tss(bm15_path, ecid, stage_im4m, board=board)
+            fetch_im4m_tss(bm15_path, ecid, stage_im4m, board=board, apnonce_hex=norm_nonc)
 
         stage_llb = os.path.join(stage_dir, "llb.img4")
         _run_checked_capture([img4, "-i", os.path.join(built, bm["llb_out"]), "-o", stage_llb, "-M", stage_im4m, "-A", "-T", "ibss"], env=img4_env)
@@ -877,6 +931,7 @@ def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str =
             "board": board,
             "im4m_board": board,
             "im4m_source": im4m_source,
+            "im4m_apnonce": norm_nonc or prev_meta.get("im4m_apnonce", ""),
             "llb_sha256": _sha256_file(os.path.join(built, bm["llb_out"])),
             "dt_sha256": _sha256_file(os.path.join(built, bm["dt_out"])),
             "kc_sha256": _sha256_file(os.path.join(built, bm["kc_im4p"])),
@@ -1007,7 +1062,13 @@ def cmd_prepare(ecid: str, force_overlay: bool = False, board: str = "d111ap") -
         if os.path.islink(app_out):
             os.unlink(app_out)
         elif os.path.isdir(app_out):
-            shutil.rmtree(app_out)
+            try:
+                shutil.rmtree(app_out)
+            except PermissionError as exc:
+                raise SystemExit(
+                    f"[!] Permission denied removing {app_out} ({exc}). "
+                    f"Run 'sudo chown -R $(id -u):$(id -g) \"{os.path.dirname(app_out)}\"' and retry."
+                )
         os.makedirs(os.path.dirname(app_out), exist_ok=True)
         with zipfile.ZipFile(prebuilt_zip, "r") as zf:
             zf.extractall(os.path.dirname(app_out))
@@ -1208,10 +1269,22 @@ def _run_a10_boot_with_stale_recovery(cmd: list[str], env: dict[str, str], deps_
     if rc == 0:
         return
     if rc == 44:
-        print("[*] Stale LLB bundle detected — regenerating fresh LLB bundle via TSS and retrying boot...", flush=True)
-        ensure_a10_boot_bundle(deps_dir, boot_dir, ecid, board=board, force_rebuild=True, preserve_im4m=False)
-        subprocess.check_call(cmd, env=env)
-        return
+        dev_nonc = _read_live_or_cached_nonc(boot_dir)
+        if dev_nonc:
+            print(f"[*] Stale LLB bundle detected — regenerating fresh LLB bundle via TSS for device NONC ({dev_nonc[:12]}...) and retrying boot...", flush=True)
+        else:
+            print("[*] Stale LLB bundle detected — regenerating fresh LLB bundle via TSS and retrying boot...", flush=True)
+        ensure_a10_boot_bundle(deps_dir, boot_dir, ecid, board=board, force_rebuild=True, preserve_im4m=False, apnonce_hex=dev_nonc)
+        rc2 = subprocess.call(cmd, env=env)
+        if rc2 == 0:
+            return
+        if rc2 == 44:
+            raise RuntimeError(
+                f"Persistent A10 LLB nonce mismatch (rc=44) even after automatic TSS regeneration "
+                f"(board={board}, device_nonc={(dev_nonc[:12] + '...') if dev_nonc else 'unavailable'}). "
+                f"Boot into stock iOS 15.8.8 once or re-enter clean DFU from Recovery, then retry."
+            )
+        raise subprocess.CalledProcessError(rc2, cmd)
     raise subprocess.CalledProcessError(rc, cmd)
 
 

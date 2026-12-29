@@ -44,7 +44,7 @@ sign_ios_bin() {
   local ident="${3:-$(basename "$target")}"
   if [[ "$HOST_OS" == "Darwin" ]]; then
     if [[ -n "$ent" ]]; then
-      codesign -f -s - --entitlements "$ent" "$target"
+      codesign -f -s - --entitlements "$ent" --generate-entitlement-der "$target"
     else
       codesign -f -s - "$target"
     fi

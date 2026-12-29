@@ -641,6 +641,114 @@ class TestA10Stage1DirectPongo(unittest.TestCase):
         self.assertIn(("cmd", "bootx", False), events)
 
 
+class TestV607Fixes(unittest.TestCase):
+    def test_qc_xml_normalization_strips_space_self_closing_tags(self):
+        import importlib.util
+
+        mod_path = ROOT / "targets/d111_ios18/tools/relink_qc_baseband_a10.py"
+        spec = importlib.util.spec_from_file_location("relink_qc_test_mod", str(mod_path))
+        rqc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rqc)
+
+        sample_xml = (
+            "<dict><key>_PrelinkInfoDictionary</key><array>"
+            "<dict><key>CFBundleIdentifier</key><string>com.apple.test.qc</string>"
+            "<key>Flag</key><true/><key>EmptyDict</key><dict></dict>"
+            "<key>EmptyArr</key><array></array><key>EmptyStr</key><string></string>"
+            "<key>RefSource</key><string ID=\"1\">hello</string>"
+            "<key>RefUse</key><string IDREF=\"1\"/></dict>"
+            "</array></dict>"
+        )
+        out = rqc.resolve_xml_ids_in_dict(sample_xml, "com.apple.test.qc")
+        self.assertNotIn(b" />", out)
+        self.assertNotIn(b"<dict/>", out)
+        self.assertNotIn(b"<array/>", out)
+        self.assertNotIn(b"<string/>", out)
+        self.assertIn(b"<true/>", out)
+        self.assertIn(b"<dict></dict>", out)
+        self.assertIn(b"<array></array>", out)
+        self.assertIn(b"<string></string>", out)
+        self.assertIn(b"<string>hello</string>", out)
+
+    def test_a10_stale_recovery_retry_sequences_and_device_nonc(self):
+        import importlib.util
+        from unittest import mock
+
+        mod_path = ROOT / "targets/d111_ios18/tools/a10_pipeline.py"
+        spec = importlib.util.spec_from_file_location("a10_pipe_test_mod", str(mod_path))
+        pipe = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pipe)
+
+        self.assertEqual(pipe._normalize_apnonce_hex("0x" + "AB" * 32), "ab" * 32)
+        self.assertIsNone(pipe._normalize_apnonce_hex("short"))
+
+        with tempfile.TemporaryDirectory() as td:
+            # Case [0]: 1 call, no rebuild
+            with (
+                mock.patch.object(pipe.subprocess, "call", return_value=0) as m_call,
+                mock.patch.object(pipe, "ensure_a10_boot_bundle") as m_ens,
+            ):
+                pipe._run_a10_boot_with_stale_recovery(["a10_boot"], {}, td, td, "1234", "d101ap")
+                self.assertEqual(m_call.call_count, 1)
+                self.assertEqual(m_ens.call_count, 0)
+
+            # Case [44, 0]: 2 calls, passes cached device NONC to ensure_a10_boot_bundle
+            dev_nonc = "a1" * 32
+            (Path(td) / ".last_device_nonc").write_text(dev_nonc + "\n", encoding="utf-8")
+            with (
+                mock.patch.object(pipe.subprocess, "call", side_effect=[44, 0]) as m_call,
+                mock.patch.object(pipe, "ensure_a10_boot_bundle") as m_ens,
+            ):
+                pipe._run_a10_boot_with_stale_recovery(["a10_boot"], {}, td, td, "1234", "d101ap")
+                self.assertEqual(m_call.call_count, 2)
+                self.assertEqual(m_ens.call_count, 1)
+                self.assertEqual(m_ens.call_args.kwargs.get("apnonce_hex"), dev_nonc)
+                self.assertFalse((Path(td) / ".last_device_nonc").exists())
+
+            # Case [44, 44]: bounded at 2 calls, raises RuntimeError
+            with (
+                mock.patch.object(pipe.subprocess, "call", side_effect=[44, 44]) as m_call,
+                mock.patch.object(pipe, "ensure_a10_boot_bundle") as m_ens,
+                mock.patch.object(pipe, "_read_live_or_cached_nonc", return_value=dev_nonc),
+            ):
+                with self.assertRaises(RuntimeError):
+                    pipe._run_a10_boot_with_stale_recovery(["a10_boot"], {}, td, td, "1234", "d101ap")
+                self.assertEqual(m_call.call_count, 2)
+                self.assertEqual(m_ens.call_count, 1)
+
+            # Case [1]: 1 call, raises CalledProcessError
+            with (
+                mock.patch.object(pipe.subprocess, "call", return_value=1) as m_call,
+                mock.patch.object(pipe, "ensure_a10_boot_bundle") as m_ens,
+            ):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    pipe._run_a10_boot_with_stale_recovery(["a10_boot"], {}, td, td, "1234", "d101ap")
+                self.assertEqual(m_call.call_count, 1)
+                self.assertEqual(m_ens.call_count, 0)
+
+    def test_rootfs_codesign_der_and_verifier_dump_xml(self):
+        rootfs_src = (ROOT / "scripts/06_build_rootfs.sh").read_text(encoding="utf-8")
+        self.assertIn("--generate-entitlement-der", rootfs_src)
+        self.assertIn("--dump-xml-ent", rootfs_src)
+        self.assertIn("verify_macho_sig_failed", rootfs_src)
+        build_all_src = (ROOT / "scripts/build_all.sh").read_text(encoding="utf-8")
+        self.assertIn("--generate-entitlement-der", build_all_src)
+
+    def test_a10_boot_query_irecovery_ex_distinguishes_timeout(self):
+        import importlib.util
+        from unittest import mock
+
+        mod_path = ROOT / "targets/d111_ios18/tools/a10_boot.py"
+        spec = importlib.util.spec_from_file_location("a10_boot_qex_mod", str(mod_path))
+        a10_boot = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(a10_boot)
+
+        with mock.patch.object(a10_boot.subprocess, "run", side_effect=subprocess.TimeoutExpired(["irecovery"], 5.0)):
+            info, err = a10_boot._query_irecovery_ex()
+            self.assertEqual(info, {})
+            self.assertEqual(err, "timeout")
+
+
 class TestSyntaxChecks(unittest.TestCase):
     def test_all_python_scripts_compile(self):
         py_files = sorted(

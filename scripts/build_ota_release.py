@@ -1158,7 +1158,7 @@ def main() -> None:
             ),
             {
                 "id": "a10_gmr_launcher",
-                "version": "1.1.4",
+                "version": "1.1.5",
                 "title": "GMR Root Helper Daemon",
                 "summary": "Updates /usr/local/libexec/ios16_sshd_launcher (gmr daemon) to run at interactive CPU/I/O priority so yigitzra1n.app no longer stalls on 'Loading device info'.",
                 "requires_respring": False,

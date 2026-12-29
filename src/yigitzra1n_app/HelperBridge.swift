@@ -177,8 +177,10 @@ final class HelperBridge {
         let tmpUrl = URL(fileURLWithPath: "/tmp/yg_apply_\(UUID().uuidString).json")
         let data = try JSONEncoder().encode(cfg)
         try data.write(to: tmpUrl)
-        defer { try? FileManager.default.removeItem(at: tmpUrl) }
-        let r = run(["apply", tmpUrl.path])
+        let r = run(["apply", tmpUrl.path], timeoutSeconds: 30.0)
+        if r.code != 124 {
+            try? FileManager.default.removeItem(at: tmpUrl)
+        }
         if let hr = try? JSONDecoder().decode(HelperResult.self, from: r.stdout) {
             return hr
         }
