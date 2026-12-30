@@ -805,7 +805,7 @@ def main():
                             os.chmod(ek_pspawn_p, 0o644)
                             print(f"  [+] Patched ElleKit pspawn.dylib ({ek_cnt} slice(s)) to skip DriverKit (preserves Wi-Fi on userspace reboot)")
                     mar_src = os.path.join(DYLIBS_DIR, "libygr_motion_ar.dylib")
-                    mar_plist_src = os.path.join(TARGET_DIR, "src", "dylibs", "libygr_motion_ar.plist")
+                    mar_plist_src = os.path.join(BASE, "src", "dylibs", "libygr_motion_ar.plist")
                     if os.path.isfile(mar_src) and os.path.isfile(mar_plist_src):
                         ti_dir = os.path.join(proc_dst, "usr", "lib", "TweakInject")
                         os.makedirs(ti_dir, exist_ok=True)

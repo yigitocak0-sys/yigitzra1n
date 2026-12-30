@@ -1,4 +1,4 @@
-# yigitzra1n v6.1.1
+# yigitzra1n v6.1.2
 
 **iOS 16.7.16 for iPhone 6s & iPhone 6s Plus, and iOS 18.7.12 for iPhone 7 & iPhone 7 Plus — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
@@ -23,6 +23,11 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 - **Desktop App redesign & USB fix:** Cleaner UI, faster background USB/DFU detection that doesn't conflict with `irecovery`, and fixed Manual DFU timing.
 - **SSH & Security:** Fresh installs keep `sshd` on USB localhost by default; added Wi-Fi SSH toggle and root password settings inside `yigitzra1n.app`.
 - **Stability fixes:** Auto-recovery for stale A10 LLB bundles, PosterBoard dylib check on `patch`, and macOS `fetch_deps` mount fix.
+
+### v6.1.2
+
+- Fixed `a10_motion_ar_fix` OTA failure (`Disallowed OTA file path`), caused by missing `/private/var/jb/usr/lib/TweakInject/` entries in the helper allowlist.
+- Fixed A10 `prepare` crash in `build_overlay_a10.py` and missing `shutil` import in `a10_boot.py`, caused by an undefined `TARGET_DIR` name and omitted module import.
 
 ### v6.1.1
 
@@ -84,7 +89,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v6.1.1.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v6.1.2.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -320,6 +325,11 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 - **SSH ve Güvenlik:** Yeni kurulumlarda `sshd` varsayılan olarak USB üzerinden çalışır; `yigitzra1n.app` içine Wi-Fi SSH ve root parolası ayarları eklendi.
 - **Kararlılık düzeltmeleri:** Eskiyen A10 LLB için otomatik yenileme, `patch` sırasında PosterBoard dylib kontrolü ve macOS `fetch_deps` mount düzeltmesi.
 
+### v6.1.2
+
+- `a10_motion_ar_fix` OTA kurulumundaki `Disallowed OTA file path` hatasını düzelttim; helper izin listesinde `/private/var/jb/usr/lib/TweakInject/` yolu eksikti.
+- `build_overlay_a10.py` A10 `prepare` çökmesini ve `a10_boot.py` eksik `shutil` import'unu düzelttim; tanımsız `TARGET_DIR` adı ve unutulan modül import'u buna yol açıyordu.
+
 ### v6.1.1
 
 - iPhone 7 / 7 Plus (iOS 18) üzerinde Pusula ve Ölçüm uygulamalarını düzelttim; çevrilmeyen CoreMotion HID paketleri ve eksik Intel `D101AP`/`D111AP` AppleCV3D tablo kayıtları buna yol açıyordu (`a10_motion_ar_fix 1.0.0`).
@@ -380,7 +390,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.1.1.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.1.2.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash

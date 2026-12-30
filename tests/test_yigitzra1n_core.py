@@ -804,6 +804,28 @@ class TestV611Fixes(unittest.TestCase):
         updates_src = (ROOT / "src/yigitzra1n_app/UpdatesView.swift").read_text(encoding="utf-8")
         self.assertIn("state.otaWarnings", updates_src)
 
+    def test_ota_dst_paths_match_helper_allowlist_and_overlay_has_no_target_dir(self):
+        import re
+
+        helper_src = (ROOT / "src/yigitzra1n_app/yigitzra1n_helper.m").read_text(encoding="utf-8")
+        m_fn = re.search(r"static BOOL ota_path_matches_allowlist\(NSString \*path\)\s*\{(.*?)\n\}", helper_src, re.S)
+        self.assertIsNotNone(m_fn)
+        fn_body = m_fn.group(1)
+        prefixes = re.findall(r'@"(/(?:[^"\\]|\\.)+/)"', fn_body)
+        exact = re.findall(r'isEqualToString:@"(/(?:[^"\\]|\\.)+)"', fn_body)
+        self.assertIn("/private/var/jb/usr/lib/TweakInject/", prefixes)
+
+        ota_src = (ROOT / "scripts/build_ota_release.py").read_text(encoding="utf-8")
+        dsts = re.findall(r'"dst"\s*:\s*"(/[^"{}]+)"', ota_src)
+        self.assertGreater(len(dsts), 10)
+        for dst in dsts:
+            ok = dst in exact or any(dst.startswith(p) for p in prefixes)
+            self.assertTrue(ok, f"OTA dst {dst!r} is not covered by ota_path_matches_allowlist()")
+
+        ov_src = (ROOT / "targets/d111_ios18/tools/build_overlay_a10.py").read_text(encoding="utf-8")
+        self.assertNotIn("TARGET_DIR", ov_src)
+        self.assertIn('os.path.join(BASE, "src", "dylibs", "libygr_motion_ar.plist")', ov_src)
+
 
 class TestSyntaxChecks(unittest.TestCase):
     def test_all_python_scripts_compile(self):

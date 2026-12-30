@@ -1054,13 +1054,13 @@ def main() -> None:
                 "files": [
                     {
                         "src": "files/libygr_motion_ar.dylib",
-                        "dst": "/var/jb/usr/lib/TweakInject/libygr_motion_ar.dylib",
+                        "dst": "/private/var/jb/usr/lib/TweakInject/libygr_motion_ar.dylib",
                         "mode": "0755",
                         "sha256": sha256_file(a10_files["files/libygr_motion_ar.dylib"]),
                     },
                     {
                         "src": "files/libygr_motion_ar.plist",
-                        "dst": "/var/jb/usr/lib/TweakInject/libygr_motion_ar.plist",
+                        "dst": "/private/var/jb/usr/lib/TweakInject/libygr_motion_ar.plist",
                         "mode": "0644",
                         "sha256": sha256_file(a10_files["files/libygr_motion_ar.plist"]),
                     },

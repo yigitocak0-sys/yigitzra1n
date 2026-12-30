@@ -7,6 +7,7 @@ import ctypes.util
 import hashlib
 import os
 import select
+import shutil
 import signal
 import struct
 import subprocess
