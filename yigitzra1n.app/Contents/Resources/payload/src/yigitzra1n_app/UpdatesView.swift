@@ -196,6 +196,17 @@ struct UpdatesView: View {
                         .listRowBackground(YGTheme.card)
                     }
 
+                    ForEach(state.otaWarnings, id: \.self) { warn in
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundColor(YGTheme.warn)
+                            Text(warn)
+                                .font(.footnote)
+                                .foregroundColor(YGTheme.primary)
+                        }
+                        .listRowBackground(YGTheme.card)
+                    }
+
                     if !state.pendingOtaPatches.isEmpty {
                         ForEach(state.pendingOtaPatches) { p in
                             otaPatchRow(p, isOutdated: true)

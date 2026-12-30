@@ -1,4 +1,4 @@
-# yigitzra1n v6.1.0
+# yigitzra1n v6.1.1
 
 **iOS 16.7.16 for iPhone 6s & iPhone 6s Plus, and iOS 18.7.12 for iPhone 7 & iPhone 7 Plus — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
@@ -23,6 +23,14 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 - **Desktop App redesign & USB fix:** Cleaner UI, faster background USB/DFU detection that doesn't conflict with `irecovery`, and fixed Manual DFU timing.
 - **SSH & Security:** Fresh installs keep `sshd` on USB localhost by default; added Wi-Fi SSH toggle and root password settings inside `yigitzra1n.app`.
 - **Stability fixes:** Auto-recovery for stale A10 LLB bundles, PosterBoard dylib check on `patch`, and macOS `fetch_deps` mount fix.
+
+### v6.1.1
+
+- Fixed Compass and Measure on iPhone 7 / 7 Plus (iOS 18), caused by untranslated CoreMotion HID packets and missing Intel `D101AP`/`D111AP` AppleCV3D hardware entries (`a10_motion_ar_fix 1.0.0`).
+- Fixed macOS 12 Monterey `verify_macho_sig.py` failure on `Camera.orig`, caused by binary-prefixed entitlement dumps from `codesign -d --xml`.
+- Fixed stale Qualcomm A10 (`d10_ios18` / `d11_ios18`) kernelcache reuse during `prepare`, caused by missing rebuild checks when relinker scripts updated.
+- Fixed premature A10 `rc=44` LLB quarantine on first Recovery hit, caused by quarantining before retrying `auto-boot=true`.
+- Updated iPhone 7 (`D101`) camera OTA plist parity (`a10_d101_camera_fix 1.0.2`) and surfaced helper OTA warnings in `yigitzra1n.app`.
 
 ### v6.1.0
 
@@ -76,7 +84,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v6.1.0.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v6.1.1.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -312,6 +320,14 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 - **SSH ve Güvenlik:** Yeni kurulumlarda `sshd` varsayılan olarak USB üzerinden çalışır; `yigitzra1n.app` içine Wi-Fi SSH ve root parolası ayarları eklendi.
 - **Kararlılık düzeltmeleri:** Eskiyen A10 LLB için otomatik yenileme, `patch` sırasında PosterBoard dylib kontrolü ve macOS `fetch_deps` mount düzeltmesi.
 
+### v6.1.1
+
+- iPhone 7 / 7 Plus (iOS 18) üzerinde Pusula ve Ölçüm uygulamalarını düzelttim; çevrilmeyen CoreMotion HID paketleri ve eksik Intel `D101AP`/`D111AP` AppleCV3D tablo kayıtları buna yol açıyordu (`a10_motion_ar_fix 1.0.0`).
+- macOS 12 Monterey üzerinde `Camera.orig` imza doğrulama hatasını düzelttim; `codesign -d --xml` çıktısındaki ikili ön ek buna sebep oluyordu.
+- Qualcomm A10 (`d10_ios18` / `d11_ios18`) `prepare` adımında eski kernelcache'in korunmasını düzelttim; güncellenen relinker betiği yeniden derlemeyi tetiklemiyordu.
+- A10 ilk Recovery girişinde erken `rc=44` LLB karantinasını düzelttim; `auto-boot=true` yeniden denemesinden önce dosya karantinaya alınıyordu.
+- iPhone 7 (`D101`) kamera OTA plist eşitlemesini (`a10_d101_camera_fix 1.0.2`) güncelledim ve `yigitzra1n.app` içinde OTA uyarı gösterimini ekledim.
+
 ### v6.1.0
 
 - iOS 18'de `yigitzra1n-helper` zaman aşımını düzelttim; senkron `cfprefsd` XPC beklemesi ve GMR arka plan ortamı buna yol açıyordu (`a10_gmr_launcher 1.1.5` / `sshd_launcher 7.7`).
@@ -364,7 +380,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.1.0.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.1.1.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash

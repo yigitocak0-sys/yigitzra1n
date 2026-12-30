@@ -804,6 +804,18 @@ def main():
                             a10_host.sign_macho(ek_pspawn_p, "pspawn.dylib")
                             os.chmod(ek_pspawn_p, 0o644)
                             print(f"  [+] Patched ElleKit pspawn.dylib ({ek_cnt} slice(s)) to skip DriverKit (preserves Wi-Fi on userspace reboot)")
+                    mar_src = os.path.join(DYLIBS_DIR, "libygr_motion_ar.dylib")
+                    mar_plist_src = os.path.join(TARGET_DIR, "src", "dylibs", "libygr_motion_ar.plist")
+                    if os.path.isfile(mar_src) and os.path.isfile(mar_plist_src):
+                        ti_dir = os.path.join(proc_dst, "usr", "lib", "TweakInject")
+                        os.makedirs(ti_dir, exist_ok=True)
+                        mar_dst = os.path.join(ti_dir, "libygr_motion_ar.dylib")
+                        mar_plist_dst = os.path.join(ti_dir, "libygr_motion_ar.plist")
+                        copy_any(mar_src, mar_dst)
+                        copy_any(mar_plist_src, mar_plist_dst)
+                        os.chmod(mar_dst, 0o755)
+                        os.chmod(mar_plist_dst, 0o644)
+                        print("  [+] Installed libygr_motion_ar.dylib into ElleKit TweakInject")
                     print("  [+] Embedded Sileo.app, Procursus & ElleKit into overlay")
 
             print("[6/7] Installing yigitzra1n rc.d hooks & Wi-Fi SSH...")
@@ -823,9 +835,10 @@ def main():
                 "patches": {
                     "a10_tips_fix": {"version": "1.0.0"},
                     "a10_sensors_fix": {"version": "1.1.0"},
+                    "a10_motion_ar_fix": {"version": "1.0.0"},
                     "a10_audio_fix": {"version": "1.1.0"},
                     "a10_thermal_fix": {"version": "1.1.0"},
-                    "a10_d101_camera_fix": {"version": "1.0.1"},
+                    "a10_d101_camera_fix": {"version": "1.0.2"},
                     "a10_carplay_fix": {"version": "1.0.0"},
                     "a10_ellekit_fix": {"version": "1.0.0"},
                     "a10_newterm_fix": {"version": "1.0.0"},
@@ -833,7 +846,7 @@ def main():
                     "a10_sileo_fix": {"version": "1.0.1"},
                     "a10_jetsam_fix": {"version": "1.0.0"},
                     "a10_sb_tweak": {"version": ygr_ver},
-                    "a10_gmr_launcher": {"version": "1.1.3"},
+                    "a10_gmr_launcher": {"version": "1.1.5"},
                 },
             }
             open(os.path.join(stage, "usr", "local", "share", "yigitzra1n", "patches.json"), "w").write(

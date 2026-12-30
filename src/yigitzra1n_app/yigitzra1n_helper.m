@@ -1142,6 +1142,16 @@ static BOOL a10_d101_camera_needs_fix(void) {
             if ([uname isEqualToString:@"Back Camera"] || [uname isEqualToString:@"Front Camera"]) {
                 NSInteger scheme = [item[@"stillImageNoiseReductionAndFusionScheme"] integerValue];
                 if (scheme != 2) return YES;
+                if (item[@"StereoFusionSupported"] != nil) return YES;
+                for (NSString *k in item) {
+                    if ([k isKindOfClass:[NSString class]] && [k hasPrefix:@"VideoStabilizationTypeOverride"]) {
+                        return YES;
+                    }
+                }
+                if ([uname isEqualToString:@"Back Camera"]) {
+                    id tnr = item[@"needsPhotoTNR"];
+                    if (!tnr || [tnr boolValue]) return YES;
+                }
             }
         }
     }
@@ -1175,6 +1185,24 @@ static BOOL patch_a10_d101_camera_plists(NSString **errOut) {
                     dev[@"stillImageNoiseReductionAndFusionScheme"] = @2;
                     changed = YES;
                 }
+                if (dev[@"StereoFusionSupported"] != nil) {
+                    [dev removeObjectForKey:@"StereoFusionSupported"];
+                    changed = YES;
+                }
+                NSArray *keysCopy = [dev allKeys];
+                for (id k in keysCopy) {
+                    if ([k isKindOfClass:[NSString class]] && [(NSString *)k hasPrefix:@"VideoStabilizationTypeOverride"]) {
+                        [dev removeObjectForKey:k];
+                        changed = YES;
+                    }
+                }
+                if ([uname isEqualToString:@"Back Camera"]) {
+                    id tnr = dev[@"needsPhotoTNR"];
+                    if (!tnr || [tnr boolValue]) {
+                        dev[@"needsPhotoTNR"] = @NO;
+                        changed = YES;
+                    }
+                }
             }
             [newDevs addObject:dev];
         }
@@ -1188,7 +1216,7 @@ static BOOL patch_a10_d101_camera_plists(NSString **errOut) {
         }
     }
     if (anyPatched) {
-        run_killall_names(@[@"cameracaptured"]);
+        run_killall_names(@[@"cameracaptured", @"Camera"]);
     }
     return YES;
 }
@@ -1222,6 +1250,11 @@ static NSDictionary *read_installed_patches(void) {
         if (!a10Out[@"a10_sensors_fix"] && access("/usr/lib/libygr_sensors.dylib", F_OK) == 0) {
             a10Out[@"a10_sensors_fix"] = @"installed";
         }
+        if (!a10Out[@"a10_motion_ar_fix"] &&
+            access("/var/jb/usr/lib/TweakInject/libygr_motion_ar.dylib", F_OK) == 0 &&
+            access("/var/jb/usr/lib/TweakInject/libygr_motion_ar.plist", F_OK) == 0) {
+            a10Out[@"a10_motion_ar_fix"] = @"1.0.0";
+        }
         if (!a10Out[@"a10_sb_tweak"] && access("/usr/lib/libyigitzra1n_sb.dylib", F_OK) == 0) {
             a10Out[@"a10_sb_tweak"] = @"installed";
         }
@@ -1253,6 +1286,11 @@ static NSDictionary *read_installed_patches(void) {
         if (a10Out[@"a10_sensors_fix"] && access("/usr/lib/libygr_sensors.dylib", F_OK) != 0) {
             [a10Out removeObjectForKey:@"a10_sensors_fix"];
         }
+        if (a10Out[@"a10_motion_ar_fix"] &&
+            (access("/var/jb/usr/lib/TweakInject/libygr_motion_ar.dylib", F_OK) != 0 ||
+             access("/var/jb/usr/lib/TweakInject/libygr_motion_ar.plist", F_OK) != 0)) {
+            [a10Out removeObjectForKey:@"a10_motion_ar_fix"];
+        }
         if (a10Out[@"a10_sb_tweak"] && access("/usr/lib/libyigitzra1n_sb.dylib", F_OK) != 0) {
             [a10Out removeObjectForKey:@"a10_sb_tweak"];
         }
@@ -1271,7 +1309,7 @@ static NSDictionary *read_installed_patches(void) {
         if (a10_d101_camera_needs_fix()) {
             [a10Out removeObjectForKey:@"a10_d101_camera_fix"];
         } else if (!a10Out[@"a10_d101_camera_fix"]) {
-            a10Out[@"a10_d101_camera_fix"] = @"1.0.1";
+            a10Out[@"a10_d101_camera_fix"] = @"1.0.2";
         }
         NSArray<NSString *> *legacyN71Ids = @[
             @"sn2400_charger", @"sshd_launcher", @"sb_tweak", @"photos_poster_fix",
@@ -5739,6 +5777,8 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 }
             } else if ([act isEqualToString:@"restart_locationd"]) {
                 run_killall_names(@[@"locationd"]);
+            } else if ([act isEqualToString:@"restart_compass_measure"]) {
+                run_killall_names(@[@"Compass", @"Measure"]);
             } else if ([act isEqualToString:@"fix_sileo_perms"]) {
                 ensure_usr_bin_ldid_symlink();
                 for (NSString *sub in @[@"/private/var/jb/var/lib/apt/sileolists/partial", @"/private/var/jb/var/cache/apt/archives/partial", @"/private/var/jb/var/tmp", @"/private/var/jb/var/mobile/Library/Caches", @"/private/var/jb/var/mobile/Library/Preferences"]) {

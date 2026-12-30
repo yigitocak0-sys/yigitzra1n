@@ -317,6 +317,24 @@ def build_a10_ota_binaries(root: Path, sdk: Path, clang: Path, out_dir: Path) ->
     subprocess.run(["codesign", "-f", "-s", "-", "-i", "com.yigitzra1n.libygr_audiofix", "--pagesize", "4096", str(audio_dylib)], check=True)
     os.chmod(audio_dylib, 0o755)
 
+    motion_ar_dylib = out_dir / "libygr_motion_ar.dylib"
+    print("[+] Building A10 libygr_motion_ar.dylib (arm64-apple-ios16.0)...")
+    subprocess.run(
+        [
+            str(clang),
+            "-isysroot", str(sdk),
+            "-target", "arm64-apple-ios16.0",
+            "-O2", "-dynamiclib",
+            "-install_name", "/var/jb/usr/lib/TweakInject/libygr_motion_ar.dylib",
+            str(src_dylibs / "libygr_motion_ar.c"),
+            "-o", str(motion_ar_dylib),
+        ],
+        check=True,
+        env=env,
+    )
+    subprocess.run(["codesign", "-f", "-s", "-", "-i", "com.yigitzra1n.libygr_motion_ar", "--pagesize", "4096", str(motion_ar_dylib)], check=True)
+    os.chmod(motion_ar_dylib, 0o755)
+
     gmr_bin = out_dir / "ios16_sshd_launcher_a10"
     print("[+] Building A10 ios16_sshd_launcher (arm64-apple-ios16.0 + DER)...")
     subprocess.run(
@@ -371,6 +389,8 @@ def build_a10_ota_binaries(root: Path, sdk: Path, clang: Path, out_dir: Path) ->
         "libygr_tipsmodel.dylib": tips_dylib,
         "libygr_sensors.dylib": sensors_dylib,
         "libygr_audiofix.dylib": audio_dylib,
+        "libygr_motion_ar.dylib": motion_ar_dylib,
+        "libygr_motion_ar.plist": src_dylibs / "libygr_motion_ar.plist",
         "ios16_sshd_launcher": gmr_bin,
         "giveMeRoot": gmr_cli_bin,
     }
@@ -940,6 +960,8 @@ def main() -> None:
             "files/libygr_tipsmodel.dylib": a10_bins["libygr_tipsmodel.dylib"],
             "files/libygr_sensors.dylib": a10_bins["libygr_sensors.dylib"],
             "files/libygr_audiofix.dylib": a10_bins["libygr_audiofix.dylib"],
+            "files/libygr_motion_ar.dylib": a10_bins["libygr_motion_ar.dylib"],
+            "files/libygr_motion_ar.plist": a10_bins["libygr_motion_ar.plist"],
             "files/libyigitzra1n_sb.dylib": sb_src,
             "files/ios16_sshd_launcher": a10_bins["ios16_sshd_launcher"],
             "files/giveMeRoot": a10_bins["giveMeRoot"],
@@ -1023,6 +1045,29 @@ def main() -> None:
                 "actions": ["restart_locationd"],
             },
             {
+                "id": "a10_motion_ar_fix",
+                "version": "1.0.0",
+                "title": "Compass & Measure (CoreMotion / ARKit) Fix",
+                "summary": "Translates A10 15.8.8 device-motion HID packets for CoreMotion apps and maps Intel D101AP/D111AP to native D10AP/D11AP calibration in AppleCV3D so Compass and Measure work.",
+                "requires_respring": False,
+                "requires_reboot": False,
+                "files": [
+                    {
+                        "src": "files/libygr_motion_ar.dylib",
+                        "dst": "/var/jb/usr/lib/TweakInject/libygr_motion_ar.dylib",
+                        "mode": "0755",
+                        "sha256": sha256_file(a10_files["files/libygr_motion_ar.dylib"]),
+                    },
+                    {
+                        "src": "files/libygr_motion_ar.plist",
+                        "dst": "/var/jb/usr/lib/TweakInject/libygr_motion_ar.plist",
+                        "mode": "0644",
+                        "sha256": sha256_file(a10_files["files/libygr_motion_ar.plist"]),
+                    },
+                ],
+                "actions": ["restart_compass_measure"],
+            },
+            {
                 "id": "a10_audio_fix",
                 "version": "1.1.0",
                 "title": "Bluetooth Audio, CarPlay HAL & Workgroup Fix",
@@ -1059,9 +1104,9 @@ def main() -> None:
             ),
             {
                 "id": "a10_d101_camera_fix",
-                "version": "1.0.1",
-                "title": "iPhone 7 (D101) Camera Crash Fix",
-                "summary": "Fixes cameracaptured crash (BWSISNode nil node on iPhone 7 D101AP) by updating stillImageNoiseReductionAndFusionScheme to 2 in CMCapture AVCaptureSession.plist and restarting cameracaptured.",
+                "version": "1.0.2",
+                "title": "iPhone 7 (D101) Camera & Switch Fix",
+                "summary": "Syncs D101 CMCapture AVCaptureSession.plist with fresh-install rules (scheme=2, needsPhotoTNR=false, strips StereoFusionSupported and VideoStabilizationTypeOverride keys) and restarts Camera/cameracaptured.",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [],

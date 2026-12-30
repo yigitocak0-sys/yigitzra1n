@@ -113,48 +113,46 @@ def _min_cd_header_len(version: int) -> int:
     return 44
 
 
-def parse_macho_cs_info(data: bytes) -> dict[str, Any] | None:
-    """Strictly parse thin 64-bit Mach-O embedded signature metadata.
-
-    Returns None when the binary is not a valid thin 64-bit Mach-O or when the
-    load commands / SuperBlob / critical blobs are malformed, truncated, or overlapping.
-    """
+def parse_macho_cs_info_ex(data: bytes) -> tuple[dict[str, Any] | None, str]:
+    """Strictly parse thin 64-bit Mach-O embedded signature metadata with failure reason."""
     if len(data) < 32 or struct.unpack_from("<I", data, 0)[0] != MH_MAGIC_64:
-        return None
+        return None, "not a thin 64-bit Mach-O"
     ncmds, sizeofcmds = struct.unpack_from("<II", data, 16)
     cmds_end = 32 + sizeofcmds
     if sizeofcmds < 8 or cmds_end > len(data):
-        return None
+        return None, "invalid load commands size"
 
     off = 32
     cs_off = cs_sz = 0
     seen_cs = 0
     for _ in range(ncmds):
         if off + 8 > cmds_end:
-            return None
+            return None, "truncated load command header"
         cmd, cmdsize = struct.unpack_from("<II", data, off)
         if cmdsize < 8 or off + cmdsize > cmds_end:
-            return None
+            return None, "invalid load command size"
         if cmd == LC_CODE_SIGNATURE:
             if cmdsize != 16:
-                return None
+                return None, "malformed LC_CODE_SIGNATURE command"
             seen_cs += 1
             if seen_cs > 1:
-                return None
+                return None, "duplicate LC_CODE_SIGNATURE"
             cs_off, cs_sz = struct.unpack_from("<II", data, off + 8)
         off += cmdsize
 
-    if off != cmds_end or seen_cs != 1:
-        return None
+    if off != cmds_end:
+        return None, "load commands length mismatch"
+    if seen_cs != 1:
+        return None, "missing LC_CODE_SIGNATURE"
     if cs_off < cmds_end or cs_sz < 12 or cs_off + cs_sz > len(data):
-        return None
+        return None, f"invalid LC_CODE_SIGNATURE range ({cs_off:#x}+{cs_sz:#x})"
 
     sb_magic, sb_len, count = struct.unpack_from(">III", data, cs_off)
     if sb_magic != CSMAGIC_EMBEDDED_SIGNATURE or sb_len < 12 or sb_len > cs_sz:
-        return None
+        return None, f"invalid SuperBlob header (magic={sb_magic:#x} len={sb_len})"
     index_end = 12 + count * 8
     if index_end > sb_len:
-        return None
+        return None, "SuperBlob index exceeds length"
 
     sb_end = cs_off + sb_len
     seen_slots: set[int] = set()
@@ -172,72 +170,74 @@ def parse_macho_cs_info(data: bytes) -> dict[str, Any] | None:
         stype, soff = struct.unpack_from(">II", data, ioff)
         if stype in CRITICAL_SLOTS:
             if stype in seen_slots:
-                return None
+                return None, f"duplicate critical slot {stype}"
             seen_slots.add(stype)
         if soff < index_end or soff + 8 > sb_len:
-            return None
+            return None, f"slot {stype} offset out of range"
         boff = cs_off + soff
         bmagic, blen = struct.unpack_from(">II", data, boff)
         if blen < 8 or soff + blen > sb_len or boff + blen > sb_end:
-            return None
+            return None, f"slot {stype} length out of range"
         blob_ranges.append((soff, soff + blen))
 
         if stype == 0:
             if bmagic != CSMAGIC_CODEDIRECTORY or blen < 44:
-                return None
+                return None, "malformed CodeDirectory magic/len"
             version, cd_flags, hash_off, ident_off = struct.unpack_from(">IIII", data, boff + 8)
             if version < 0x20000:
-                return None
+                return None, f"unsupported CodeDirectory version {version:#x}"
             min_hdr = _min_cd_header_len(version)
             if blen < min_hdr:
-                return None
+                return None, f"CodeDirectory truncated ({blen} < {min_hdr})"
             if hash_off < min_hdr or hash_off > blen:
-                return None
+                return None, f"CodeDirectory hash_off invalid ({hash_off})"
             if ident_off < min_hdr or ident_off >= blen or ident_off >= hash_off:
-                return None
+                return None, f"CodeDirectory ident_off invalid ({ident_off})"
             z = data.find(b"\x00", boff + ident_off, boff + hash_off)
             if z <= boff + ident_off:
-                return None
+                return None, "unterminated CodeDirectory identifier"
             try:
                 ident = data[boff + ident_off : z].decode("utf-8")
             except UnicodeDecodeError:
-                return None
+                return None, "non-UTF8 CodeDirectory identifier"
             if not ident:
-                return None
+                return None, "empty CodeDirectory identifier"
             flags = cd_flags
             has_cd = True
         elif stype == 5:
             if bmagic != CSMAGIC_EMBEDDED_ENTITLEMENTS or blen <= 8:
-                return None
-            ent_xml = data[boff + 8 : boff + blen]
+                return None, "malformed XML entitlements slot"
+            ent_xml = data[boff + 8 : boff + blen].rstrip(b"\x00")
             has_xml_slot = True
         elif stype == 7:
             if bmagic != CSMAGIC_EMBEDDED_DER_ENTITLEMENTS or blen <= 8:
-                return None
+                return None, "malformed DER entitlements slot"
             ent_der = data[boff + 8 : boff + blen]
             if not _validate_der_tlv_full(ent_der):
-                return None
+                head = ent_der[:8].hex()
+                return None, f"malformed DER TLV (len={len(ent_der)} head={head})"
             has_der_slot = True
 
     if not has_cd:
-        return None
+        return None, "missing CodeDirectory slot 0"
 
     # Reject overlapping blobs inside the SuperBlob.
     blob_ranges.sort()
     prev_end = index_end
     for start, end in blob_ranges:
         if start < prev_end:
-            return None
+            return None, "overlapping SuperBlob entries"
         prev_end = end
 
     ent_plist: Any = None
     if has_xml_slot:
         try:
             ent_plist = plistlib.loads(ent_xml)
-        except Exception:
-            return None
+        except Exception as exc:
+            head = ent_xml[:16].hex()
+            return None, f"invalid XML entitlements plist ({type(exc).__name__}, head={head})"
         if not isinstance(ent_plist, dict):
-            return None
+            return None, "XML entitlements root is not dict"
 
     return {
         "flags": flags,
@@ -247,7 +247,13 @@ def parse_macho_cs_info(data: bytes) -> dict[str, Any] | None:
         "ent_plist": ent_plist,
         "has_der_ent": has_der_slot,
         "ent_der_raw": ent_der,
-    }
+    }, ""
+
+
+def parse_macho_cs_info(data: bytes) -> dict[str, Any] | None:
+    """Strictly parse thin 64-bit Mach-O embedded signature metadata."""
+    info, _ = parse_macho_cs_info_ex(data)
+    return info
 
 
 def _describe_plist_diff(orig: dict[str, Any], signed: dict[str, Any]) -> str:
@@ -269,9 +275,9 @@ def verify_signed_macho(
     compare_der_bytes: bool = False,
     require_adhoc: bool = True,
 ) -> dict[str, Any]:
-    s_info = parse_macho_cs_info(signed_path.read_bytes())
+    s_info, s_reason = parse_macho_cs_info_ex(signed_path.read_bytes())
     if s_info is None:
-        raise ValueError(f"Missing or malformed 64-bit Mach-O code signature in {signed_path}")
+        raise ValueError(f"Missing or malformed 64-bit Mach-O code signature in {signed_path} ({s_reason})")
 
     if s_info["identifier"] != expected_id:
         raise ValueError(
@@ -295,9 +301,9 @@ def verify_signed_macho(
         raise ValueError(f"Required DER entitlements missing from {signed_path}")
 
     if orig_path is not None:
-        o_info = parse_macho_cs_info(orig_path.read_bytes())
+        o_info, o_reason = parse_macho_cs_info_ex(orig_path.read_bytes())
         if o_info is None:
-            raise ValueError(f"Missing or malformed 64-bit Mach-O code signature in original {orig_path}")
+            raise ValueError(f"Missing or malformed 64-bit Mach-O code signature in original {orig_path} ({o_reason})")
         o_ent_plist = o_info["ent_plist"]
         o_has_xml = bool(o_info["ent_xml_raw"])
         o_has_der = bool(o_info["has_der_ent"])

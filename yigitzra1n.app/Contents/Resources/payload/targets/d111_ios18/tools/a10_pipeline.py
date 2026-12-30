@@ -97,6 +97,13 @@ def compile_a10_components() -> dict[str, str]:
         ], env=env)
         a10_host.sign_macho(out_p, f"com.yigitzra1n.{name}")
 
+    motion_ar_out = os.path.join(out_dir, "libygr_motion_ar.dylib")
+    subprocess.check_call([
+        *cc, "-dynamiclib", "-install_name", "/var/jb/usr/lib/TweakInject/libygr_motion_ar.dylib",
+        *nw, "-o", motion_ar_out, os.path.join(SRC_DYLIBS, "libygr_motion_ar.c"),
+    ], env=env)
+    a10_host.sign_macho(motion_ar_out, "com.yigitzra1n.libygr_motion_ar")
+
     bootlogo_src = os.path.join(TARGET_DIR, "src", "bootlogo", "ygr_a10_bootlogo.c")
     bootlogo_out = os.path.join(out_dir, "ygr_a10_bootlogo.bin")
     if os.path.isfile(bootlogo_src):
@@ -691,10 +698,17 @@ def ensure_a10_built_images(deps_dir: str, env: dict[str, str], board: str = "d1
             "--out", custom_sep,
         ], env=env)
 
+    def _stale_out(out_p: str, *deps: str) -> bool:
+        if not os.path.isfile(out_p) or os.path.getsize(out_p) == 0:
+            return True
+        omt = os.path.getmtime(out_p)
+        return any(os.path.isfile(d) and os.path.getmtime(d) > omt for d in deps)
+
     dt_out = os.path.join(built, bm["dt_out"])
-    if not os.path.isfile(dt_out):
+    dt_script = os.path.join(SCRIPT_DIR, "build_dt_a10.py")
+    if _stale_out(dt_out, dt_script):
         subprocess.check_call([
-            sys.executable, os.path.join(SCRIPT_DIR, "build_dt_a10.py"),
+            sys.executable, dt_script,
             "--base", os.path.join(raw, bm["dt_in"]),
             "--dt17", os.path.join(raw, "DeviceTree_j171ap_17.7.im4p"),
             "--dt18", os.path.join(raw, "DeviceTree_j171ap_18.7.12.im4p"),
@@ -703,11 +717,13 @@ def ensure_a10_built_images(deps_dir: str, env: dict[str, str], board: str = "d1
 
     kc_base_bin = os.path.join(built, "kernelcache_d111_18.7.12.bin")
     kc_base_im4p = os.path.join(built, "kernelcache_d111_18.7.12.im4p")
-    if not os.path.isfile(kc_base_im4p) or (bm["is_qc"] and not os.path.isfile(kc_base_bin)):
+    kc_script = os.path.join(SCRIPT_DIR, "build_kernel_a10.py")
+    kc_bindings = os.path.join(SCRIPT_DIR, "a10_22h390_bindings.json")
+    if _stale_out(kc_base_im4p, kc_script, kc_bindings) or (bm["is_qc"] and _stale_out(kc_base_bin, kc_script, kc_bindings)):
         subprocess.check_call([
-            sys.executable, os.path.join(SCRIPT_DIR, "build_kernel_a10.py"),
+            sys.executable, kc_script,
             "--raw-dir", raw,
-            "--bindings", os.path.join(SCRIPT_DIR, "a10_22h390_bindings.json"),
+            "--bindings", kc_bindings,
             "--out-raw", kc_base_bin,
             "--out-im4p", kc_base_im4p,
         ], env=env)
@@ -715,21 +731,26 @@ def ensure_a10_built_images(deps_dir: str, env: dict[str, str], board: str = "d1
     if bm["is_qc"]:
         kc_qc_raw = os.path.join(built, "kernelcache_d11_qc_18.7.12.bin")
         kc_qc_im4p = os.path.join(built, bm["kc_im4p"])
-        if not os.path.isfile(kc_qc_im4p):
+        qc_script = os.path.join(SCRIPT_DIR, "relink_qc_baseband_a10.py")
+        qc_stamp = os.path.join(built, ".qc_relink_v2")
+        if _stale_out(kc_qc_im4p, qc_script, kc_base_bin) or not os.path.isfile(qc_stamp):
             kc17_cache = os.path.join(deps_dir, "kc_cache", "17.7.11.bin")
             kc17_src = kc17_cache if os.path.isfile(kc17_cache) else os.path.join(raw, "kernelcache_ipadpro2_17.7.11.im4p")
             subprocess.check_call([
-                sys.executable, os.path.join(SCRIPT_DIR, "relink_qc_baseband_a10.py"),
+                sys.executable, qc_script,
                 "--kc18", kc_base_bin,
                 "--kc17", kc17_src,
                 "--out-raw", kc_qc_raw,
                 "--out-im4p", kc_qc_im4p,
             ], env=env)
+            with open(qc_stamp, "w", encoding="utf-8") as sf:
+                sf.write("v2\n")
 
     llb_bin = os.path.join(built, bm["llb_out"])
-    if not os.path.isfile(llb_bin):
+    llb_script = os.path.join(SCRIPT_DIR, "build_llb_a10.py")
+    if _stale_out(llb_bin, llb_script):
         subprocess.check_call([
-            sys.executable, os.path.join(SCRIPT_DIR, "build_llb_a10.py"),
+            sys.executable, llb_script,
             "--in", os.path.join(raw, bm["llb_in"]),
             "--family", bm["family"],
             "--out", llb_bin,
@@ -1092,6 +1113,8 @@ def cmd_prepare(ecid: str, force_overlay: bool = False, board: str = "d111ap") -
             os.path.join(comp["dir"], "libygr_cellular.dylib"),
             os.path.join(comp["dir"], "libygr_sensors.dylib"),
             os.path.join(comp["dir"], "libygr_audiofix.dylib"),
+            os.path.join(comp["dir"], "libygr_motion_ar.dylib"),
+            os.path.join(SRC_DYLIBS, "libygr_motion_ar.plist"),
             os.path.join(app_out, "yigitzra1n"), os.path.join(app_out, "yigitzra1n-helper"),
             os.path.join(SCRIPT_DIR, "build_overlay_a10.py"),
             os.path.join(SCRIPT_DIR, "a10_overlay_bins.py"),
@@ -1279,10 +1302,16 @@ def _run_a10_boot_with_stale_recovery(cmd: list[str], env: dict[str, str], deps_
         if rc2 == 0:
             return
         if rc2 == 44:
+            tgt_hint = board_meta(board).get("target_id", "d111_ios18")
+            stage1_hint = (
+                f" If the device was restored or its Preboot ticket changed, re-run 'yigitzra1n install --target {tgt_hint}'."
+                if os.path.isfile(os.path.join(boot_dir, ".stage1_done"))
+                else ""
+            )
             raise RuntimeError(
                 f"Persistent A10 LLB nonce mismatch (rc=44) even after automatic TSS regeneration "
                 f"(board={board}, device_nonc={(dev_nonc[:12] + '...') if dev_nonc else 'unavailable'}). "
-                f"Boot into stock iOS 15.8.8 once or re-enter clean DFU from Recovery, then retry."
+                f"Boot into stock iOS 15.8.8 once or re-enter clean DFU from Recovery, then retry.{stage1_hint}"
             )
         raise subprocess.CalledProcessError(rc2, cmd)
     raise subprocess.CalledProcessError(rc, cmd)

@@ -1014,12 +1014,17 @@ patch_offline_macho() {
   local orig_copy="$MNT_R16/usr/local/share/backups/$bkp"
   cp -p "$target" "$orig_copy"
   : > "$TMP_WORK/$bkp.ent.plist"
-  codesign -d --entitlements - --xml "$target" 2>/dev/null > "$TMP_WORK/$bkp.ent.plist" || true
-  if [[ ! -s "$TMP_WORK/$bkp.ent.plist" ]] || ! grep -q "<plist" "$TMP_WORK/$bkp.ent.plist"; then
-    "$VENV_PY" "$ROOT_DIR/scripts/verify_macho_sig.py" --dump-xml-ent "$orig_copy" > "$TMP_WORK/$bkp.ent.plist" 2>/dev/null || true
+  "$VENV_PY" "$ROOT_DIR/scripts/verify_macho_sig.py" --dump-xml-ent "$orig_copy" > "$TMP_WORK/$bkp.ent.plist" 2>/dev/null || true
+  if [[ ! -s "$TMP_WORK/$bkp.ent.plist" ]]; then
+    codesign -d --entitlements :- "$target" 2>/dev/null > "$TMP_WORK/$bkp.ent.plist" || true
+  fi
+  if [[ -s "$TMP_WORK/$bkp.ent.plist" ]]; then
+    if ! "$VENV_PY" -c 'import plistlib, sys; d = plistlib.loads(open(sys.argv[1], "rb").read()); assert isinstance(d, dict)' "$TMP_WORK/$bkp.ent.plist" 2>/dev/null; then
+      : > "$TMP_WORK/$bkp.ent.plist"
+    fi
   fi
   if [[ "$req_ent_flag" == "--require-ent" ]]; then
-    if [[ ! -s "$TMP_WORK/$bkp.ent.plist" ]] || ! grep -q "<plist" "$TMP_WORK/$bkp.ent.plist"; then
+    if [[ ! -s "$TMP_WORK/$bkp.ent.plist" ]]; then
       echo "[-] ERROR: Failed extracting required XML entitlements from $target" >&2
       telemetry_mark_reported
       telemetry_send "install_fail" "${TELEMETRY_CMD:-prepare}" "${TELEMETRY_STEP:-PREPARE_7_ROOTFS}" "06_build_rootfs.sh" "$LINENO" 1 "extract_entitlements_failed" "${bkp}: missing XML entitlements"

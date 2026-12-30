@@ -532,6 +532,7 @@ struct OtaApplyResult: Codable {
     var needsRespring: Bool?
     var needsReboot: Bool?
     var installedPatches: [String: String]?
+    var warnings: [String]?
 
     enum CodingKeys: String, CodingKey {
         case ok
@@ -540,6 +541,7 @@ struct OtaApplyResult: Codable {
         case needsRespring = "needs_respring"
         case needsReboot = "needs_reboot"
         case installedPatches = "installed_patches"
+        case warnings
     }
 }
 

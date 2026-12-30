@@ -776,7 +776,8 @@ def relink_qc_kernel(kc18_path: str, kc17_path: str, out_raw: str, out_im4p: str
     arr_end = xml_elem_end(xml_bytes, arr_start) - len(b"</array>")
     xml_bytes = xml_bytes[:arr_end] + b"".join(inserted_dicts) + xml_bytes[arr_end:]
 
-    merged_offs = sorted(set(koffs18) | set(new_kaslr_offs))
+    existing_koffs = set(koffs18)
+    merged_offs = list(koffs18) + sorted(o for o in set(new_kaslr_offs) if o not in existing_koffs)
     kaslr_bin = struct.pack("<I", len(merged_offs)) + struct.pack(f"<{len(merged_offs)}I", *merged_offs)
     kaslr_b64 = base64.b64encode(kaslr_bin)
     k_pat = re.compile(rb"(<key>_PrelinkLinkKASLROffsets</key>\s*<data>)([^<]+)(</data>)")

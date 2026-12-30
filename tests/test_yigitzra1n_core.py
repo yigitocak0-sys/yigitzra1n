@@ -749,6 +749,62 @@ class TestV607Fixes(unittest.TestCase):
             self.assertEqual(err, "timeout")
 
 
+class TestV611Fixes(unittest.TestCase):
+    def test_verify_macho_sig_reports_reason_and_rootfs_prefers_dump_xml(self):
+        import scripts.verify_macho_sig as vms
+
+        info, reason = vms.parse_macho_cs_info_ex(b"not-a-macho")
+        self.assertIsNone(info)
+        self.assertIn("64-bit Mach-O", reason)
+
+        rootfs_sh = (ROOT / "scripts/06_build_rootfs.sh").read_text(encoding="utf-8")
+        idx_dump = rootfs_sh.find('--dump-xml-ent "$orig_copy"')
+        idx_cs = rootfs_sh.find('codesign -d --entitlements :- "$target"')
+        self.assertGreater(idx_dump, 0)
+        self.assertGreater(idx_cs, idx_dump)
+        self.assertIn("plistlib.loads", rootfs_sh)
+
+    def test_qc_stale_kernel_rebuild_and_kaslr_order(self):
+        pipe_src = (ROOT / "targets/d111_ios18/tools/a10_pipeline.py").read_text(encoding="utf-8")
+        self.assertIn(".qc_relink_v2", pipe_src)
+        self.assertIn("_stale_out(kc_qc_im4p, qc_script, kc_base_bin)", pipe_src)
+        qc_src = (ROOT / "targets/d111_ios18/tools/relink_qc_baseband_a10.py").read_text(encoding="utf-8")
+        self.assertIn("list(koffs18) + sorted(", qc_src)
+
+    def test_a10_boot_defers_bnch_quarantine_until_second_recovery(self):
+        boot_src = (ROOT / "targets/d111_ios18/tools/a10_boot.py").read_text(encoding="utf-8")
+        self.assertIn("if bnch_mismatch and recovery_hits >= 2:", boot_src)
+        self.assertIn("im4m.device_apticket.bak", boot_src)
+
+    def test_a10_motion_ar_and_d101_camera_and_ota_warnings_wiring(self):
+        import plistlib
+
+        c_path = ROOT / "targets/d111_ios18/src/dylibs/libygr_motion_ar.c"
+        p_path = ROOT / "targets/d111_ios18/src/dylibs/libygr_motion_ar.plist"
+        self.assertTrue(c_path.is_file())
+        self.assertTrue(p_path.is_file())
+        c_txt = c_path.read_text(encoding="utf-8")
+        self.assertNotIn("//", c_txt)
+        self.assertNotIn("/*", c_txt)
+        self.assertIn("IOHIDEventGetVendorDefinedData", c_txt)
+        self.assertIn("CV3DSLAMCalibrationDetectRuntimeHardware", c_txt)
+        pl = plistlib.loads(p_path.read_bytes())
+        bundles = pl["Filter"]["Bundles"]
+        for bid in ("com.apple.coremotion", "com.apple.ARKit", "com.apple.AppleCV3D", "com.apple.compass", "com.apple.measure"):
+            self.assertIn(bid, bundles)
+        ota_src = (ROOT / "scripts/build_ota_release.py").read_text(encoding="utf-8")
+        self.assertIn('"id": "a10_motion_ar_fix"', ota_src)
+        self.assertIn('"version": "1.0.2"', ota_src)
+        helper_src = (ROOT / "src/yigitzra1n_app/yigitzra1n_helper.m").read_text(encoding="utf-8")
+        self.assertIn("needsPhotoTNR", helper_src)
+        self.assertIn("StereoFusionSupported", helper_src)
+        self.assertIn("restart_compass_measure", helper_src)
+        models_src = (ROOT / "src/yigitzra1n_app/AppModels.swift").read_text(encoding="utf-8")
+        self.assertIn("var warnings: [String]?", models_src)
+        updates_src = (ROOT / "src/yigitzra1n_app/UpdatesView.swift").read_text(encoding="utf-8")
+        self.assertIn("state.otaWarnings", updates_src)
+
+
 class TestSyntaxChecks(unittest.TestCase):
     def test_all_python_scripts_compile(self):
         py_files = sorted(

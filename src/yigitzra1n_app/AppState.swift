@@ -61,6 +61,7 @@ final class AppState: ObservableObject {
     @Published var isApplyingOta: Bool = false
     @Published var otaStatusText: String?
     @Published var otaError: String?
+    @Published var otaWarnings: [String] = []
     @Published var otaNeedsRespring: Bool = false
     @Published var otaNeedsReboot: Bool = false
 
@@ -962,6 +963,7 @@ final class AppState: ObservableObject {
         let expectedSha = otaManifest?.archiveSha256 ?? ""
         isApplyingOta = true
         otaError = nil
+        otaWarnings = []
         otaStatusText = "Downloading OTA patches..."
         NetworkService.shared.downloadFile(from: zipAsset.browserDownloadUrl) { result in
             switch result {
@@ -1011,6 +1013,7 @@ final class AppState: ObservableObject {
                             if res.needsReboot == true {
                                 self.otaNeedsReboot = true
                             }
+                            self.otaWarnings = res.warnings ?? []
                             if appliedList.isEmpty {
                                 self.otaStatusText = "All OTA patches are already up to date."
                             } else {

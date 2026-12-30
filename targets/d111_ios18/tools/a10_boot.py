@@ -843,7 +843,7 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                         llb_bnch = _extract_img4_bnch(llb_img4)
                         rec_nonc = info.get("NONC", "").strip().lower()
                         bnch_mismatch = bool(llb_bnch and rec_nonc and not (llb_bnch.startswith(rec_nonc) or rec_nonc.startswith(llb_bnch)))
-                        if bnch_mismatch:
+                        if bnch_mismatch and recovery_hits >= 2:
                             attempt_reason = "post_llb_recovery_bnch_mismatch"
                             print(f"  [!] Stale boot bundle detected: llb.img4 BNCH ({llb_bnch[:12]}...) != device Recovery NONC ({rec_nonc[:12]}...).", flush=True)
                             bdir = os.path.dirname(os.path.abspath(llb_img4))
@@ -853,6 +853,16 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                                         nf.write(rec_nonc + "\n")
                                 except OSError:
                                     pass
+                            meta_p = os.path.join(bdir, ".bundle_meta.json")
+                            im4m_p = os.path.join(bdir, "im4m")
+                            try:
+                                if os.path.isfile(meta_p) and os.path.isfile(im4m_p):
+                                    if '"device_apticket"' in open(meta_p, "r", encoding="utf-8").read():
+                                        bak_p = os.path.join(bdir, "im4m.device_apticket.bak")
+                                        if not os.path.isfile(bak_p):
+                                            shutil.copy2(im4m_p, bak_p)
+                            except OSError:
+                                pass
                             for fn in ("llb.img4", "im4m", ".bundle_meta.json"):
                                 sp = os.path.join(bdir, fn)
                                 if os.path.isfile(sp):
@@ -863,7 +873,10 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                             print(f"  [!] Quarantined stale bundle in {bdir} (*.stale) — re-run 'install' (if restored/installed elsewhere) or 'boot' to re-sign.", flush=True)
                             need_reset = True
                             break
-                        print("  [!] Device entered Recovery after LLB — saving auto-boot=true without rebooting...", flush=True)
+                        if bnch_mismatch:
+                            print(f"  [!] Device entered Recovery after LLB (BNCH {llb_bnch[:12]}... != NONC {rec_nonc[:12]}...) — saving auto-boot=true and retrying before quarantining...", flush=True)
+                        else:
+                            print("  [!] Device entered Recovery after LLB — saving auto-boot=true without rebooting...", flush=True)
                         if recovery_hits >= 2 and not bnch_mismatch:
                             print("  [!] Repeated post-LLB Recovery indicates stale device NVRAM (e.g. keybagd/auto-boot-once) or Preboot file mismatch.", flush=True)
                         need_reset = True

@@ -293,7 +293,7 @@ final class HelperBridge {
         if let res = try? JSONDecoder().decode(OtaApplyResult.self, from: r.stdout) {
             return res
         }
-        return OtaApplyResult(ok: false, error: r.stderr.isEmpty ? "Helper error (\(r.code))" : r.stderr, applied: nil, needsRespring: nil, needsReboot: nil, installedPatches: nil)
+        return OtaApplyResult(ok: false, error: r.stderr.isEmpty ? "Helper error (\(r.code))" : r.stderr, applied: nil, needsRespring: nil, needsReboot: nil, installedPatches: nil, warnings: nil)
     }
 
     func setWifiSSH(enabled: Bool) -> HelperResult {
