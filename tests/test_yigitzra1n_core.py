@@ -885,6 +885,38 @@ class TestV611Fixes(unittest.TestCase):
         self.assertEqual(patch_pmu.PATCH_VERSIONS["siri_mic_fix"], "1.1")
 
 
+class TestV615Fixes(unittest.TestCase):
+    def test_fedora_libusb_and_ostree_detection(self):
+        env_sh = (ROOT / "scripts/00_check_env.sh").read_text(encoding="utf-8")
+        self.assertIn("/usr/lib64/libusb-1.0.so.0", env_sh)
+        self.assertIn("pkg-config --exists libusb-1.0", env_sh)
+        self.assertIn("/sbin/ldconfig -p", env_sh)
+        self.assertIn("rpm-ostree install", env_sh)
+
+    def test_a10_patch_guard_and_preboot_firmware_priority(self):
+        sh_src = (ROOT / "yigitzra1n.sh").read_text(encoding="utf-8")
+        self.assertIn("is not used on $A10_LABEL", sh_src)
+        self.assertIn('if [ -n "$active_h" ] && [ -f "$d/$active_h/usr/standalone/firmware/sep-firmware.img4" ]; then', sh_src)
+
+    def test_a10_tar_create_atomic_and_nonempty(self):
+        sys.path.insert(0, str(ROOT / "targets/d111_ios18/tools"))
+        import a10_host
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src"
+            src.mkdir()
+            (src / "hello.txt").write_text("ok\n", encoding="utf-8")
+            out_tar = Path(td) / "nested" / "out.tar"
+            a10_host.tar_create(str(out_tar), str(src))
+            self.assertTrue(out_tar.is_file())
+            self.assertGreater(out_tar.stat().st_size, 0)
+            self.assertFalse(list((Path(td) / "nested").glob("*.tmp.*")))
+
+    def test_helper_remove_restore_jb_preserves_a10_gmr(self):
+        helper_src = (ROOT / "src/yigitzra1n_app/yigitzra1n_helper.m").read_text(encoding="utf-8")
+        self.assertGreaterEqual(helper_src.count("if (!isA10 && gmrPid > 1)"), 2)
+        self.assertIn('symlink("/Applications/Sileo.app", "/var/jb/Applications/Sileo.app")', helper_src)
+
+
 class TestSyntaxChecks(unittest.TestCase):
     def test_all_python_scripts_compile(self):
         py_files = sorted(

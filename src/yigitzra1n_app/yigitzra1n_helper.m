@@ -2911,18 +2911,22 @@ static int cmd_remove_jb(void) {
         chmod(JB_REMOVED_MARKER, 0644);
     }
 
-    // Stop SSH listener cleanly while keeping active GMR daemon socket alive
+    BOOL isA10 = is_a10_ios18_host();
+    // Stop SSH listener cleanly while keeping active GMR daemon socket alive.
+    // On A10 iOS 18, ios16_sshd_launcher is exclusively the GMR root daemon (SSH is dropbear),
+    // so never SIGTERM it on A10 or when its PID file cannot be read.
     pid_t gmrPid = read_gmr_pid();
     native_kill_by_name_except(@[@"sshd", @"dropbear"], SIGTERM, gmrPid);
     usleep(300000);
     native_kill_by_name_except(@[@"sshd", @"dropbear"], SIGKILL, gmrPid);
-    native_kill_by_name_except(@[@"ios16_sshd_launcher"], SIGTERM, gmrPid);
+    if (!isA10 && gmrPid > 1) {
+        native_kill_by_name_except(@[@"ios16_sshd_launcher"], SIGTERM, gmrPid);
+    }
 
     rmdir(JB_ROOT_STASH_DIR);
     rmdir(JB_VAR_STASH_DIR);
     ensure_rootfs_ro();
 
-    BOOL isA10 = is_a10_ios18_host();
     NSMutableDictionary *res = [@{
         @"ok": @YES,
         @"jb_removed": @YES,
@@ -3019,6 +3023,10 @@ static int cmd_restore_jb(void) {
 
     unlink(JB_REMOVED_MARKER);
 
+    if (access("/Applications/Sileo.app", F_OK) == 0 && access("/var/jb/Applications", F_OK) == 0 && access("/var/jb/Applications/Sileo.app", F_OK) != 0) {
+        symlink("/Applications/Sileo.app", "/var/jb/Applications/Sileo.app");
+    }
+
     NSString *uicacheBin = (access("/var/jb/usr/bin/uicache", X_OK) == 0)
         ? @"/var/jb/usr/bin/uicache"
         : ((access("/cores/binpack/usr/bin/uicache", X_OK) == 0) ? @"/cores/binpack/usr/bin/uicache" : nil);
@@ -3029,8 +3037,11 @@ static int cmd_restore_jb(void) {
         run_tool(@"/cores/binpack/bin/sh", @[@"/private/etc/rc.d/99_ygr_sshd.sh"]);
     }
 
-    // Restart non-GMR launcher so launchd brings sshd & ElleKit back while GMR stays up
-    native_kill_by_name_except(@[@"ios16_sshd_launcher"], SIGTERM, read_gmr_pid());
+    // Restart non-GMR launcher on A9 so launchd brings sshd & ElleKit back while GMR stays up.
+    pid_t gmrPid = read_gmr_pid();
+    if (!isA10 && gmrPid > 1) {
+        native_kill_by_name_except(@[@"ios16_sshd_launcher"], SIGTERM, gmrPid);
+    }
 
     rmdir(JB_ROOT_STASH_DIR);
     rmdir(JB_VAR_STASH_DIR);

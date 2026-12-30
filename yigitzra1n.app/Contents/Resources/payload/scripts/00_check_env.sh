@@ -100,19 +100,29 @@ _find_libusb_linux() {
     /usr/lib/x86_64-linux-gnu/libusb-1.0.so.0 \
     /usr/lib/x86_64-linux-gnu/libusb-1.0.so \
     /lib/x86_64-linux-gnu/libusb-1.0.so.0 \
+    /usr/lib/aarch64-linux-gnu/libusb-1.0.so.0 \
+    /usr/lib/aarch64-linux-gnu/libusb-1.0.so \
+    /usr/lib64/libusb-1.0.so.0 \
+    /usr/lib64/libusb-1.0.so \
+    /lib64/libusb-1.0.so.0 \
     /usr/lib/libusb-1.0.so.0 \
+    /usr/lib/libusb-1.0.so \
+    /usr/local/lib64/libusb-1.0.so.0 \
     /usr/local/lib/libusb-1.0.so.0; do
     if [[ -e "$p" ]]; then
       return 0
     fi
   done
-  ldconfig -p 2>/dev/null | grep -q 'libusb-1\.0\.so'
+  if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists libusb-1.0 2>/dev/null; then
+    return 0
+  fi
+  (ldconfig -p 2>/dev/null || /sbin/ldconfig -p 2>/dev/null || /usr/sbin/ldconfig -p 2>/dev/null) | grep -q 'libusb-1\.0\.so'
 }
 
 _find_header_linux() {
   local rel="$1"
   local base
-  for base in /usr/include /usr/local/include /usr/include/x86_64-linux-gnu; do
+  for base in /usr/include /usr/local/include /usr/include/x86_64-linux-gnu /usr/include/aarch64-linux-gnu; do
     if [[ -f "${base}/${rel}" ]]; then
       return 0
     fi
@@ -196,6 +206,9 @@ _print_linux_manual_install_hint() {
     echo "        Install Arch Linux packages:" >&2
     echo "          sudo pacman -S --needed curl tar unzip binutils python clang lld llvm zstd libimobiledevice usbmuxd sshpass 7zip libusb openssl zlib util-linux-libs json-c libplist" >&2
     echo "          # AUR packages (irecovery + hfsprogs): yay -S libirecovery hfsprogs   (or: paru -S libirecovery hfsprogs)" >&2
+  elif [[ -f /run/ostree-booted ]] && command -v rpm-ostree >/dev/null 2>&1; then
+    echo "        Install Fedora Silverblue/Kinoite (rpm-ostree) packages, then reboot:" >&2
+    echo "          rpm-ostree install curl tar unzip binutils python3 clang lld llvm zstd libimobiledevice-utils usbmuxd libirecovery-utils sshpass 7zip libusb1-devel openssl-devel zlib-devel libuuid json-c libplist hfsplus-tools" >&2
   elif command -v dnf >/dev/null 2>&1; then
     echo "        Install Fedora/RHEL packages:" >&2
     echo "          sudo dnf install -y curl tar unzip binutils python3 clang lld llvm zstd libimobiledevice-utils usbmuxd libirecovery-utils sshpass 7zip libusb1-devel openssl-devel zlib-devel libuuid json-c libplist hfsplus-tools" >&2
@@ -371,6 +384,8 @@ _auto_install_linux_deps() {
     pm="apt"
   elif command -v pacman >/dev/null 2>&1; then
     pm="pacman"
+  elif [[ -f /run/ostree-booted ]] && command -v rpm-ostree >/dev/null 2>&1; then
+    return 1
   elif command -v dnf >/dev/null 2>&1; then
     pm="dnf"
   else

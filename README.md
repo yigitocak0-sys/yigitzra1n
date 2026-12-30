@@ -1,4 +1,4 @@
-# yigitzra1n v6.1.4
+# yigitzra1n v6.1.5
 
 **iOS 16.7.16 for iPhone 6s & iPhone 6s Plus, and iOS 18.7.12 for iPhone 7 & iPhone 7 Plus — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
@@ -23,6 +23,14 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 - **Desktop App redesign & USB fix:** Cleaner UI, faster background USB/DFU detection that doesn't conflict with `irecovery`, and fixed Manual DFU timing.
 - **SSH & Security:** Fresh installs keep `sshd` on USB localhost by default; added Wi-Fi SSH toggle and root password settings inside `yigitzra1n.app`.
 - **Stability fixes:** Auto-recovery for stale A10 LLB bundles, PosterBoard dylib check on `patch`, and macOS `fetch_deps` mount fix.
+
+### v6.1.5
+
+- Fixed Linux `libusb-1.0` detection on Fedora, RHEL, and immutable Silverblue/Kinoite hosts, caused by missing `/usr/lib64`, `pkg-config`, and `/sbin/ldconfig` checks in `00_check_env.sh`.
+- Fixed `./yigitzra1n.sh patch` failing with an unsupported A9 target error on iPhone 7 / 7 Plus (`A10`), caused by missing A10 command dispatch in `yigitzra1n.sh`.
+- Fixed A10 `Remove Jailbreak` / `Restore Jailbreak` breaking `yigitzra1n-helper` and leaving Sileo unlinked, caused by signaling `ios16_sshd_launcher` (the A10 GMR daemon) when its PID file was absent.
+- Fixed A9 Preboot UUID detection picking a stale `active` directory without `sep-firmware.img4`, caused by accepting `/active` before checking firmware presence.
+- Fixed missing `ygr_overlay_*.tar` errors during A10 `prepare`, caused by non-atomic archive writes in `a10_host.tar_create`.
 
 ### v6.1.4
 
@@ -100,7 +108,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v6.1.4.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v6.1.5.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -336,6 +344,14 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 - **SSH ve Güvenlik:** Yeni kurulumlarda `sshd` varsayılan olarak USB üzerinden çalışır; `yigitzra1n.app` içine Wi-Fi SSH ve root parolası ayarları eklendi.
 - **Kararlılık düzeltmeleri:** Eskiyen A10 LLB için otomatik yenileme, `patch` sırasında PosterBoard dylib kontrolü ve macOS `fetch_deps` mount düzeltmesi.
 
+### v6.1.5
+
+- Fedora, RHEL ve değişmez Silverblue/Kinoite sistemlerdeki Linux `libusb-1.0` algılama hatasını düzelttim; `00_check_env.sh` içinde `/usr/lib64`, `pkg-config` ve `/sbin/ldconfig` kontrolleri eksikti.
+- iPhone 7 / 7 Plus (`A10`) üzerinde `./yigitzra1n.sh patch` komutunun A9 hatasıyla çökmesini düzelttim; `yigitzra1n.sh` içinde A10 için `patch` yönlendirmesi eksikti.
+- A10 `Remove Jailbreak` / `Restore Jailbreak` sırasında `yigitzra1n-helper` bağlantısının kopmasını ve Sileo bağlantısının eksilmesini düzelttim; PID dosyası yokken A10 GMR daemon'ı olan `ios16_sshd_launcher` sonlandırılıyordu.
+- A9 Preboot UUID tespitinde `sep-firmware.img4` içermeyen eski `active` dizininin seçilmesini düzelttim; firmware varlığı doğrulanmadan `/active` doğrudan kabul ediliyordu.
+- A10 `prepare` sırasında eksik `ygr_overlay_*.tar` hatasını düzelttim; `a10_host.tar_create` arşivi atomik olmayan yolla yazıyordu.
+
 ### v6.1.4
 
 - iPhone 7 / 7 Plus (`A10`) boot ve Stage 2 kurulum hatasını (`post_stage1_not_pwnd`) düzelttim; `openra1n` sonrası `irecovery` çıktısında olmayan `PWND` etiketi zorunlu tutuluyordu.
@@ -412,7 +428,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.1.4.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.1.5.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash

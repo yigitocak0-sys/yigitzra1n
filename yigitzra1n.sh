@@ -2264,11 +2264,11 @@ cmd_fetch_preboot() {
   ssh_out="$(sshpass -p "${SSH_PASS:-alpine}" ssh "${ssh_opts[@]}" root@127.0.0.1 '
     check_dir() {
       d="$1"
+      active_h=""
       if [ -f "$d/active" ]; then
-        h=""
-        read -r h < "$d/active" || true
-        if [ -n "$h" ]; then
-          echo "PREBOOT_HASH=$h"
+        read -r active_h < "$d/active" || true
+        if [ -n "$active_h" ] && [ -f "$d/$active_h/usr/standalone/firmware/sep-firmware.img4" ]; then
+          echo "PREBOOT_HASH=$active_h"
           return 0
         fi
       fi
@@ -2279,6 +2279,10 @@ cmd_fetch_preboot() {
           return 0
         fi
       done
+      if [ -n "$active_h" ]; then
+        echo "PREBOOT_HASH=$active_h"
+        return 0
+      fi
       return 1
     }
     for existing in /private/preboot /mnt6 /tmp/_pb_mnt; do
@@ -3317,6 +3321,12 @@ if [[ "$RESOLVED_TARGET" == "d111_ios18" || "$RESOLVED_TARGET" == "d101_ios18" |
       ;;
     ssh-ramdisk)
       echo "[!] 'ssh-ramdisk' uses the A9 SSH RamDisk flow and is only for iPhone 6s / 6s Plus." >&2
+      exit 1
+      ;;
+    patch|patch-all|patch_all|patch-pmu|patch_pmu|patch-sileo|patch_sileo|patch-thermal|patch_thermal|fix-sileo|fix_sileo)
+      echo "[!] '$CMD' applies A9 (iPhone 6s / 6s Plus) PMU & RootFS patches and is not used on $A10_LABEL (iOS 18.7.12)." >&2
+      echo "    On $A10_LABEL, install fixes from yigitzra1n.app -> Updates on the device, or run:" >&2
+      echo "      ./yigitzra1n.sh prepare --target $RESOLVED_TARGET --force" >&2
       exit 1
       ;;
     doctor|prepare|install|boot)

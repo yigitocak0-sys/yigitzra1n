@@ -246,13 +246,18 @@ def dump_entitlements_macho(bin_path: str, out_plist: str) -> bool:
     return False
 
 def tar_create(out_tar: str, src_dir: str, files_from: str | None = None, excludes: list[str] | None = None, ustar: bool = False) -> None:
+    out_abs = os.path.abspath(out_tar)
+    os.makedirs(os.path.dirname(out_abs), exist_ok=True)
+    tmp_tar = f"{out_abs}.tmp.{os.getpid()}"
+    if os.path.lexists(tmp_tar):
+        os.remove(tmp_tar)
     if IS_MACOS:
         cmd = ["tar", "--no-mac-metadata", "--uid", "0", "--gid", "0", "--uname", "root", "--gname", "wheel"]
     else:
         cmd = ["tar", "--numeric-owner", "--owner=0", "--group=0"]
         if ustar:
             cmd.append("--format=ustar")
-    cmd += ["-cf", out_tar, "-C", src_dir]
+    cmd += ["-cf", tmp_tar, "-C", src_dir]
     if excludes:
         for ex in excludes:
             cmd += ["--exclude", ex]
@@ -260,7 +265,18 @@ def tar_create(out_tar: str, src_dir: str, files_from: str | None = None, exclud
         cmd += ["-T", files_from]
     else:
         cmd.append(".")
-    subprocess.check_call(cmd)
+    try:
+        subprocess.check_call(cmd)
+        if not os.path.isfile(tmp_tar) or os.path.getsize(tmp_tar) == 0:
+            raise RuntimeError(f"tar did not produce a non-empty archive at {tmp_tar}")
+        os.replace(tmp_tar, out_abs)
+    except Exception:
+        if os.path.lexists(tmp_tar):
+            try:
+                os.remove(tmp_tar)
+            except OSError:
+                pass
+        raise
 
 def _is_udif_dmg(path: str) -> bool:
     sz = os.path.getsize(path)
