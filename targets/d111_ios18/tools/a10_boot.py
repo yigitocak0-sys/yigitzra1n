@@ -718,6 +718,7 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                 return out
             dirty_nonc = ""
             recovery_hits = 0
+            first_rec_nonc = ""
             for attempt in range(1, 4):
                 attempt_reason = ""
                 if is_pongo_connected() or _is_pongo_visible_sysfs():
@@ -790,7 +791,13 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                 s1_has_pwnd = info.get("PWND", "N/A") not in ("", "N/A", "none")
                 s1_nonc = info.get("NONC", "")
                 if info.get("SRTG", "N/A") != "N/A" and not s1_has_pwnd:
-                    _log_raw(f"[stage1] warning: SecureROM DFU without PWND tag (rc={last_s1_rc}, nonc={s1_nonc[:12]})")
+                    attempt_reason = "post_stage1_not_pwnd"
+                    last_reason = attempt_reason
+                    attempt_reasons.append(attempt_reason)
+                    dirty_nonc = s1_nonc
+                    _log_raw(f"[stage1] SecureROM DFU without PWND tag (rc={last_s1_rc}, nonc={s1_nonc[:12]})")
+                    print("  [!] DFU exploit did not enter pwned DFU — unplug & replug USB-A cable and re-enter DFU cleanly...", flush=True)
+                    continue
                 print("  [2/5] Uploading patched LLB & waiting for stage-2 DFU...", flush=True)
                 r_llb = None
                 llb_sent = False
@@ -844,6 +851,15 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                         llb_bnch = _extract_img4_bnch(llb_img4)
                         rec_nonc = info.get("NONC", "").strip().lower()
                         bnch_mismatch = bool(llb_bnch and rec_nonc and not (llb_bnch.startswith(rec_nonc) or rec_nonc.startswith(llb_bnch)))
+                        if recovery_hits == 1 and rec_nonc:
+                            first_rec_nonc = rec_nonc
+                        random_nonc = bool(first_rec_nonc and rec_nonc and first_rec_nonc != rec_nonc)
+                        if bnch_mismatch and recovery_hits >= 2 and random_nonc:
+                            attempt_reason = "post_llb_recovery_random_nonc"
+                            print(f"  [!] Device is generating a new random APNonce on every boot ({first_rec_nonc[:12]}... -> {rec_nonc[:12]}...); NVRAM boot-nonce generator is not locked.", flush=True)
+                            print("  [!] Re-signing LLB to a one-time Recovery nonce cannot succeed; boot into stock iOS 15.8.8 once or re-run Step 1 to lock the generator.", flush=True)
+                            need_reset = True
+                            break
                         if bnch_mismatch and recovery_hits >= 2:
                             attempt_reason = "post_llb_recovery_bnch_mismatch"
                             print(f"  [!] Stale boot bundle detected: llb.img4 BNCH ({llb_bnch[:12]}...) != device Recovery NONC ({rec_nonc[:12]}...).", flush=True)

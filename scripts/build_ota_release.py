@@ -779,8 +779,8 @@ def main() -> None:
             {
                 "id": "siri_mic_fix",
                 "version": pv["siri_mic_fix"],
-                "title": "Siri & Keyboard Dictation Built-In Mic Fix",
-                "summary": "Patches VirtualAudio.plugin so CS42L71 codec microphone power ('iend') activates for SpeechDetection (vspd), fixing built-in mic Siri and Dictation with zero idle battery drain.",
+                "title": "Siri, Dictation & 6s Plus Call Audio Fix",
+                "summary": "Patches VirtualAudio.plugin for CS42L71 vspd mic power and restores missing iPhone 6s Plus (N66) cellular call routing, speaker/mic, EANC and Taptic tables.",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [],

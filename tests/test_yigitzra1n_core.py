@@ -826,6 +826,64 @@ class TestV611Fixes(unittest.TestCase):
         self.assertNotIn("TARGET_DIR", ov_src)
         self.assertIn('os.path.join(BASE, "src", "dylibs", "libygr_motion_ar.plist")', ov_src)
 
+    def test_v613_quick_fixes_regressions(self):
+        helper_src = (ROOT / "src/yigitzra1n_app/yigitzra1n_helper.m").read_text(encoding="utf-8")
+        self.assertIn("resolve_mg_plist_path", helper_src)
+        self.assertIn("MCMMetadataIdentifier", helper_src)
+        self.assertIn("resolve_mg_backup_path", helper_src)
+
+        boot_src = (ROOT / "targets/d111_ios18/tools/a10_boot.py").read_text(encoding="utf-8")
+        self.assertIn("post_stage1_not_pwnd", boot_src)
+        self.assertIn("post_llb_recovery_random_nonc", boot_src)
+        self.assertNotIn("#", "\n".join(ln for ln in boot_src.splitlines() if ln.lstrip().startswith("#") and not ln.startswith("#!")))
+
+        panic_src = (ROOT / "scripts/panic_tools.py").read_text(encoding="utf-8")
+        self.assertNotIn("| sort -u", panic_src)
+        self.assertIn("/var/jb/usr/bin", panic_src)
+
+        env_src = (ROOT / "scripts/00_check_env.sh").read_text(encoding="utf-8")
+        self.assertIn("zlib-ng-compat", env_src)
+
+        rootfs_sh = (ROOT / "scripts/06_build_rootfs.sh").read_text(encoding="utf-8")
+        self.assertNotIn('codesign -d --entitlements - --xml "$VA_BIN"', rootfs_sh)
+        self.assertNotIn('codesign -d --entitlements - --xml "$MNT_R16/usr/libexec/backboardd"', rootfs_sh)
+
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import patch_pmu
+        self.assertEqual(patch_pmu.detect_board_from_text("iPhone8,2\ntarget-type: J71s"), "n66ap")
+        self.assertEqual(patch_pmu.detect_board_from_text("iPhone8,2\ntarget-type: J71t"), "n66map")
+        self.assertEqual(patch_pmu.detect_board_from_text("N66AP\nJ71s"), "n66ap")
+        self.assertEqual(patch_pmu.detect_board_from_text("iPhone8,1\ntarget-type: J71s"), "n71ap")
+
+        inst_src = (ROOT / "scripts/install_yigitzra1n_app.py").read_text(encoding="utf-8")
+        self.assertIn("Failed to read SpringBoard binary over SSH", inst_src)
+        self.assertIn("/var/jb/usr/bin", inst_src)
+
+    def test_n66_virtualaudio_audio_patches_parity(self):
+        import re
+
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import patch_virtualaudio_vspd as pva
+
+        self.assertEqual(len(pva.N66_AUDIO_PATCHES), 8)
+        helper_src = (ROOT / "src/yigitzra1n_app/yigitzra1n_helper.m").read_text(encoding="utf-8")
+        self.assertIn("is_n66_host", helper_src)
+        self.assertIn("kN66VirtualAudioPatches", helper_src)
+        m = re.search(r"kN66VirtualAudioPatches\[\]\s*=\s*\{(.*?)\};", helper_src, re.S)
+        self.assertIsNotNone(m)
+        c_entries = re.findall(r"\{\s*(0x[0-9A-Fa-f]+)U,\s*(\d+),\s*(0x[0-9A-Fa-f]+)U,\s*(0x[0-9A-Fa-f]+)U\s*\}", m.group(1))
+        self.assertEqual(len(c_entries), len(pva.N66_AUDIO_PATCHES))
+        import struct as _st
+        for (_lbl, off, fmt, orig, pat), (c_off, c_sz, c_orig, c_pat) in zip(pva.N66_AUDIO_PATCHES, c_entries):
+            self.assertEqual(int(c_off, 16), off)
+            self.assertEqual(int(c_sz), _st.calcsize(fmt))
+            self.assertEqual(int(c_orig, 16), orig)
+            self.assertEqual(int(c_pat, 16), pat)
+        # Ensure SW4 product-name string table entry (0x4991c0 = "n66") is NOT patched
+        self.assertNotIn(0x4991C0, [off for _, off, _, _, _ in pva.N66_AUDIO_PATCHES])
+        import patch_pmu
+        self.assertEqual(patch_pmu.PATCH_VERSIONS["siri_mic_fix"], "1.1")
+
 
 class TestSyntaxChecks(unittest.TestCase):
     def test_all_python_scripts_compile(self):

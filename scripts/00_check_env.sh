@@ -453,10 +453,12 @@ fi
 set -e
 zip_pkg="7zip"
 pacman -Si 7zip >/dev/null 2>&1 || zip_pkg="p7zip"
+zlib_pkg="zlib"
+pacman -Qq zlib-ng-compat >/dev/null 2>&1 && zlib_pkg=""
 extra_pkgs=""
 pacman -Si libirecovery >/dev/null 2>&1 && extra_pkgs="$extra_pkgs libirecovery"
 pacman -Si openssl-3 >/dev/null 2>&1 && extra_pkgs="$extra_pkgs openssl-3"
-pacman -S --needed --noconfirm curl tar unzip binutils python clang lld llvm zstd libimobiledevice usbmuxd $extra_pkgs sshpass "$zip_pkg" libusb openssl zlib util-linux-libs json-c libplist
+pacman -S --needed --noconfirm curl tar unzip binutils python clang lld llvm zstd libimobiledevice usbmuxd $extra_pkgs sshpass "$zip_pkg" libusb openssl $zlib_pkg util-linux-libs json-c libplist
 if command -v systemctl >/dev/null 2>&1; then
   systemctl start usbmuxd >/dev/null 2>&1 || true
 fi

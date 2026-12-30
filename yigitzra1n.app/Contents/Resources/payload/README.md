@@ -1,4 +1,4 @@
-# yigitzra1n v6.1.2
+# yigitzra1n v6.1.3
 
 **iOS 16.7.16 for iPhone 6s & iPhone 6s Plus, and iOS 18.7.12 for iPhone 7 & iPhone 7 Plus — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
@@ -23,6 +23,13 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 - **Desktop App redesign & USB fix:** Cleaner UI, faster background USB/DFU detection that doesn't conflict with `irecovery`, and fixed Manual DFU timing.
 - **SSH & Security:** Fresh installs keep `sshd` on USB localhost by default; added Wi-Fi SSH toggle and root password settings inside `yigitzra1n.app`.
 - **Stability fixes:** Auto-recovery for stale A10 LLB bundles, PosterBoard dylib check on `patch`, and macOS `fetch_deps` mount fix.
+
+### v6.1.3
+
+- Fixed iPhone 6s Plus (`n66_ios16`) silent cellular call audio, greyed-out speaker button, and Siri/Dictation mic (`siri_mic_fix 1.1`), caused by missing enum-108 routing, mic, EANC, and device tables in `VirtualAudio.plugin`.
+- Fixed `MobileGestalt.plist not accessible (errno=2)` in `yigitzra1n.app`, caused by a hardcoded SystemGroup path that missed UUID container directories.
+- Fixed A10 Linux `BNCH != NONC` Recovery loop in `a10_boot.py`, caused by uploading LLB without a pwned DFU check and re-signing one-time random nonces.
+- Fixed `panic-check` SSH listing failure on iOS 18, Arch/CachyOS `pacman zlib-ng-compat` conflict, `patch_pmu.py` 6s Plus board detection, macOS 12 `VirtualAudio`/`backboardd` entitlement extraction, and 0-byte `SpringBoard` guard in `install_yigitzra1n_app.py`.
 
 ### v6.1.2
 
@@ -89,7 +96,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v6.1.2.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v6.1.3.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -325,6 +332,13 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 - **SSH ve Güvenlik:** Yeni kurulumlarda `sshd` varsayılan olarak USB üzerinden çalışır; `yigitzra1n.app` içine Wi-Fi SSH ve root parolası ayarları eklendi.
 - **Kararlılık düzeltmeleri:** Eskiyen A10 LLB için otomatik yenileme, `patch` sırasında PosterBoard dylib kontrolü ve macOS `fetch_deps` mount düzeltmesi.
 
+### v6.1.3
+
+- iPhone 6s Plus (`n66_ios16`) hücresel arama ses/hoparlör pasifliği ve Siri/Dikte mikrofonunu düzelttim (`siri_mic_fix 1.1`); `VirtualAudio.plugin` içinde eksik enum-108 yönlendirme, mikrofon, EANC ve cihaz tabloları buna yol açıyordu.
+- `yigitzra1n.app` içindeki `MobileGestalt.plist not accessible (errno=2)` hatasını düzelttim; sabit SystemGroup yolu UUID konteyner klasörlerini kaçırıyordu.
+- A10 Linux `BNCH != NONC` Recovery döngüsünü düzelttim; `a10_boot.py` pwned DFU doğrulamadan LLB gönderip tek kullanımlık rastgele nonce'ları yeniden imzalıyordu.
+- iOS 18 `panic-check` SSH listeleme hatasını, Arch/CachyOS `pacman zlib-ng-compat` çakışmasını, `patch_pmu.py` 6s Plus board tespitini, macOS 12 `VirtualAudio`/`backboardd` entitlement çıkarımını ve `install_yigitzra1n_app.py` boş `SpringBoard` okumasını düzelttim.
+
 ### v6.1.2
 
 - `a10_motion_ar_fix` OTA kurulumundaki `Disallowed OTA file path` hatasını düzelttim; helper izin listesinde `/private/var/jb/usr/lib/TweakInject/` yolu eksikti.
@@ -390,7 +404,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.1.2.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.1.3.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash

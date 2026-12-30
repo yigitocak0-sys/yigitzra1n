@@ -499,10 +499,53 @@ static BOOL write_plist_atomic(NSDictionary *dict, NSString *path, uid_t uid, gi
     return write_data_atomic_fsync(data, path, uid, gid, mode);
 }
 
+static NSString *resolve_mg_plist_path(void) {
+    static NSString *cachedPath = nil;
+    if (cachedPath.length > 0 && access(cachedPath.UTF8String, F_OK) == 0) {
+        return cachedPath;
+    }
+    if (access(MG_PLIST_PATH, F_OK) == 0) {
+        cachedPath = @MG_PLIST_PATH;
+        return cachedPath;
+    }
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *sgRoot = @"/var/containers/Shared/SystemGroup";
+    NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:sgRoot error:nil];
+    NSString *fallback = nil;
+    for (NSString *entry in entries) {
+        NSString *dir = [sgRoot stringByAppendingPathComponent:entry];
+        NSString *cand = [dir stringByAppendingPathComponent:@"Library/Caches/com.apple.MobileGestalt.plist"];
+        if (access(cand.UTF8String, F_OK) != 0) continue;
+        NSString *metaPath = [dir stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"];
+        NSDictionary *meta = read_plist_dict(metaPath);
+        NSString *ident = [meta[@"MCMMetadataIdentifier"] isKindOfClass:[NSString class]] ? meta[@"MCMMetadataIdentifier"] : nil;
+        if ([ident isEqualToString:@"systemgroup.com.apple.mobilegestaltcache"]) {
+            cachedPath = cand;
+            return cachedPath;
+        }
+        if (!fallback) fallback = cand;
+    }
+    if (fallback) {
+        cachedPath = fallback;
+        return cachedPath;
+    }
+    return @MG_PLIST_PATH;
+}
+
+static NSString *resolve_mg_backup_path(void) {
+    NSString *plistPath = resolve_mg_plist_path();
+    NSString *siblingBak = [plistPath stringByAppendingString:@".yigitzra1n.orig"];
+    if (access(siblingBak.UTF8String, F_OK) == 0) return siblingBak;
+    if (access(MG_BACKUP_PATH, F_OK) == 0) return @MG_BACKUP_PATH;
+    return siblingBak;
+}
+
 static BOOL ensure_mg_backup(NSString **errOut) {
     NSFileManager *fm = [NSFileManager defaultManager];
-    if ([fm fileExistsAtPath:@MG_BACKUP_PATH]) {
-        NSDictionary *existing = read_plist_dict(@MG_BACKUP_PATH);
+    NSString *mgPath = resolve_mg_plist_path();
+    NSString *bakPath = resolve_mg_backup_path();
+    if ([fm fileExistsAtPath:bakPath]) {
+        NSDictionary *existing = read_plist_dict(bakPath);
         if (existing && [existing[@"CacheExtra"] isKindOfClass:[NSDictionary class]]) {
             return YES;
         }
@@ -511,15 +554,15 @@ static BOOL ensure_mg_backup(NSString **errOut) {
         }
         return NO;
     }
-    if (access(MG_PLIST_PATH, R_OK) != 0) {
+    if (access(mgPath.UTF8String, R_OK) != 0) {
         int e = errno;
         if (errOut) {
-            *errOut = [NSString stringWithFormat:@"MobileGestalt.plist not accessible (euid=%u, errno=%d: %s)", (unsigned)geteuid(), e, strerror(e)];
+            *errOut = [NSString stringWithFormat:@"MobileGestalt.plist not accessible at %@ (euid=%u, errno=%d: %s)", mgPath, (unsigned)geteuid(), e, strerror(e)];
         }
         return NO;
     }
     NSError *readErr = nil;
-    NSData *orig = [NSData dataWithContentsOfFile:@MG_PLIST_PATH options:0 error:&readErr];
+    NSData *orig = [NSData dataWithContentsOfFile:mgPath options:0 error:&readErr];
     if (!orig || orig.length < 100) {
         if (errOut) {
             *errOut = [NSString stringWithFormat:@"Cannot read MobileGestalt.plist (euid=%u, %@)", (unsigned)geteuid(), readErr.localizedDescription ?: @"empty"];
@@ -535,7 +578,7 @@ static BOOL ensure_mg_backup(NSString **errOut) {
         return NO;
     }
     NSString *writeDetail = nil;
-    if (!write_data_atomic_fsync_err(orig, @MG_BACKUP_PATH, 0, 0, 0644, &writeDetail)) {
+    if (!write_data_atomic_fsync_err(orig, bakPath, 0, 0, 0644, &writeDetail)) {
         if (errOut) {
             *errOut = [NSString stringWithFormat:@"Failed to create MobileGestalt backup (%@)", writeDetail ?: @"write error"];
         }
@@ -957,19 +1000,64 @@ static BOOL file_contains_ascii(NSString *path, const char *needle) {
     return memmem(d.bytes, d.length, needle, nlen) != NULL;
 }
 
+static BOOL is_n66_host(void) {
+    NSString *model = read_sysctl_string("hw.model") ?: @"";
+    if ([model hasPrefix:@"N66"] || [model hasPrefix:@"n66"]) return YES;
+    NSString *machine = read_sysctl_string("hw.machine") ?: @"";
+    if ([machine isEqualToString:@"iPhone8,2"]) return YES;
+    return NO;
+}
+
+typedef struct {
+    uint32_t off;
+    uint8_t size;
+    uint32_t orig;
+    uint32_t patched;
+} N66VirtualAudioPatch;
+
+static const N66VirtualAudioPatch kN66VirtualAudioPatches[] = {
+    { 0x498CC4U, 2, 0x044EU,      0x03F9U      },
+    { 0x498E22U, 2, 0x00D3U,      0x003DU      },
+    { 0x49902EU, 2, 0x0835U,      0x05CEU      },
+    { 0x4992BCU, 1, 0x7FU,        0x69U        },
+    { 0x4995BEU, 2, 0x0017U,      0x01F7U      },
+    { 0x4996C0U, 1, 0x6DU,        0x65U        },
+    { 0x0F20CCU, 4, 0x7101B81FU,  0x7101B01FU  },
+    { 0x3D61ACU, 4, 0x7101BA9FU,  0x7101B29FU  },
+};
+
 static BOOL check_virtualaudio_vspd_patched(void) {
     static int cached = -1;
     if (cached >= 0) return cached == 1;
+    BOOL vspdOk = NO;
     int fd = open("/Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio", O_RDONLY);
     if (fd >= 0) {
         uint32_t words[3] = {0, 0, 0};
         ssize_t got = pread(fd, words, sizeof(words), 0x1c4ba4);
-        close(fd);
         if (got == (ssize_t)sizeof(words) &&
             words[0] == 0x6B0D023FU && words[1] == 0x7A5F0164U && words[2] == 0x1A801140U) {
+            vspdOk = YES;
+        }
+        if (vspdOk && is_n66_host()) {
+            for (size_t i = 0; i < sizeof(kN66VirtualAudioPatches) / sizeof(kN66VirtualAudioPatches[0]); i++) {
+                const N66VirtualAudioPatch *p = &kN66VirtualAudioPatches[i];
+                uint32_t val = 0;
+                if (pread(fd, &val, p->size, p->off) != (ssize_t)p->size || val != p->patched) {
+                    close(fd);
+                    cached = 0;
+                    return NO;
+                }
+            }
+        }
+        close(fd);
+        if (vspdOk) {
             cached = 1;
             return YES;
         }
+    }
+    if (is_n66_host()) {
+        cached = 0;
+        return NO;
     }
     NSData *d = [NSData dataWithContentsOfFile:@"/Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio"
                                        options:NSDataReadingMappedIfSafe error:nil];
@@ -1442,8 +1530,10 @@ static NSDictionary *read_ssh_security_status(void) {
 }
 
 static int cmd_status(void) {
-    NSDictionary *mg = read_plist_dict(@MG_PLIST_PATH) ?: @{};
-    NSDictionary *origMg = read_plist_dict(@MG_BACKUP_PATH) ?: mg;
+    NSString *mgPath = resolve_mg_plist_path();
+    NSString *bakPath = resolve_mg_backup_path();
+    NSDictionary *mg = read_plist_dict(mgPath) ?: @{};
+    NSDictionary *origMg = read_plist_dict(bakPath) ?: mg;
     NSDictionary *ce = mg[@"CacheExtra"] ?: @{};
     NSDictionary *origCe = origMg[@"CacheExtra"] ?: @{};
     NSDictionary *art = ce[@"oPeik/9e8lQWMszEjbPzng"] ?: @{};
@@ -1522,7 +1612,7 @@ static int cmd_status(void) {
         @"ios_version": ce[@"qNNddlUK+B/YlooNoymwgA"] ?: defaultIos,
         @"build_version": ce[@"mZfUC7qo4pURNhyMHZ62RQ"] ?: defaultBuild,
         @"pmu_active": @(check_pmu_active()),
-        @"has_gestalt_backup": @([[NSFileManager defaultManager] fileExistsAtPath:@MG_BACKUP_PATH]),
+        @"has_gestalt_backup": @([[NSFileManager defaultManager] fileExistsAtPath:bakPath]),
         @"device_client_id": derive_device_client_id(origMg),
         @"tweaks": tweaks,
         @"posterboard": read_posterboard_status(),
@@ -1618,8 +1708,10 @@ static BOOL apply_tweaks_dict(NSDictionary *cfg, BOOL saveState, NSString **errO
         return NO;
     }
 
-    NSMutableDictionary *mg = read_plist_dict(@MG_PLIST_PATH);
-    NSDictionary *origMg = read_plist_dict(@MG_BACKUP_PATH);
+    NSString *mgPath = resolve_mg_plist_path();
+    NSString *bakPath = resolve_mg_backup_path();
+    NSMutableDictionary *mg = read_plist_dict(mgPath);
+    NSDictionary *origMg = read_plist_dict(bakPath);
     if (!mg || !origMg) {
         if (errOut) *errOut = @"Cannot load MobileGestalt.plist";
         return NO;
@@ -1722,7 +1814,7 @@ static BOOL apply_tweaks_dict(NSDictionary *cfg, BOOL saveState, NSString **errO
     }
 
     mg[@"CacheExtra"] = ce;
-    if (!write_plist_atomic(mg, @MG_PLIST_PATH, 501, 0, 0644)) {
+    if (!write_plist_atomic(mg, mgPath, 501, 0, 0644)) {
         if (errOut) *errOut = @"Failed to write MobileGestalt.plist";
         return NO;
     }
@@ -1857,7 +1949,7 @@ static int cmd_boot_reapply(void) {
     NSDictionary *mg = nil;
     NSDictionary *ce = nil;
     for (int attempt = 0; attempt < 4; attempt++) {
-        mg = read_plist_dict(@MG_PLIST_PATH);
+        mg = read_plist_dict(resolve_mg_plist_path());
         ce = [mg[@"CacheExtra"] isKindOfClass:[NSDictionary class]] ? mg[@"CacheExtra"] : nil;
         if (ce.count > 0) break;
         usleep(750000);
@@ -1932,10 +2024,12 @@ static int cmd_boot_reapply(void) {
 
 static int cmd_reset_all(void) {
     NSFileManager *fm = [NSFileManager defaultManager];
-    if ([fm fileExistsAtPath:@MG_BACKUP_PATH]) {
-        NSData *orig = [NSData dataWithContentsOfFile:@MG_BACKUP_PATH];
+    NSString *mgPath = resolve_mg_plist_path();
+    NSString *bakPath = resolve_mg_backup_path();
+    if ([fm fileExistsAtPath:bakPath]) {
+        NSData *orig = [NSData dataWithContentsOfFile:bakPath];
         if (orig && orig.length > 100) {
-            write_data_atomic_fsync(orig, @MG_PLIST_PATH, 501, 0, 0644);
+            write_data_atomic_fsync(orig, mgPath, 501, 0, 0644);
         }
     }
     [fm removeItemAtPath:@RES_PLIST_PATH error:nil];
@@ -4232,16 +4326,39 @@ static BOOL patch_virtualaudio_vspd_binary(NSString **errOut) {
         0x40, 0x11, 0x80, 0x1A
     };
 
-    uint8_t *hit = (uint8_t *)memmem(bytes, data.length, patchedSig, sizeof(patchedSig));
-    if (hit) {
-        // Already patched; verify ad-hoc signature is intact and bounce mediaserverd
-        run_tool(@"/var/jb/usr/bin/killall", @[@"-9", @"mediaserverd"]);
-        return YES;
-    }
-    hit = (uint8_t *)memmem(bytes, data.length, origSig, sizeof(origSig));
-    if (!hit) {
+    uint8_t *vspdDone = (uint8_t *)memmem(bytes, data.length, patchedSig, sizeof(patchedSig));
+    uint8_t *vspdOrig = vspdDone ? NULL : (uint8_t *)memmem(bytes, data.length, origSig, sizeof(origSig));
+    if (!vspdDone && !vspdOrig) {
         if (errOut) *errOut = @"Could not locate VirtualAudio vspd mic-power check pattern";
         return NO;
+    }
+
+    BOOL changed = NO;
+    BOOL needN66 = is_n66_host();
+    if (vspdOrig) {
+        changed = YES;
+    }
+    if (needN66) {
+        for (size_t i = 0; i < sizeof(kN66VirtualAudioPatches) / sizeof(kN66VirtualAudioPatches[0]); i++) {
+            const N66VirtualAudioPatch *p = &kN66VirtualAudioPatches[i];
+            if ((size_t)p->off + p->size > data.length) {
+                if (errOut) *errOut = @"VirtualAudio binary too small for N66 audio table patch";
+                return NO;
+            }
+            uint32_t cur = 0;
+            memcpy(&cur, bytes + p->off, p->size);
+            if (cur == p->orig) {
+                changed = YES;
+            } else if (cur != p->patched) {
+                if (errOut) *errOut = [NSString stringWithFormat:@"VirtualAudio N66 patch mismatch at 0x%x (got 0x%x)", p->off, cur];
+                return NO;
+            }
+        }
+    }
+
+    if (!changed) {
+        run_tool(@"/var/jb/usr/bin/killall", @[@"-9", @"mediaserverd"]);
+        return YES;
     }
 
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -4250,9 +4367,17 @@ static BOOL patch_virtualaudio_vspd_binary(NSString **errOut) {
         [fm copyItemAtPath:vaPath toPath:vaBak error:nil];
     }
 
-    // Apply single 4-byte instruction patch
-    uint32_t newWord = 0x7A5F0164U;
-    memcpy(hit + 4, &newWord, 4);
+    if (vspdOrig) {
+        uint32_t newWord = 0x7A5F0164U;
+        memcpy(vspdOrig + 4, &newWord, 4);
+    }
+    if (needN66) {
+        for (size_t i = 0; i < sizeof(kN66VirtualAudioPatches) / sizeof(kN66VirtualAudioPatches[0]); i++) {
+            const N66VirtualAudioPatch *p = &kN66VirtualAudioPatches[i];
+            uint32_t val = p->patched;
+            memcpy(bytes + p->off, &val, p->size);
+        }
+    }
 
     if (!resign_macho_bundle_adhoc_and_replace(data, vaPath, @"com.apple.audio.CoreAudio.VirtualAudio", errOut)) {
         return NO;

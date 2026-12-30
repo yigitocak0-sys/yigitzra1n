@@ -83,9 +83,11 @@ def summarize_ips(path: Path) -> dict:
     }
 
 def pull_panic_files(host: str, port: int, password: str, ssh_opts: list[str], dest_dir: Path) -> list[Path]:
+    remote_path_prefix = 'export PATH="/var/jb/usr/bin:/var/jb/bin:/usr/sbin:/usr/bin:/bin:/sbin:$PATH"; '
     remote_find = (
-        "find /private/var/mobile/Library/Logs/CrashReporter /private/var/mobile/Library/Logs/CrashReporter/Panics "
-        "-maxdepth 1 -type f -name 'panic-full*' 2>/dev/null | sort -u"
+        remote_path_prefix
+        + 'for d in /private/var/mobile/Library/Logs/CrashReporter /private/var/mobile/Library/Logs/CrashReporter/Panics; do '
+        '[ -d "$d" ] && find "$d" -maxdepth 1 -type f -name \'panic-full*\' 2>/dev/null; done'
     )
     try:
         r = subprocess.run(
@@ -96,15 +98,16 @@ def pull_panic_files(host: str, port: int, password: str, ssh_opts: list[str], d
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(f"Timed out listing panic logs over SSH after {exc.timeout}s") from exc
-    if r.returncode != 0:
+    if r.returncode != 0 and not r.stdout.strip():
         raise RuntimeError(f"Failed listing panic logs over SSH: {r.stderr.strip()}")
-    paths = [ln.strip() for ln in r.stdout.splitlines() if ln.strip()]
+    paths = sorted({ln.strip() for ln in r.stdout.splitlines() if ln.strip()})
     if not paths:
         return []
 
     dest_dir.mkdir(parents=True, exist_ok=True)
     tar_cmd = (
-        "tar -cf - "
+        remote_path_prefix
+        + "tar -cf - "
         + " ".join(
             f"-C '{os.path.dirname(p)}' '{os.path.basename(p)}'"
             for p in paths

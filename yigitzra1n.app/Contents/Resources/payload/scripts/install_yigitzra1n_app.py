@@ -162,7 +162,8 @@ def main() -> None:
     print("[*] Connecting to iOS 16 device over USB SSH...")
     with open_usb_ssh(host=args.host, explicit_port=args.port, wait_tries=25) as (host, port, _pw, opts):
         def sh(cmd: str, stdin_data: bytes | None = None) -> tuple[int, str, str]:
-            r = subprocess.run(["ssh", *opts, f"root@{host}", cmd], input=stdin_data, capture_output=True)
+            wrapped = 'export PATH="/var/jb/usr/bin:/var/jb/bin:/usr/sbin:/usr/bin:/bin:/sbin:$PATH"; ' + cmd
+            r = subprocess.run(["ssh", *opts, f"root@{host}", wrapped], input=stdin_data, capture_output=True)
             return r.returncode, r.stdout.decode("utf-8", errors="replace"), r.stderr.decode("utf-8", errors="replace")
 
         sh("mount -uw / 2>/dev/null || true; mkdir -p /usr/lib /usr/local/libexec /usr/local/share/yigitzra1n /usr/local/share/backups")
@@ -189,8 +190,19 @@ def main() -> None:
         )
         if "libyigitzra1n_sb.dylib" not in chk_out:
             sh("[ -f /usr/local/share/backups/SpringBoard.orig ] || cp -p /System/Library/CoreServices/SpringBoard.app/SpringBoard /usr/local/share/backups/SpringBoard.orig")
-            _, sb_b64, _ = sh("base64 < /System/Library/CoreServices/SpringBoard.app/SpringBoard | tr -d '\\n'")
-            sb_raw = base64.b64decode(sb_b64.strip())
+            rc_b64, sb_b64, sb_err = sh("base64 < /System/Library/CoreServices/SpringBoard.app/SpringBoard | tr -d '\\n'")
+            sb_raw = base64.b64decode(sb_b64.strip()) if (rc_b64 == 0 and sb_b64.strip()) else b""
+            if len(sb_raw) < 4096:
+                r_cat = subprocess.run(
+                    ["ssh", *opts, f"root@{host}", "cat /System/Library/CoreServices/SpringBoard.app/SpringBoard"],
+                    capture_output=True,
+                )
+                if r_cat.returncode == 0 and len(r_cat.stdout) >= 4096:
+                    sb_raw = r_cat.stdout
+            if len(sb_raw) < 4096 or sb_raw[:4] not in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca"):
+                raise RuntimeError(
+                    f"Failed to read SpringBoard binary over SSH (got {len(sb_raw)} bytes; base64 rc={rc_b64}, err={sb_err.strip()!r})."
+                )
             with tempfile.TemporaryDirectory() as td:
                 sb_in = Path(td) / "SpringBoard"
                 sb_out = Path(td) / "SpringBoard.patched"

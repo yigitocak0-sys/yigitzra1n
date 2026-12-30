@@ -77,36 +77,76 @@ N66_HAPTICS_OFFSET = 0x4992BC
 N66_HAPTICS_ORIG = 0x7F697F7F
 N66_HAPTICS_PATCH = 0x7F697F69
 
+# Complete iOS 16.7.16 (20H392) VirtualAudio.plugin N66 (enum 108 / 0x6c) -> N71 (enum 110 / 0x6e)
+# audio routing, built-in mic, stream profile, device settings, haptics & EANC patches.
+# Table SW4 (0x4990ea / 0x4991c0) is intentionally untouched so N66 keeps using /Library/Audio/Tunings/N66.
+N66_AUDIO_PATCHES: tuple[tuple[str, int, str, int, int], ...] = (
+    ("CreateRoutingHandlers (Call/Voice/Speaker)", 0x498CC4, "<H", 0x044E, 0x03F9),
+    ("RunTimeDefaults BuiltInMicSelection",        0x498E22, "<H", 0x00D3, 0x003D),
+    ("CreateRoutingSettings (RoutingSettings_N71)", 0x49902E, "<H", 0x0835, 0x05CE),
+    ("HapticsActuator (Taptic Engine)",            0x4992BC, "<B", 0x7F,   0x69),
+    ("StreamProfile (psV0/psI0 Voice/Input)",      0x4995BE, "<H", 0x0017, 0x01F7),
+    ("DeviceSettings_Aspen (DeviceSettings_N71)",  0x4996C0, "<B", 0x6D,   0x65),
+    ("SupportedAudioChannels (cmp w0, #0x6e->#0x6c)", 0x0F20CC, "<I", 0x7101B81F, 0x7101B01F),
+    ("ProximityEANC (cmp w20, #0x6e->#0x6c)",      0x3D61AC, "<I", 0x7101BA9F, 0x7101B29F),
+)
 
-def patch_virtualaudio_n66_haptics(path: Path) -> bool:
-    """Apply the 20H392 enum-108 actuator-table fix for iPhone 6s Plus (N66) Taptic Engine."""
+
+def is_virtualaudio_n66_audio_patched(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    data = path.read_bytes()
+    for _label, off, fmt, _orig, patched in N66_AUDIO_PATCHES:
+        sz = struct.calcsize(fmt)
+        if len(data) < off + sz:
+            return False
+        if struct.unpack_from(fmt, data, off)[0] != patched:
+            return False
+    return True
+
+
+def patch_virtualaudio_n66_audio(path: Path) -> bool:
+    """Apply all 20H392 enum-108 (N66/N66m) call audio, mic, routing, EANC & haptics fixes."""
     if not path.is_file():
         raise FileNotFoundError(f"VirtualAudio binary not found: {path}")
     data = bytearray(path.read_bytes())
-    if len(data) < N66_HAPTICS_OFFSET + 4:
-        print(f"[!] VirtualAudio too small for N66 haptics patch (0x{N66_HAPTICS_OFFSET:x}); skipping.")
-        return False
-    cur = struct.unpack_from("<I", data, N66_HAPTICS_OFFSET)[0]
-    if cur == N66_HAPTICS_PATCH:
-        print(f"[+] VirtualAudio already patched for N66 haptics (0x{N66_HAPTICS_OFFSET:x}): {path}")
-        return False
-    if cur != N66_HAPTICS_ORIG:
-        print(f"[!] VirtualAudio N66 haptics word mismatch at 0x{N66_HAPTICS_OFFSET:x} (got 0x{cur:08x}, expected 0x{N66_HAPTICS_ORIG:08x}); skipping.")
-        return False
-    struct.pack_into("<I", data, N66_HAPTICS_OFFSET, N66_HAPTICS_PATCH)
-    path.write_bytes(data)
-    print(f"[+] Patched VirtualAudio for N66 haptics (0x{N66_HAPTICS_OFFSET:x}: 0x{N66_HAPTICS_ORIG:08x} -> 0x{N66_HAPTICS_PATCH:08x}): {path}")
-    return True
+    applied = 0
+    already = 0
+    for label, off, fmt, orig, patched in N66_AUDIO_PATCHES:
+        sz = struct.calcsize(fmt)
+        if len(data) < off + sz:
+            raise RuntimeError(f"VirtualAudio too small for N66 patch {label} at 0x{off:x}")
+        cur = struct.unpack_from(fmt, data, off)[0]
+        if cur == patched:
+            already += 1
+            continue
+        if cur != orig:
+            raise RuntimeError(
+                f"VirtualAudio N66 patch mismatch at 0x{off:x} ({label}): got 0x{cur:x}, expected 0x{orig:x}"
+            )
+        struct.pack_into(fmt, data, off, patched)
+        applied += 1
+    if applied > 0:
+        path.write_bytes(data)
+        print(f"[+] Patched VirtualAudio for N66 call audio, mic, routing & haptics ({applied} applied, {already} already present): {path}")
+        return True
+    print(f"[+] VirtualAudio already patched for N66 call audio, mic, routing & haptics ({already}/{len(N66_AUDIO_PATCHES)}): {path}")
+    return False
+
+
+def patch_virtualaudio_n66_haptics(path: Path) -> bool:
+    """Backward-compatible wrapper applying full N66 audio + haptics VirtualAudio patches."""
+    return patch_virtualaudio_n66_audio(path)
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("virtualaudio", type=Path, help="Path to VirtualAudio.plugin/VirtualAudio")
-    ap.add_argument("--n66-haptics", action="store_true", help="Also apply 20H392 N66 Taptic Engine table patch (enum 108)")
+    ap.add_argument("--n66-haptics", "--n66-audio", dest="n66_audio", action="store_true", help="Also apply 20H392 N66 call audio, mic, routing, EANC & Taptic Engine patches (enum 108)")
     args = ap.parse_args()
     patch_virtualaudio_vspd(args.virtualaudio)
-    if args.n66_haptics:
-        patch_virtualaudio_n66_haptics(args.virtualaudio)
+    if args.n66_audio:
+        patch_virtualaudio_n66_audio(args.virtualaudio)
     return 0
 
 

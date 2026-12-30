@@ -1082,7 +1082,16 @@ if [[ -f "$MNT_R16/Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio" 
   echo "  [*] Patching VirtualAudio.plugin (Siri & Dictation vspd built-in mic power fix)..."
   VA_BIN="$MNT_R16/Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio"
   cp -p "$VA_BIN" "$MNT_R16/usr/local/share/backups/VirtualAudio.orig"
-  codesign -d --entitlements - --xml "$VA_BIN" > "$TMP_WORK/VirtualAudio.ent.plist" 2>/dev/null || true
+  : > "$TMP_WORK/VirtualAudio.ent.plist"
+  "$VENV_PY" "$ROOT_DIR/scripts/verify_macho_sig.py" --dump-xml-ent "$VA_BIN" > "$TMP_WORK/VirtualAudio.ent.plist" 2>/dev/null || true
+  if [[ ! -s "$TMP_WORK/VirtualAudio.ent.plist" ]]; then
+    codesign -d --entitlements :- "$VA_BIN" 2>/dev/null > "$TMP_WORK/VirtualAudio.ent.plist" || true
+  fi
+  if [[ -s "$TMP_WORK/VirtualAudio.ent.plist" ]]; then
+    if ! "$VENV_PY" -c 'import plistlib, sys; d = plistlib.loads(open(sys.argv[1], "rb").read()); assert isinstance(d, dict)' "$TMP_WORK/VirtualAudio.ent.plist" 2>/dev/null; then
+      : > "$TMP_WORK/VirtualAudio.ent.plist"
+    fi
+  fi
   cp -p "$VA_BIN" "$TMP_WORK/VirtualAudio.patched"
   if [[ "$TARGET_MODEL" == "n66" ]]; then
     "$VENV_PY" "$ROOT_DIR/scripts/patch_virtualaudio_vspd.py" --n66-haptics "$TMP_WORK/VirtualAudio.patched"
@@ -1106,7 +1115,16 @@ chmod 644 "$MNT_R16/usr/local/share/yigitzra1n/patches.json"
 if [[ -f "$MNT_R16/usr/libexec/backboardd" ]]; then
   echo "  [*] Patching backboardd (UI-sensor bs_map -> bs_compactMap)..."
   cp -p "$MNT_R16/usr/libexec/backboardd" "$MNT_R16/usr/local/share/backups/backboardd.orig"
-  codesign -d --entitlements - --xml "$MNT_R16/usr/libexec/backboardd" > "$TMP_WORK/backboardd.ent.plist" 2>/dev/null || true
+  : > "$TMP_WORK/backboardd.ent.plist"
+  "$VENV_PY" "$ROOT_DIR/scripts/verify_macho_sig.py" --dump-xml-ent "$MNT_R16/usr/libexec/backboardd" > "$TMP_WORK/backboardd.ent.plist" 2>/dev/null || true
+  if [[ ! -s "$TMP_WORK/backboardd.ent.plist" ]]; then
+    codesign -d --entitlements :- "$MNT_R16/usr/libexec/backboardd" 2>/dev/null > "$TMP_WORK/backboardd.ent.plist" || true
+  fi
+  if [[ -s "$TMP_WORK/backboardd.ent.plist" ]]; then
+    if ! "$VENV_PY" -c 'import plistlib, sys; d = plistlib.loads(open(sys.argv[1], "rb").read()); assert isinstance(d, dict)' "$TMP_WORK/backboardd.ent.plist" 2>/dev/null; then
+      : > "$TMP_WORK/backboardd.ent.plist"
+    fi
+  fi
   "$VENV_PY" "$ROOT_DIR/scripts/patch_backboardd.py" "$MNT_R16/usr/libexec/backboardd" "$TMP_WORK/backboardd.patched"
   if [[ -s "$TMP_WORK/backboardd.ent.plist" ]]; then
     codesign -f -s - -i "com.apple.backboardd" --entitlements "$TMP_WORK/backboardd.ent.plist" --generate-entitlement-der "$TMP_WORK/backboardd.patched"

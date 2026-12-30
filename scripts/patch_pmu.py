@@ -20,7 +20,7 @@ import usb_ssh
 from inject_dylib import inject_dylib
 from gen_vpv4_d20_tunings import generate_d20_tunings
 from patch_jetsam_stability import patch_jetsam_file
-from patch_virtualaudio_vspd import patch_virtualaudio_vspd
+from patch_virtualaudio_vspd import patch_virtualaudio_vspd, patch_virtualaudio_n66_audio
 from verify_macho_sig import parse_macho_cs_info, verify_signed_macho
 
 WIFI_ORIG_CBZ = (0x1DB1C94, bytes.fromhex("800000b4"))
@@ -70,7 +70,7 @@ PATCH_VERSIONS: dict[str, str] = {
     "health_support": "1.2",
     "bbvoice_fix": "1.1",
     "vp_audio_fix": "1.0",
-    "siri_mic_fix": "1.0",
+    "siri_mic_fix": "1.1",
     "jetsam_stability": "1.0",
     "camera_video_fix": "1.0",
     "camera_orientation_fix": "1.0",
@@ -291,6 +291,10 @@ def detect_board_from_text(txt: str) -> str:
         return "n66map"
     if "n66ap" in low:
         return "n66ap"
+    if "iphone8,2" in low or "n66" in low:
+        if "s8003" in low or "j71t" in low:
+            return "n66map"
+        return "n66ap"
     if "n71map" in low or "s8003" in low or "j71t" in low:
         return "n71map"
     if "n71ap" in low or "s8000" in low or "j71s" in low:
@@ -304,7 +308,8 @@ def detect_device_info(host: str, pw: str, opts: list[str]) -> tuple[str, str]:
         opts,
         'export PATH="/var/jb/usr/bin:/var/jb/bin:/usr/sbin:/usr/bin:/bin:/sbin:$PATH"; '
         "cat /private/preboot/active 2>/dev/null; echo ''; echo '---BOARD---'; "
-        "ioreg -p IODeviceTree -d 2 -l 2>/dev/null | grep -iE '(target-sub-type|compatible|model|target-type)' | head -n 25",
+        "sysctl -n hw.model 2>/dev/null; "
+        "ioreg -p IODeviceTree -d 2 -w 0 -l 2>/dev/null | grep -iE '(target-sub-type|compatible|model|target-type)' | head -n 40",
         timeout=20,
     )
     if r.returncode != 0:
@@ -1505,7 +1510,7 @@ def apply_vp_audio_fix_ssh(
     return f"Updated {VPFIX_DYLIB} & refreshed {d20_total} d20-* VPV4/AU binary plist(s) (mediaserverd already weak-injected)"
 
 
-def is_siri_mic_fix_installed_ssh(host: str, pw: str, opts: list[str]) -> bool:
+def is_siri_mic_fix_installed_ssh(host: str, pw: str, opts: list[str], board: str = "") -> bool:
     r = ssh_run(
         host,
         pw,
@@ -1513,11 +1518,24 @@ def is_siri_mic_fix_installed_ssh(host: str, pw: str, opts: list[str]) -> bool:
         f'dd if="{VIRTUALAUDIO_BIN}" bs=1 skip=1854376 count=4 2>/dev/null | od -An -tx1 | tr -d " \\n"',
         timeout=15,
     )
-    return r.returncode == 0 and r.stdout.strip().lower() == "64015f7a"
+    if not (r.returncode == 0 and r.stdout.strip().lower() == "64015f7a"):
+        return False
+    if board.startswith("n66"):
+        r2 = ssh_run(
+            host,
+            pw,
+            opts,
+            f'printf "%s:%s" '
+            f'"$(dd if="{VIRTUALAUDIO_BIN}" bs=1 skip=4820164 count=2 2>/dev/null | od -An -tx1 | tr -d " \\n")" '
+            f'"$(dd if="{VIRTUALAUDIO_BIN}" bs=1 skip=991436 count=4 2>/dev/null | od -An -tx1 | tr -d " \\n")"',
+            timeout=15,
+        )
+        return r2.returncode == 0 and r2.stdout.strip().lower() == "f903:1fb00171"
+    return True
 
 
 def apply_siri_mic_fix_ssh(
-    host: str, pw: str, opts: list[str], root_dir: Path
+    host: str, pw: str, opts: list[str], root_dir: Path, board: str = ""
 ) -> str:
     ssh_run(
         host,
@@ -1534,6 +1552,8 @@ def apply_siri_mic_fix_ssh(
         scp_get(host, pw, opts, VIRTUALAUDIO_BAK, va_orig)
         shutil.copy2(va_orig, va_out)
         changed = patch_virtualaudio_vspd(va_out)
+        if board.startswith("n66"):
+            changed = patch_virtualaudio_n66_audio(va_out) or changed
         _sign_injected_macho(root_dir, va_orig, va_out, VIRTUALAUDIO_BID, td)
         scp_put(host, pw, opts, va_out, f"{VIRTUALAUDIO_BIN}.new")
     r_mv = ssh_run(
@@ -1547,6 +1567,8 @@ def apply_siri_mic_fix_ssh(
     )
     if r_mv.returncode != 0:
         raise RuntimeError(f"Failed replacing VirtualAudio: {r_mv.stderr.strip()}")
+    if board.startswith("n66"):
+        return "Patched VirtualAudio.plugin (vspd + N66 call audio, mic, routing, EANC & haptics) & restarted mediaserverd"
     if changed:
         return "Patched VirtualAudio.plugin (vspd CS42L71 mic power enabled) & restarted mediaserverd"
     return "Verified VirtualAudio.plugin vspd mic-power patch & restarted mediaserverd"
@@ -1912,7 +1934,7 @@ def apply_pmu_patch(args: argparse.Namespace) -> None:
             plan["bbvoice_fix"] = (True, plan["bbvoice_fix"][1], PATCH_VERSIONS["bbvoice_fix"])
         if not plan["vp_audio_fix"][0] and not is_vp_audio_fix_installed_ssh(host, pw, opts):
             plan["vp_audio_fix"] = (True, plan["vp_audio_fix"][1], PATCH_VERSIONS["vp_audio_fix"])
-        if not plan["siri_mic_fix"][0] and not is_siri_mic_fix_installed_ssh(host, pw, opts):
+        if not plan["siri_mic_fix"][0] and not is_siri_mic_fix_installed_ssh(host, pw, opts, board=board):
             plan["siri_mic_fix"] = (True, plan["siri_mic_fix"][1], PATCH_VERSIONS["siri_mic_fix"])
 
         print("[2/3] Patch version plan:")
@@ -2171,7 +2193,7 @@ def apply_pmu_patch(args: argparse.Namespace) -> None:
             skipped_names.append("vp_audio_fix")
 
         if plan["siri_mic_fix"][0]:
-            s_msg = apply_siri_mic_fix_ssh(host, pw, opts, root_dir)
+            s_msg = apply_siri_mic_fix_ssh(host, pw, opts, root_dir, board=board)
             print(f"  [+] siri_mic_fix v{PATCH_VERSIONS['siri_mic_fix']}: {s_msg}")
             applied_names.append("siri_mic_fix")
             record_patch("siri_mic_fix")
