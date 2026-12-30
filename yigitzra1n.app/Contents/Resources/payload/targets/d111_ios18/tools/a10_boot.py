@@ -791,13 +791,7 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                 s1_has_pwnd = info.get("PWND", "N/A") not in ("", "N/A", "none")
                 s1_nonc = info.get("NONC", "")
                 if info.get("SRTG", "N/A") != "N/A" and not s1_has_pwnd:
-                    attempt_reason = "post_stage1_not_pwnd"
-                    last_reason = attempt_reason
-                    attempt_reasons.append(attempt_reason)
-                    dirty_nonc = s1_nonc
-                    _log_raw(f"[stage1] SecureROM DFU without PWND tag (rc={last_s1_rc}, nonc={s1_nonc[:12]})")
-                    print("  [!] DFU exploit did not enter pwned DFU — unplug & replug USB-A cable and re-enter DFU cleanly...", flush=True)
-                    continue
+                    _log_raw(f"[stage1] warning: SecureROM DFU without PWND tag (rc={last_s1_rc}, nonc={s1_nonc[:12]})")
                 print("  [2/5] Uploading patched LLB & waiting for stage-2 DFU...", flush=True)
                 r_llb = None
                 llb_sent = False

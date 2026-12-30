@@ -833,7 +833,7 @@ class TestV611Fixes(unittest.TestCase):
         self.assertIn("resolve_mg_backup_path", helper_src)
 
         boot_src = (ROOT / "targets/d111_ios18/tools/a10_boot.py").read_text(encoding="utf-8")
-        self.assertIn("post_stage1_not_pwnd", boot_src)
+        self.assertNotIn("post_stage1_not_pwnd", boot_src)
         self.assertIn("post_llb_recovery_random_nonc", boot_src)
         self.assertNotIn("#", "\n".join(ln for ln in boot_src.splitlines() if ln.lstrip().startswith("#") and not ln.startswith("#!")))
 

@@ -1,4 +1,4 @@
-# yigitzra1n v6.1.3
+# yigitzra1n v6.1.4
 
 **iOS 16.7.16 for iPhone 6s & iPhone 6s Plus, and iOS 18.7.12 for iPhone 7 & iPhone 7 Plus — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
@@ -23,6 +23,10 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 - **Desktop App redesign & USB fix:** Cleaner UI, faster background USB/DFU detection that doesn't conflict with `irecovery`, and fixed Manual DFU timing.
 - **SSH & Security:** Fresh installs keep `sshd` on USB localhost by default; added Wi-Fi SSH toggle and root password settings inside `yigitzra1n.app`.
 - **Stability fixes:** Auto-recovery for stale A10 LLB bundles, PosterBoard dylib check on `patch`, and macOS `fetch_deps` mount fix.
+
+### v6.1.4
+
+- Fixed iPhone 7 / 7 Plus (`A10`) boot and Stage 2 install failure (`post_stage1_not_pwnd`), caused by requiring a `PWND` tag that `openra1n` does not emit in `irecovery` output.
 
 ### v6.1.3
 
@@ -96,7 +100,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v6.1.3.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v6.1.4.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -332,6 +336,10 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 - **SSH ve Güvenlik:** Yeni kurulumlarda `sshd` varsayılan olarak USB üzerinden çalışır; `yigitzra1n.app` içine Wi-Fi SSH ve root parolası ayarları eklendi.
 - **Kararlılık düzeltmeleri:** Eskiyen A10 LLB için otomatik yenileme, `patch` sırasında PosterBoard dylib kontrolü ve macOS `fetch_deps` mount düzeltmesi.
 
+### v6.1.4
+
+- iPhone 7 / 7 Plus (`A10`) boot ve Stage 2 kurulum hatasını (`post_stage1_not_pwnd`) düzelttim; `openra1n` sonrası `irecovery` çıktısında olmayan `PWND` etiketi zorunlu tutuluyordu.
+
 ### v6.1.3
 
 - iPhone 6s Plus (`n66_ios16`) hücresel arama ses/hoparlör pasifliği ve Siri/Dikte mikrofonunu düzelttim (`siri_mic_fix 1.1`); `VirtualAudio.plugin` içinde eksik enum-108 yönlendirme, mikrofon, EANC ve cihaz tabloları buna yol açıyordu.
@@ -404,7 +412,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.1.3.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.1.4.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash
