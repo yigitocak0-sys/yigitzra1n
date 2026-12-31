@@ -129,10 +129,33 @@
                 </div>
                 <div class="guide-hint visually-hidden" id="guide-hint"></div>
               </div>
-              <button type="button" class="hero-site-link mono" id="btn-open-site" aria-label="Open yigitzra1n.com">
-                <span>yigitzra1n.com</span>
-                <span aria-hidden="true">↗</span>
-              </button>
+              <div class="hero-side">
+                <button type="button" class="hero-site-link mono" id="btn-open-site" aria-label="Open yigitzra1n.com">
+                  <span>yigitzra1n.com</span>
+                  <span aria-hidden="true">↗</span>
+                </button>
+                <div id="cable-banner" class="cable-cue" role="alert" aria-live="assertive" hidden>
+                  <svg class="cable-svg" viewBox="0 0 64 32" width="52" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="2" y="5" width="16" height="22" rx="3.5" />
+                    <line x1="6.5" y1="8.5" x2="13.5" y2="8.5" stroke-opacity="0.32" />
+                    <rect x="18" y="13" width="3" height="6" rx="0.8" fill="currentColor" stroke="none" fill-opacity="0.35" />
+                    <g class="cable-arrows">
+                      <path d="M24 7.5h6.5m0 0-1.8-1.8m1.8 1.8-1.8 1.8" stroke-width="1.35" />
+                      <path d="M30.5 24.5H24m0 0 1.8-1.8M24 24.5l1.8 1.8" stroke-width="1.35" />
+                    </g>
+                    <g class="cable-plug">
+                      <rect x="30" y="14" width="5" height="4" rx="0.8" fill="currentColor" stroke="none" />
+                      <rect x="35" y="11.5" width="10" height="9" rx="2" />
+                      <line x1="45" y1="16" x2="60" y2="16" stroke-width="1.9" />
+                    </g>
+                  </svg>
+                  <div class="cable-cue-body">
+                    <strong id="cable-banner-title">Unplug &amp; replug cable</strong>
+                    <span id="cable-banner-desc">Wait ~1s, plug back in. Do not hold buttons.</span>
+                  </div>
+                  <button type="button" class="cable-cue-close" id="cable-banner-dismiss" aria-label="Dismiss cable reminder">&times;</button>
+                </div>
+              </div>
             </div>
 
             <div class="aux-bar">
@@ -240,6 +263,27 @@
               <div class="dfu-btns">
                 <button type="button" class="btn btn-accent" id="dfu-start-btn">Start</button>
                 <button type="button" class="btn" id="dfu-reset-btn" disabled>Reset</button>
+              </div>
+              <div id="cable-banner-dfu" class="cable-cue cable-cue-dfu" role="alert" aria-live="assertive" hidden>
+                <svg class="cable-svg" viewBox="0 0 64 32" width="52" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="2" y="5" width="16" height="22" rx="3.5" />
+                  <line x1="6.5" y1="8.5" x2="13.5" y2="8.5" stroke-opacity="0.32" />
+                  <rect x="18" y="13" width="3" height="6" rx="0.8" fill="currentColor" stroke="none" fill-opacity="0.35" />
+                  <g class="cable-arrows">
+                    <path d="M24 7.5h6.5m0 0-1.8-1.8m1.8 1.8-1.8 1.8" stroke-width="1.35" />
+                    <path d="M30.5 24.5H24m0 0 1.8-1.8M24 24.5l1.8 1.8" stroke-width="1.35" />
+                  </g>
+                  <g class="cable-plug">
+                    <rect x="30" y="14" width="5" height="4" rx="0.8" fill="currentColor" stroke="none" />
+                    <rect x="35" y="11.5" width="10" height="9" rx="2" />
+                    <line x1="45" y1="16" x2="60" y2="16" stroke-width="1.9" />
+                  </g>
+                </svg>
+                <div class="cable-cue-body">
+                  <strong id="cable-banner-dfu-title">Unplug &amp; replug cable</strong>
+                  <span id="cable-banner-dfu-desc">Wait ~1s, plug back in. Do not hold buttons.</span>
+                </div>
+                <button type="button" class="cable-cue-close" id="cable-banner-dfu-dismiss" aria-label="Dismiss cable reminder">&times;</button>
               </div>
             </div>
           </div>

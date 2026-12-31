@@ -1095,10 +1095,13 @@ def compute_workspace_status(root_dir: Path, dev_override: dict | None = None) -
     has_a10_bundle_d11 = False
     has_a10_bundle_d10 = False
     if a10_boot_dir.is_dir():
+        dev_ecid = str(dev.get("ecid") or "").upper().removeprefix("0X").lstrip("0")
         for bsub in a10_boot_dir.iterdir():
             if not bsub.is_dir() or bsub.name.startswith((".", "_")):
                 continue
-            if _file_min_size(bsub / "llb.img4", 100 * 1024):
+            if dev_ecid and bsub.name.upper().lstrip("0") != dev_ecid:
+                continue
+            if _file_min_size(bsub / "llb.img4", 100 * 1024) and (bsub / ".install_done").is_file():
                 bf = bsub / ".board"
                 bval = bf.read_text(encoding="utf-8", errors="ignore").strip().lower() if bf.is_file() else "d111ap"
                 if bval == "d101ap":
@@ -1109,7 +1112,6 @@ def compute_workspace_status(root_dir: Path, dev_override: dict | None = None) -
                     has_a10_bundle_d10 = True
                 else:
                     has_a10_bundle_d111 = True
-        dev_ecid = str(dev.get("ecid") or "").upper().removeprefix("0X").lstrip("0")
         marks = (
             [a10_boot_dir / dev_ecid / ".stage1_done"]
             if dev_ecid and (a10_boot_dir / dev_ecid).is_dir()

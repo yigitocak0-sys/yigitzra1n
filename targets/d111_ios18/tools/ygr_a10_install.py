@@ -963,6 +963,9 @@ def install_a10(build_dir: str, boot_dir: str, overlay_tar: str, iproxy_bin: str
             s1_mark = os.path.join(boot_dir, ".stage1_done")
             if os.path.exists(s1_mark):
                 os.remove(s1_mark)
+            with open(os.path.join(boot_dir, ".install_done"), "w", encoding="utf-8") as df:
+                import json as _json
+                _json.dump({"board": board, "ts": int(time.time())}, df)
         except Exception:
             pass
         print("[+] Install & APFS split complete! Rebooting device...", flush=True)

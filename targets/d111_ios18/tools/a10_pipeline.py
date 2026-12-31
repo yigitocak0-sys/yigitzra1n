@@ -1503,6 +1503,13 @@ def cmd_boot(ecid: str, boot_args: str | None, board: str = "d111ap") -> int:
     if boot_args:
         cmd += ["--boot-args", boot_args]
     _run_a10_boot_with_stale_recovery(cmd, env, deps_dir, boot_dir, ecid, board)
+    try:
+        done_mark = os.path.join(boot_dir, ".install_done")
+        if not os.path.isfile(done_mark):
+            with open(done_mark, "w", encoding="utf-8") as df:
+                json.dump({"board": board, "ts": int(time.time()), "source": "boot"}, df)
+    except Exception:
+        pass
     return 0
 
 def main() -> int:

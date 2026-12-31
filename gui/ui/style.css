@@ -383,9 +383,19 @@ textarea:focus-visible {
   background: var(--surface);
 }
 
-.hero-site-link {
+.hero-side {
   margin-left: auto;
-  align-self: flex-start;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.hero-site-link {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1223,6 +1233,105 @@ textarea:focus-visible {
   border: 1px solid var(--accent);
   background: var(--rail);
   font-size: 12.5px;
+}
+
+.cable-cue {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  max-width: 296px;
+  padding: 0.6rem 0.75rem;
+  border-radius: var(--r-md);
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface-active);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.cable-cue-dfu {
+  max-width: 340px;
+  margin-top: 0.35rem;
+}
+
+.cable-svg {
+  display: block;
+  flex-shrink: 0;
+  color: var(--ink);
+  overflow: visible;
+}
+
+.cable-plug {
+  transform: translateX(2px);
+}
+
+.cable-arrows {
+  color: var(--muted);
+  opacity: 0.85;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cable-plug {
+    animation: cable-replug 1.9s cubic-bezier(0.45, 0.05, 0.35, 1) infinite;
+  }
+
+  .cable-arrows {
+    animation: cable-arrows-pulse 1.9s ease-in-out infinite;
+  }
+}
+
+@keyframes cable-replug {
+  0%, 12% { transform: translateX(-7px); }
+  45%, 62% { transform: translateX(4px); }
+  88%, 100% { transform: translateX(-7px); }
+}
+
+@keyframes cable-arrows-pulse {
+  0%, 100% { opacity: 0.35; }
+  45%, 62% { opacity: 1; }
+}
+
+.cable-cue-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.cable-cue-body strong {
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.cable-cue-body span {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.cable-cue-close {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  align-self: flex-start;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+
+.cable-cue-close:hover {
+  color: var(--ink);
+  background: var(--surface);
 }
 
 .msg-toast-body {

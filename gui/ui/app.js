@@ -463,7 +463,8 @@
     const hasInstalledBundle = targetBundleReady();
     const iosVer = (devStatus && devStatus.connected && devStatus.ios_version) ? String(devStatus.ios_version) : "";
     const alreadyTargetIos = a10 ? iosVer.startsWith("18.") : iosVer.startsWith("16.");
-    const installedReady = prepReady && !step1DoneA10 && (hasInstalledBundle || alreadyTargetIos);
+    const a9OnStock15 = !a10 && iosVer.startsWith("15.");
+    const installedReady = prepReady && !step1DoneA10 && !a9OnStock15 && (hasInstalledBundle || alreadyTargetIos);
 
     let s1 = "next", s2 = "idle", s3 = "idle";
     let hint = `Step 1: Click Prepare to download files and build the ${a10 ? "iOS 18.7.12" : "iOS 16.7.16"} image for ${devNm}.`;
@@ -515,6 +516,89 @@
     dfuCount.textContent = "--";
     dfuBar.style.width = "0%";
     dfuStartBtn.textContent = "Start";
+  };
+
+  const cableSlots = [
+    {
+      el: document.getElementById("cable-banner"),
+      title: document.getElementById("cable-banner-title"),
+      desc: document.getElementById("cable-banner-desc"),
+      dismiss: document.getElementById("cable-banner-dismiss"),
+    },
+    {
+      el: document.getElementById("cable-banner-dfu"),
+      title: document.getElementById("cable-banner-dfu-title"),
+      desc: document.getElementById("cable-banner-dfu-desc"),
+      dismiss: document.getElementById("cable-banner-dfu-dismiss"),
+    },
+  ];
+  let cableHintTimer = null;
+
+  const clearCableHintTimer = () => {
+    if (cableHintTimer) {
+      clearTimeout(cableHintTimer);
+      cableHintTimer = null;
+    }
+  };
+
+  const showCableBanner = (title, desc) => {
+    clearCableHintTimer();
+    const t = title || "Unplug & replug cable";
+    const d = desc || "Wait ~1s, plug back in. Do not hold buttons.";
+    for (const s of cableSlots) {
+      if (!s.el) continue;
+      if (s.title) s.title.textContent = t;
+      if (s.desc) s.desc.textContent = d;
+      s.el.hidden = false;
+    }
+  };
+
+  const hideCableBanner = () => {
+    clearCableHintTimer();
+    for (const s of cableSlots) {
+      if (s.el) s.el.hidden = true;
+    }
+  };
+
+  for (const s of cableSlots) {
+    s.dismiss?.addEventListener("click", hideCableBanner);
+  }
+
+  const parseScriptLineForCable = (line) => {
+    const s = String(line || "").trim();
+    if (!s) return;
+
+    const progressCleared =
+      /PongoOS USB active|PongoOS ready|Connected to PongoOS|Booting kernel|Booting installer|Booting Step|Uploading|SSH connected|APFS split verified|Install & APFS split complete|\[\+\]\s+(Boot|Connected|Stage|STEP|DFU mode detected|DFU mode auto-detected)/i.test(s);
+    if (progressCleared) {
+      hideCableBanner();
+      return;
+    }
+
+    const isCableLine =
+      /unplug\s*(&|and|\/)?\s*re-?plug|briefly unplug|kabloyu çıkar|replug USB-A|replug Lightning/i.test(s);
+    if (!isCableLine) return;
+
+    const isSoftPreHint = /^\((Wait|If stuck)/i.test(s);
+    const keepButtonsOff = /do NOT hold buttons|do NOT button-reset/i.test(s);
+    const needsDfu = /re-enter (clean )?DFU/i.test(s);
+    const title = needsDfu
+      ? "Unplug & replug cable, then re-enter DFU"
+      : "Briefly unplug & replug Lightning cable (1s)";
+    const desc = needsDfu
+      ? "Unplug the USB-A to Lightning cable, plug it back in, and enter DFU cleanly."
+      : (keepButtonsOff
+        ? "Unplug for ~1 second and plug back in now — do NOT hold any phone buttons."
+        : "Unplug for ~1 second and plug back in now (use a direct USB-A to Lightning cable).");
+
+    if (isSoftPreHint) {
+      clearCableHintTimer();
+      cableHintTimer = setTimeout(() => {
+        if (runningCmd) showCableBanner(title, desc);
+      }, 6000);
+    } else {
+      showCableBanner(title, desc);
+    }
   };
 
   const parseScriptLineForDfu = (line) => {
@@ -1657,7 +1741,9 @@
         }
         renderConsole();
         parseScriptLineForDfu(msg.line);
+        parseScriptLineForCable(msg.line);
       } else if (msg.type === "started") {
+        hideCableBanner();
         if (msg.run_id && msg.run_id !== activeRunId) {
           activeRunId = msg.run_id;
           logLines = msg.banner ? [{ text: msg.banner, isErr: false }] : [];
@@ -1681,6 +1767,11 @@
         scriptWaitingDfu = false;
         scriptInDfuCountdown = false;
         const wasStopped = Boolean(msg.stopped || Number(msg.exit_code) === 130 || Number(msg.exit_code) === -2);
+        if (wasStopped || Number(msg.exit_code) === 0) {
+          hideCableBanner();
+        } else {
+          clearCableHintTimer();
+        }
         document.getElementById("con-status").textContent = wasStopped
           ? `Stopped: ${msg.command}`
           : (Number(msg.exit_code) === 0 ? `Finished: ${msg.command}` : `Failed: ${msg.command} (error reported)`);

@@ -1253,6 +1253,54 @@ class TestV622Fixes(unittest.TestCase):
             self.assertIn("decompress_im4p_payload", (ROOT / rel).read_text(encoding="utf-8"), rel)
         self.assertIn("pyimg4>=0.8.9", (ROOT / "scripts/00_check_env.sh").read_text(encoding="utf-8"))
 
+    def test_a10_prepare_llb_alone_does_not_mark_install_done(self):
+        import tempfile
+        from unittest import mock
+
+        if str(ROOT / "scripts") not in sys.path:
+            sys.path.insert(0, str(ROOT / "scripts"))
+        import gui_bridge
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "VERSION").write_text("6.2.2\n", encoding="utf-8")
+            a10_dir = root / "build/d111_ios18"
+            a10_dir.mkdir(parents=True)
+            (a10_dir / "ygr_binpack.dmg").write_bytes(b"0" * (2 * 1024 * 1024))
+            (a10_dir / "ygr_a10_stage1_rd.dmg").write_bytes(b"0" * (21 * 1024 * 1024))
+            (a10_dir / "ygr_a10_installer_rd.dmg").write_bytes(b"0" * (21 * 1024 * 1024))
+            (a10_dir / "ygr_overlay_d101.tar").write_bytes(b"0" * (51 * 1024 * 1024))
+            bsub = a10_dir / "boot/AABBCCDDEEFF"
+            bsub.mkdir(parents=True)
+            (bsub / "llb.img4").write_bytes(b"0" * (120 * 1024))
+            (bsub / ".board").write_text("d101ap\n", encoding="utf-8")
+
+            dev_a = {"connected": True, "target_id": "d101_ios18", "ecid": "0xAABBCCDDEEFF"}
+            with mock.patch.object(gui_bridge, "derive_client_id", return_value="test"):
+                st_prep = gui_bridge.compute_workspace_status(root, dev_override=dev_a)
+            self.assertTrue(st_prep["prepare_ready_a10_d101"])
+            self.assertFalse(st_prep["has_a10_bundle_d101"])
+
+            (bsub / ".install_done").write_text('{"board":"d101ap"}\n', encoding="utf-8")
+            with mock.patch.object(gui_bridge, "derive_client_id", return_value="test"):
+                st_done = gui_bridge.compute_workspace_status(root, dev_override=dev_a)
+            self.assertTrue(st_done["has_a10_bundle_d101"])
+
+            dev_other = {"connected": True, "target_id": "d101_ios18", "ecid": "0x112233445566"}
+            with mock.patch.object(gui_bridge, "derive_client_id", return_value="test"):
+                st_other = gui_bridge.compute_workspace_status(root, dev_override=dev_other)
+            self.assertFalse(st_other["has_a10_bundle_d101"])
+
+    def test_gui_cable_banner_markup_and_reduced_motion(self):
+        html = (ROOT / "gui/ui/index.html").read_text(encoding="utf-8")
+        css = (ROOT / "gui/ui/style.css").read_text(encoding="utf-8")
+        js = (ROOT / "gui/ui/app.js").read_text(encoding="utf-8")
+        self.assertIn('id="cable-banner"', html)
+        self.assertIn('class="cable-svg"', html)
+        self.assertIn("@media (prefers-reduced-motion: no-preference)", css)
+        self.assertIn("parseScriptLineForCable", js)
+        self.assertIn("a9OnStock15", js)
+
 
 class TestSyntaxChecks(unittest.TestCase):
     def test_all_python_scripts_compile(self):
