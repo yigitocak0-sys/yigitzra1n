@@ -1,4 +1,4 @@
-# yigitzra1n v6.1.5
+# yigitzra1n v6.2.0
 
 **iOS 16.7.16 for iPhone 6s & iPhone 6s Plus, and iOS 18.7.12 for iPhone 7 & iPhone 7 Plus — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
@@ -23,6 +23,14 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 - **Desktop App redesign & USB fix:** Cleaner UI, faster background USB/DFU detection that doesn't conflict with `irecovery`, and fixed Manual DFU timing.
 - **SSH & Security:** Fresh installs keep `sshd` on USB localhost by default; added Wi-Fi SSH toggle and root password settings inside `yigitzra1n.app`.
 - **Stability fixes:** Auto-recovery for stale A10 LLB bundles, PosterBoard dylib check on `patch`, and macOS `fetch_deps` mount fix.
+
+### v6.2.0
+
+- Fixed Linux A10 (`iPhone 7 / 7 Plus`) USB DFU and checkm8 timeouts by switching Linux to the official `turdusra1n` (`liteusb-linux`) backend with automatic `openra1n`/`palera1n` fallback, caused by standard `libusb` timing failures on Intel xHCI hosts.
+- Fixed Linux DFU interference during A10 boot by pausing conflicting services (`fwupd`, `ModemManager`, `usbmuxd`) and disabling USB autosuspend while running as root, caused by background host daemons claiming USB interfaces mid-exploit.
+- Fixed invalid A10 TSS `im4m` ticket generation from DFU mode, caused by reading one-time SecureROM DFU nonces instead of limiting live `NONC` reads to Recovery mode.
+- Fixed wasted LLB uploads after failed legacy `openra1n` runs on A10, caused by proceeding to `irecovery -f` without checking `openra1n` exit status and leak errors.
+- Fixed unnecessary downloads during A10 `boot` and DNS failures on IPv6-broken networks, caused by running full `prepare` tool downloads on boot without IPv4 (`curl -4`) fallback or sibling cache reuse.
 
 ### v6.1.5
 
@@ -108,7 +116,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v6.1.5.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v6.2.0.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -344,6 +352,14 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 - **SSH ve Güvenlik:** Yeni kurulumlarda `sshd` varsayılan olarak USB üzerinden çalışır; `yigitzra1n.app` içine Wi-Fi SSH ve root parolası ayarları eklendi.
 - **Kararlılık düzeltmeleri:** Eskiyen A10 LLB için otomatik yenileme, `patch` sırasında PosterBoard dylib kontrolü ve macOS `fetch_deps` mount düzeltmesi.
 
+### v6.2.0
+
+- Linux A10 (`iPhone 7 / 7 Plus`) USB DFU ve checkm8 zaman aşımlarını resmi `turdusra1n` (`liteusb-linux`) backend'i ve otomatik `openra1n`/`palera1n` geri dönüşüyle düzelttim; standart `libusb` Intel xHCI portlarında zamanlama hatası veriyordu.
+- Linux A10 boot sırasında arka plan USB çakışmalarını root iken `fwupd`, `ModemManager`, `usbmuxd` servislerini geçici durdurup USB autosuspend kapatarak düzelttim; arka plan servisleri exploit ortasında USB arayüzünü kapıyordu.
+- A10 DFU modunda hatalı TSS `im4m` bileti üretilmesini düzelttim; canlı `NONC` okuması Recovery moduyla sınırlanmadığı için tek kullanımlık SecureROM nonce'ları alınıyordu.
+- Eski `openra1n` başarısız olduktan sonra boşuna LLB yüklenmesini düzelttim; `openra1n` çıkış kodu ve leak hatası kontrol edilmeden `irecovery -f` çalışıyordu.
+- A10 `boot` sırasında gereksiz indirmeleri ve DNS hatalarını `boot_only` kipi, komşu önbellek kullanımı ve IPv4 (`curl -4`) geri dönüşüyle düzelttim; boot akışı tam prepare araçlarını indirip IPv4 denemesi yapmıyordu.
+
 ### v6.1.5
 
 - Fedora, RHEL ve değişmez Silverblue/Kinoite sistemlerdeki Linux `libusb-1.0` algılama hatasını düzelttim; `00_check_env.sh` içinde `/usr/lib64`, `pkg-config` ve `/sbin/ldconfig` kontrolleri eksikti.
@@ -428,7 +444,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.1.5.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.2.0.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash

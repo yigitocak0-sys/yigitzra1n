@@ -603,6 +603,8 @@ class TestA10Stage1DirectPongo(unittest.TestCase):
                 mock.patch.object(a10_boot, "KPF_PONGO", str(kpf)),
                 mock.patch.object(a10_boot, "A10_BOOTLOGO_MOD", str(Path(td) / "missing_logo.bin")),
                 mock.patch.object(a10_boot, "_cleanup_stale_boot_procs"),
+                mock.patch.object(a10_boot, "_prepare_linux_usb_env"),
+                mock.patch.object(a10_boot, "_use_turdusra1n", return_value=False),
                 mock.patch.object(a10_boot, "is_pongo_connected", return_value=preconnected),
                 mock.patch.object(a10_boot, "probe_pongo_usb", side_effect=fake_probe),
                 mock.patch.object(a10_boot, "wait_for_dfu"),
@@ -915,6 +917,202 @@ class TestV615Fixes(unittest.TestCase):
         helper_src = (ROOT / "src/yigitzra1n_app/yigitzra1n_helper.m").read_text(encoding="utf-8")
         self.assertGreaterEqual(helper_src.count("if (!isA10 && gmrPid > 1)"), 2)
         self.assertIn('symlink("/Applications/Sileo.app", "/var/jb/Applications/Sileo.app")', helper_src)
+
+
+class TestA10LinuxTurdusra1nAndPipelineFixes(unittest.TestCase):
+    def _load_mod(self, name: str, rel: str):
+        import importlib.util
+        mod_path = ROOT / rel
+        spec = importlib.util.spec_from_file_location(name, str(mod_path))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_turdusra1n_stage1_and_llb_boot_and_disable_toggle(self):
+        import os
+        from unittest import mock
+
+        a10_boot = self._load_mod("a10_boot_tr_test", "targets/d111_ios18/tools/a10_boot.py")
+
+        with tempfile.TemporaryDirectory() as td:
+            tr_bin = Path(td) / "turdusra1n"
+            tr_bin.write_bytes(b"#!/bin/sh\n")
+            tr_bin.chmod(0o755)
+            with mock.patch.object(a10_boot.a10_host, "IS_LINUX", True), mock.patch.object(a10_boot, "TURDUSRA1N", str(tr_bin)):
+                with mock.patch.dict(os.environ, {"YIGITZRA1N_NO_TURDUSRA1N": "0"}):
+                    self.assertTrue(a10_boot._use_turdusra1n())
+                with mock.patch.dict(os.environ, {"YIGITZRA1N_NO_TURDUSRA1N": "1"}):
+                    self.assertFalse(a10_boot._use_turdusra1n())
+
+            pongo_f = Path(td) / "Pongo.bin"
+            llb_f = Path(td) / "llb.img4"
+            sep_f = Path(td) / "custom_sep.im4p"
+            sep_racer_f = Path(td) / "sep_racer"
+            kpf_f = Path(td) / "checkra1n-kpf-pongo"
+            rd_f = Path(td) / "ramdisk.dmg"
+            bp_f = Path(td) / "ygr_binpack.dmg"
+            for f in (pongo_f, llb_f, sep_f, sep_racer_f, kpf_f, rd_f, bp_f):
+                f.write_bytes(b"TEST")
+
+            tr_calls = []
+            events = []
+
+            class FakePongo:
+                def __init__(self, timeout_sec=30.0):
+                    events.append(("open", timeout_sec))
+
+                def upload_file(self, path, label=""):
+                    events.append(("upload", label, Path(path).name))
+
+                def cmd(self, line, wait=True):
+                    events.append(("cmd", line, wait))
+
+                def close(self, after_bootx=False):
+                    events.append(("close", after_bootx))
+
+            pongo_state = {"up": False}
+
+            def fake_tr(cmd, timeout=90):
+                tr_calls.append(list(cmd))
+                pongo_state["up"] = True
+                return subprocess.CompletedProcess(cmd, 0, stdout="boot image sent\nSent 238128 bytes\n", stderr=""), ""
+
+            with (
+                mock.patch.object(a10_boot, "TURDUSRA1N", str(tr_bin)),
+                mock.patch.object(a10_boot, "PONGO_BIN", str(pongo_f)),
+                mock.patch.object(a10_boot, "SEP_RACER", str(sep_racer_f)),
+                mock.patch.object(a10_boot, "KPF_PONGO", str(kpf_f)),
+                mock.patch.object(a10_boot, "PALERA1N_RD", str(rd_f)),
+                mock.patch.object(a10_boot, "BINPACK_DMG", str(bp_f)),
+                mock.patch.object(a10_boot, "A10_BOOTLOGO_MOD", str(Path(td) / "no_logo.bin")),
+                mock.patch.object(a10_boot, "_cleanup_stale_boot_procs"),
+                mock.patch.object(a10_boot, "_prepare_linux_usb_env"),
+                mock.patch.object(a10_boot, "_use_turdusra1n", return_value=True),
+                mock.patch.object(a10_boot, "is_pongo_connected", side_effect=lambda: pongo_state["up"]),
+                mock.patch.object(a10_boot, "_is_pongo_visible_sysfs", return_value=False),
+                mock.patch.object(a10_boot, "probe_pongo_usb", side_effect=lambda: (True, 0, True) if pongo_state["up"] else (False, -5, False)),
+                mock.patch.object(a10_boot, "wait_for_dfu", return_value={"MODE": "DFU"}),
+                mock.patch.object(a10_boot, "_run_turdusra1n", side_effect=fake_tr),
+                mock.patch.object(a10_boot, "PongoSession", FakePongo),
+                mock.patch.object(a10_boot.time, "sleep"),
+            ):
+                a10_boot.boot_a10(str(llb_f), str(sep_f), with_overlay=True, board="d111ap")
+                self.assertEqual(tr_calls[-1], [str(tr_bin), "-t", str(llb_f), "-k", str(pongo_f), "-E"])
+                self.assertIn(("cmd", "bootx", False), events)
+
+                pongo_state["up"] = False
+                a10_boot.boot_a10(None, None, rd_dmg=str(rd_f), with_overlay=False, direct_pongo=True, board="d101ap")
+                self.assertEqual(tr_calls[-1], [str(tr_bin), "-T", "-k", str(pongo_f), "-E"])
+
+    def test_openra1n_early_failure_skips_llb_upload(self):
+        from unittest import mock
+
+        a10_boot = self._load_mod("a10_boot_openra1n_test", "targets/d111_ios18/tools/a10_boot.py")
+        calls = []
+
+        def fake_quiet(cmd, timeout=45):
+            calls.append(list(cmd))
+            return subprocess.CompletedProcess(cmd, 1, stdout="Stage 1 failed: failed to leak data\n", stderr="")
+
+        with tempfile.TemporaryDirectory() as td:
+            llb_f = Path(td) / "llb.img4"
+            sep_f = Path(td) / "sep.im4p"
+            llb_f.write_bytes(b"LLB")
+            sep_f.write_bytes(b"SEP")
+            with (
+                mock.patch.object(a10_boot, "_cleanup_stale_boot_procs"),
+                mock.patch.object(a10_boot, "_prepare_linux_usb_env"),
+                mock.patch.object(a10_boot, "_use_turdusra1n", return_value=False),
+                mock.patch.object(a10_boot, "is_pongo_connected", return_value=False),
+                mock.patch.object(a10_boot, "_is_pongo_visible_sysfs", return_value=False),
+                mock.patch.object(a10_boot, "query_irecovery", return_value={}),
+                mock.patch.object(a10_boot, "wait_for_dfu", return_value={"MODE": "DFU", "CPID": "0x8010", "SRTG": "iBoot-2696", "NONC": "aa" * 32}),
+                mock.patch.object(a10_boot, "_run_quiet", side_effect=fake_quiet),
+            ):
+                with self.assertRaises(RuntimeError) as ctx:
+                    a10_boot.boot_a10(str(llb_f), str(sep_f), board="d111ap")
+            self.assertIn("openra1n_stage1_failed", str(ctx.exception))
+            self.assertFalse(any("-f" in c for c in calls))
+
+    def test_pipeline_nonc_recovery_only_boot_only_ipv4_and_turdus_extract(self):
+        import hashlib
+        import shutil
+        import tarfile
+        from unittest import mock
+
+        ap = self._load_mod("a10_pipeline_fixes_test", "targets/d111_ios18/tools/a10_pipeline.py")
+        valid_nonc = "ab" * 32
+
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(ap, "find_host_bin", return_value="/usr/bin/irecovery"):
+                with mock.patch.object(
+                    ap.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess(["irecovery", "-q"], 0, stdout=f"MODE: DFU\nNONC: {valid_nonc}\n", stderr=""),
+                ):
+                    self.assertIsNone(ap._read_live_or_cached_nonc(td))
+                with mock.patch.object(
+                    ap.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess(["irecovery", "-q"], 0, stdout=f"MODE: Recovery\nNONC: {valid_nonc}\n", stderr=""),
+                ):
+                    self.assertEqual(ap._read_live_or_cached_nonc(td), valid_nonc)
+
+            curl_cmds = []
+
+            def fake_curl(cmd):
+                curl_cmds.append(list(cmd))
+                if "-4" not in cmd:
+                    raise subprocess.CalledProcessError(6, cmd)
+                out_idx = cmd.index("-o") + 1
+                Path(cmd[out_idx]).write_bytes(b"OK_IPV4")
+
+            dst_f = Path(td) / "dl.bin"
+            with mock.patch.object(ap.subprocess, "check_call", side_effect=fake_curl):
+                ap._curl_download("https://example.invalid/dl.bin", str(dst_f))
+            self.assertEqual(dst_f.read_bytes(), b"OK_IPV4")
+            self.assertEqual(len(curl_cmds), 2)
+            self.assertIn("-4", curl_cmds[1])
+
+            downloaded = []
+            ipsw_called = []
+            deps_dir = Path(td) / "deps"
+            with (
+                mock.patch.object(ap, "ensure_turdusra1n_cli", return_value=True),
+                mock.patch.object(ap, "_find_cached_boot_tool", return_value=""),
+                mock.patch.object(ap, "_curl_download", side_effect=lambda u, d, executable=False: downloaded.append(Path(d).name)),
+                mock.patch.object(ap, "ensure_ipsw_cli", side_effect=lambda b: ipsw_called.append(b)),
+            ):
+                ap.ensure_a10_boot_tools(str(deps_dir), boot_only=True)
+            self.assertEqual(ipsw_called, [])
+            self.assertNotIn("binpack.dmg", downloaded)
+            self.assertNotIn("hfsplus", downloaded)
+            self.assertNotIn("palera1n", downloaded)
+
+            fake_bin_payload = b"ELF_TURDUSRA1N_TEST"
+            fake_sha = hashlib.sha256(fake_bin_payload).hexdigest()
+            tar_src = Path(td) / "fake_turdus.tar.gz"
+            inner_bin = Path(td) / "turdusra1n_src"
+            inner_bin.write_bytes(fake_bin_payload)
+            with tarfile.open(tar_src, "w:gz") as tf:
+                tf.add(inner_bin, arcname="bin/turdusra1n")
+
+            out_bin_dir = Path(td) / "out_bin"
+            with (
+                mock.patch.object(ap.a10_host, "IS_LINUX", True),
+                mock.patch.object(ap, "find_host_bin", return_value=""),
+                mock.patch.object(ap, "_find_cached_boot_tool", return_value=""),
+                mock.patch.object(ap.platform, "machine", return_value="x86_64"),
+                mock.patch.dict(ap.TURDUSRA1N_LINUX_RELEASES, {"x86_64": ("https://sep.lol/test.tar.gz", fake_sha)}),
+                mock.patch.object(ap, "_curl_download", side_effect=lambda u, d, executable=False: shutil.copy2(tar_src, d)),
+            ):
+                self.assertTrue(ap.ensure_turdusra1n_cli(str(out_bin_dir)))
+            self.assertEqual((out_bin_dir / "turdusra1n").read_bytes(), fake_bin_payload)
+
+    def test_upstream_telemetry_and_autoupdate_remain_enabled(self):
+        tel_sh = (ROOT / "scripts/telemetry.sh").read_text(encoding="utf-8")
+        self.assertIn('YIGITZRA1N_NO_TELEMETRY="${YIGITZRA1N_NO_TELEMETRY:-0}"', tel_sh)
+        self.assertFalse((ROOT / ".no_auto_update").exists())
 
 
 class TestSyntaxChecks(unittest.TestCase):

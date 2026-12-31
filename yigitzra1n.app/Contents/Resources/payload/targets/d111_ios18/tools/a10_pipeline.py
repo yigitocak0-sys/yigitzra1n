@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import plistlib
 import shutil
 import subprocess
@@ -401,8 +402,29 @@ def verify_manifest(files: list[str], label: str) -> None:
     if missing:
         raise SystemExit(f"[!] Missing or empty mandatory {label} artifact(s):\n  " + "\n  ".join(missing))
 
+def _find_cached_boot_tool(rel: str, tools_dir: str) -> str:
+    cur_root = os.path.abspath(V5_ROOT)
+    parent_dir = os.path.dirname(cur_root)
+    search_roots: list[str] = []
+    if os.path.isdir(parent_dir):
+        try:
+            for entry in sorted(os.listdir(parent_dir)):
+                if "yigitzra1n" in entry.lower():
+                    cand_root = os.path.join(parent_dir, entry)
+                    if os.path.isdir(cand_root) and os.path.abspath(cand_root) != cur_root:
+                        search_roots.append(cand_root)
+        except OSError:
+            pass
+    for sr in search_roots:
+        cand = os.path.join(sr, "build", "d111_ios18", "deps", "boot_tools", rel)
+        if os.path.isfile(cand) and os.path.getsize(cand) > 0:
+            return cand
+    return ""
+
 def _curl_download(url: str, dst: str, executable: bool = False) -> None:
     if os.path.isfile(dst) and os.path.getsize(dst) > 0:
+        if executable:
+            os.chmod(dst, 0o755)
         return
     parent = os.path.dirname(dst)
     if parent:
@@ -410,26 +432,53 @@ def _curl_download(url: str, dst: str, executable: bool = False) -> None:
         os.makedirs(parent, exist_ok=True)
     part = dst + ".part"
     print(f"  [GET] {os.path.basename(dst)}...", flush=True)
-    try:
-        subprocess.check_call(
-            [
-                "curl", "-fsSL",
-                "--connect-timeout", "25",
-                "--max-time", "300",
-                "--speed-limit", "4096",
-                "--speed-time", "45",
-                "--retry", "5",
-                "--retry-delay", "2",
-                "-o", part, url,
-            ]
-        )
-    except Exception:
-        if os.path.exists(part):
-            try:
-                os.remove(part)
-            except OSError:
-                pass
-        raise
+    base_cmd = [
+        "curl", "-fsSL",
+        "--connect-timeout", "25",
+        "--max-time", "300",
+        "--speed-limit", "4096",
+        "--speed-time", "45",
+        "--retry", "3",
+        "--retry-delay", "2",
+    ]
+    attempts = [
+        base_cmd + ["-o", part, url],
+        base_cmd + ["-4", "-o", part, url],
+    ]
+    last_exc: Exception | None = None
+    for idx, cmd in enumerate(attempts):
+        try:
+            subprocess.check_call(cmd)
+            last_exc = None
+            break
+        except subprocess.CalledProcessError as exc:
+            last_exc = exc
+            if os.path.exists(part):
+                try:
+                    os.remove(part)
+                except OSError:
+                    pass
+            if exc.returncode == 6 and idx == 0:
+                print(f"  [!] DNS lookup failed for {os.path.basename(dst)} (curl rc=6) — retrying with IPv4 (-4)...", flush=True)
+                continue
+            break
+        except Exception as exc:
+            last_exc = exc
+            if os.path.exists(part):
+                try:
+                    os.remove(part)
+                except OSError:
+                    pass
+            break
+    if last_exc is not None:
+        if isinstance(last_exc, subprocess.CalledProcessError) and last_exc.returncode == 6:
+            raise SystemExit(
+                f"[!] Cannot download {os.path.basename(dst)}: DNS resolution failed (curl rc=6, Could not resolve host).\n"
+                f"    1. Check internet/Wi-Fi and DNS (e.g. 'ping -c 1 1.1.1.1' and 'getent hosts github.com').\n"
+                f"    2. If you already downloaded files in an older yigitzra1n folder, copy 'build/d111_ios18/deps/boot_tools/' into:\n"
+                f"       {os.path.dirname(dst)}"
+            )
+        raise last_exc
     if executable:
         os.chmod(part, 0o755)
     if a10_host.IS_MACOS:
@@ -523,7 +572,83 @@ def ensure_ipsw_cli(bin_dir: str) -> None:
         if a10_host.IS_MACOS:
             subprocess.call(["xattr", "-cr", dst], stderr=subprocess.DEVNULL)
 
-def ensure_a10_boot_tools(deps_dir: str) -> None:
+TURDUSRA1N_LINUX_RELEASES = {
+    "x86_64": (
+        "https://sep.lol/files/releases/v1.3r3/92e743ea87b3286aad9f24699ef6344f5eb12c9200a55733d4ad174563bc406182f499a8bb8950623d382fdfad504543/turdus_m3rula_v1.3_1fc7203b_linux-amd64.tar.gz",
+        "12957d423876d180e14df8703ddc33a5137e5cfcf3dd7405239c1665b4111d0f",
+    ),
+    "amd64": (
+        "https://sep.lol/files/releases/v1.3r3/92e743ea87b3286aad9f24699ef6344f5eb12c9200a55733d4ad174563bc406182f499a8bb8950623d382fdfad504543/turdus_m3rula_v1.3_1fc7203b_linux-amd64.tar.gz",
+        "12957d423876d180e14df8703ddc33a5137e5cfcf3dd7405239c1665b4111d0f",
+    ),
+    "aarch64": (
+        "https://sep.lol/files/releases/v1.3r3/22e2a9ebd15824fe0a78db10d47483659b8869ce67add372d2788fe7192370d8841e444803ff744296c3c24b4b361bd2/turdus_m3rula_v1.3_1fc7203b_linux-arm64.tar.gz",
+        "",
+    ),
+    "arm64": (
+        "https://sep.lol/files/releases/v1.3r3/22e2a9ebd15824fe0a78db10d47483659b8869ce67add372d2788fe7192370d8841e444803ff744296c3c24b4b361bd2/turdus_m3rula_v1.3_1fc7203b_linux-arm64.tar.gz",
+        "",
+    ),
+}
+
+def ensure_turdusra1n_cli(bin_dir: str) -> bool:
+    if not a10_host.IS_LINUX or os.environ.get("YIGITZRA1N_NO_TURDUSRA1N", "0") == "1":
+        return False
+    existing = find_host_bin("turdusra1n")
+    if existing and os.path.isfile(existing) and os.access(existing, os.X_OK):
+        return True
+    dst = os.path.join(bin_dir, "turdusra1n")
+    if os.path.isfile(dst) and os.path.getsize(dst) > 0:
+        os.chmod(dst, 0o755)
+        return True
+    cached = _find_cached_boot_tool("bin/turdusra1n", os.path.dirname(bin_dir))
+    if cached:
+        os.makedirs(bin_dir, exist_ok=True)
+        shutil.copy2(cached, dst)
+        os.chmod(dst, 0o755)
+        print(f"  [+] Reused cached turdusra1n from {os.path.dirname(cached)}", flush=True)
+        return True
+    arch = platform.machine().lower()
+    rel_info = TURDUSRA1N_LINUX_RELEASES.get(arch)
+    if not rel_info:
+        return False
+    url, expected_sha = rel_info
+    os.makedirs(bin_dir, exist_ok=True)
+    try:
+        with tempfile.TemporaryDirectory(prefix="ygr_turdus_") as td:
+            tgz = os.path.join(td, "turdus_m3rula.tar.gz")
+            _curl_download(url, tgz, executable=False)
+            tmp_bin = os.path.join(bin_dir, f"turdusra1n.tmp.{os.getpid()}")
+            extracted = False
+            with tarfile.open(tgz, "r:gz") as tf:
+                for m in tf.getmembers():
+                    if m.isfile() and os.path.basename(m.name) == "turdusra1n":
+                        src_f = tf.extractfile(m)
+                        if src_f is None:
+                            continue
+                        with open(tmp_bin, "wb") as out_f:
+                            shutil.copyfileobj(src_f, out_f)
+                        extracted = True
+                        break
+            if not extracted or not os.path.isfile(tmp_bin) or os.path.getsize(tmp_bin) == 0:
+                if os.path.exists(tmp_bin):
+                    os.remove(tmp_bin)
+                raise RuntimeError("bin/turdusra1n missing inside turdus_m3rula archive")
+            if expected_sha:
+                with open(tmp_bin, "rb") as _bf:
+                    got_sha = hashlib.sha256(_bf.read()).hexdigest().lower()
+                if got_sha != expected_sha.lower():
+                    os.remove(tmp_bin)
+                    raise RuntimeError(f"turdusra1n SHA-256 mismatch: {got_sha[:16]} != {expected_sha[:16]}")
+            os.chmod(tmp_bin, 0o755)
+            os.replace(tmp_bin, dst)
+            print("  [+] Installed official Linux turdusra1n (liteusb-linux) backend.", flush=True)
+            return True
+    except (SystemExit, Exception) as exc:
+        print(f"  [!] Could not install optional Linux turdusra1n backend ({exc}) — will use openra1n/palera1n.", flush=True)
+        return False
+
+def ensure_a10_boot_tools(deps_dir: str, boot_only: bool = False) -> None:
     _clear_broken_symlink(deps_dir)
     tools = os.path.join(deps_dir, "boot_tools")
     bin_dir = os.path.join(tools, "bin")
@@ -538,18 +663,42 @@ def ensure_a10_boot_tools(deps_dir: str) -> None:
         if a10_host.IS_MACOS
         else "https://raw.githubusercontent.com/LukeZGD/Legacy-iOS-Kit/145fe0b9be1a3de979d3cc396fca478ea58b8e67/bin/linux/x86_64/hfsplus"
     )
+    has_linux_turdusra1n = ensure_turdusra1n_cli(bin_dir)
     downloads = [
-        ("Pongo.bin", "https://github.com/asdfugil/ipad6-ipados18/releases/download/2025.11.17/Pongo.bin", False),
-        ("ramdisk.dmg", "https://github.com/asdfugil/ipad6-ipados18/releases/download/2025.11.17/ramdisk.dmg", False),
-        ("checkra1n-kpf-pongo", "https://github.com/asdfugil/ipad6-ipados18/releases/download/2025.11.17/checkra1n-kpf-pongo", False),
-        ("binpack.dmg", "https://github.com/asdfugil/ipad6-ipados18/releases/download/2025.11.17/binpack.dmg", False),
-        ("sep_racer", "https://sep.lol/files/releases/v1.0.4/046aaa68a518c270f3050363c4ce6e0eab0129797a8a0b711f1e9f526266970c47eb4b482298d620e9b8d6546f764fd3/sep_racer", False),
-        ("palera1n", palera1n_url, True),
-        ("bin/hfsplus", hfsplus_url, True),
+        ("Pongo.bin", "https://github.com/asdfugil/ipad6-ipados18/releases/download/2025.11.17/Pongo.bin", False, has_linux_turdusra1n),
+        ("ramdisk.dmg", "https://github.com/asdfugil/ipad6-ipados18/releases/download/2025.11.17/ramdisk.dmg", False, False),
+        ("checkra1n-kpf-pongo", "https://github.com/asdfugil/ipad6-ipados18/releases/download/2025.11.17/checkra1n-kpf-pongo", False, False),
+        ("sep_racer", "https://sep.lol/files/releases/v1.0.4/046aaa68a518c270f3050363c4ce6e0eab0129797a8a0b711f1e9f526266970c47eb4b482298d620e9b8d6546f764fd3/sep_racer", False, False),
     ]
-    for rel, url, is_exec in downloads:
-        _curl_download(url, os.path.join(tools, rel), executable=is_exec)
-    ensure_ipsw_cli(bin_dir)
+    if not boot_only:
+        downloads.extend([
+            ("binpack.dmg", "https://github.com/asdfugil/ipad6-ipados18/releases/download/2025.11.17/binpack.dmg", False, False),
+            ("palera1n", palera1n_url, True, has_linux_turdusra1n),
+            ("bin/hfsplus", hfsplus_url, True, False),
+        ])
+    elif not has_linux_turdusra1n:
+        downloads.append(("palera1n", palera1n_url, True, False))
+
+    for rel, url, is_exec, optional_offline in downloads:
+        dst = os.path.join(tools, rel)
+        if not (os.path.isfile(dst) and os.path.getsize(dst) > 0):
+            cached = _find_cached_boot_tool(rel, tools)
+            if cached:
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy2(cached, dst)
+                if is_exec:
+                    os.chmod(dst, 0o755)
+                print(f"  [+] Reused cached {os.path.basename(dst)} from {os.path.dirname(cached)}", flush=True)
+                continue
+        try:
+            _curl_download(url, dst, executable=is_exec)
+        except (SystemExit, Exception) as exc:
+            if optional_offline:
+                print(f"  [!] Skipping optional {os.path.basename(dst)} download (turdusra1n backend available): {exc}", flush=True)
+                continue
+            raise
+    if not boot_only:
+        ensure_ipsw_cli(bin_dir)
 
 def _normalize_apnonce_hex(apnonce_hex: str | None) -> str | None:
     if not apnonce_hex:
@@ -583,13 +732,15 @@ def _read_live_or_cached_nonc(boot_dir: str) -> str | None:
         r = subprocess.run([irec, "-q"], capture_output=True, text=True, env=a10_host.tool_env(), timeout=5.0)
     except Exception:
         return None
+    kv = {}
     for ln in ((r.stdout or "") + "\n" + (r.stderr or "")).splitlines():
         if ":" in ln:
             k, v = ln.split(":", 1)
-            if k.strip().upper() == "NONC":
-                norm = _normalize_apnonce_hex(v)
-                if norm:
-                    return norm
+            kv[k.strip().upper()] = v.strip()
+    if kv.get("MODE", "").lower() == "recovery":
+        norm = _normalize_apnonce_hex(kv.get("NONC"))
+        if norm:
+            return norm
     return None
 
 def fetch_im4m_tss(bm15_path: str, ecid_hex: str, out_im4m: str, board: str = "d111ap", apnonce_hex: str | None = None) -> None:
@@ -877,6 +1028,8 @@ def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str =
             print(f"[*] Rebuilding boot bundle for {bm['board_upper']} ({reason})...", flush=True)
 
     norm_nonc = _normalize_apnonce_hex(apnonce_hex)
+    if not norm_nonc and not preserve_im4m:
+        norm_nonc = _read_live_or_cached_nonc(boot_dir)
     im4m_existing = os.path.join(boot_dir, "im4m")
     reuse_im4m = False
     im4m_source = "tss_device_nonc" if norm_nonc else "tss"
@@ -1321,7 +1474,7 @@ def cmd_boot(ecid: str, boot_args: str | None, board: str = "d111ap") -> int:
     bm = board_meta(board)
     print_banner(f"Tethered Boot — {bm['name']} (iOS 18.7.12)")
     deps_dir, boot_dir = ensure_v5_a10_workspace(ecid)
-    ensure_a10_boot_tools(deps_dir)
+    ensure_a10_boot_tools(deps_dir, boot_only=True)
     raw = os.path.join(deps_dir, "raw")
     built = os.path.join(deps_dir, "built")
     if os.path.isfile(os.path.join(raw, bm["dt_in"])) and os.path.isfile(os.path.join(raw, bm["llb_in"])):
