@@ -10,10 +10,16 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import zipfile
 from pathlib import Path
 import pyimg4
+
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+from pyimg4_compat import decompress_im4p_payload
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 IS_LINUX = platform.system() != "Darwin"
@@ -769,14 +775,10 @@ def main() -> None:
 
     with zipfile.ZipFile(ipsw, "r") as zf:
         im_rd = pyimg4.IM4P(zf.read(rd_member))
-        if im_rd.payload.compression != pyimg4.Compression.NONE:
-            im_rd.payload.decompress()
-        raw_rd = bytes(im_rd.payload.data)
+        raw_rd = decompress_im4p_payload(im_rd.payload)
 
         im_tc = pyimg4.IM4P(zf.read(tc_member))
-        if im_tc.payload.compression != pyimg4.Compression.NONE:
-            im_tc.payload.decompress()
-        raw_tc = bytes(im_tc.payload.data)
+        raw_tc = decompress_im4p_payload(im_tc.payload)
 
     build_restore_ramdisk(raw_rd, raw_tc, Path(args.out_restore_rd), Path(args.out_restore_tc))
 

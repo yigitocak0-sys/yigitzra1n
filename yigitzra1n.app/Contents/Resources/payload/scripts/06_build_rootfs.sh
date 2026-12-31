@@ -659,10 +659,17 @@ mkdir -p "$MNT_R16/usr/local/share/firmware" "$MNT_R16/usr/local/share/backups" 
 "$VENV_PY" - "$HYBRID_DIR/Firmware/AOP/aopfw-s8000aop.im4p" "$MNT_R16/usr/local/share/firmware/s8000aop.bin" <<'PY'
 import pyimg4, sys
 im = pyimg4.IM4P(open(sys.argv[1], "rb").read())
-if im.payload.compression != pyimg4.Compression.NONE:
-    im.payload.decompress()
-open(sys.argv[2], "wb").write(im.payload.data)
-print(f"[+] Extracted s8000aop.bin ({len(im.payload.data)} B)")
+raw = bytes(im.payload.data)
+if raw.startswith(b"complzss") and len(raw) >= 0x180:
+    import lzss
+    cmp_len = int.from_bytes(raw[0x10:0x14], "big")
+    data = bytes(lzss.decompress(raw[0x180 : (0x180 + cmp_len) if cmp_len > 0 else len(raw)]))
+else:
+    if im.payload.compression != pyimg4.Compression.NONE:
+        im.payload.decompress()
+    data = bytes(im.payload.data)
+open(sys.argv[2], "wb").write(data)
+print(f"[+] Extracted s8000aop.bin ({len(data)} B)")
 PY
 chown root:wheel "$MNT_R16/usr/local/share/firmware/s8000aop.bin"
 chmod 644 "$MNT_R16/usr/local/share/firmware/s8000aop.bin"

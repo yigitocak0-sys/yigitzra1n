@@ -1179,6 +1179,81 @@ class TestQualcommExtra1ScratchMapping(unittest.TestCase):
         self.assertIn(".qc_relink_v3", sh_src)
 
 
+class TestV622Fixes(unittest.TestCase):
+    def test_udev_rules_v5_parity_across_scripts(self):
+        for rel in (
+            "scripts/00_check_env.sh",
+            "scripts/doctor.py",
+            "targets/d111_ios18/tools/a10_pipeline.py",
+        ):
+            txt = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("yigitzra1n-udev-v5", txt, f"{rel} missing yigitzra1n-udev-v5")
+            self.assertNotIn("yigitzra1n-udev-v4", txt, f"{rel} still references legacy yigitzra1n-udev-v4")
+            self.assertIn('ATTR{idProduct}=="12ab"' if rel.endswith(".sh") else 'ATTR{{idProduct}}=="12ab"', txt)
+            self.assertIn('ENV{GVFS_IGNORE}="1"', txt)
+
+    def test_pyimg4_compat_complzss_skips_0x180_header(self):
+        import types
+        from unittest import mock
+
+        if str(ROOT / "scripts") not in sys.path:
+            sys.path.insert(0, str(ROOT / "scripts"))
+        import pyimg4_compat
+
+        class BrokenOldPyimg4Payload:
+            def __init__(self, data: bytes):
+                self.data = data
+                self.compression = 1
+                self.decompress_called = False
+
+            def decompress(self):
+                self.decompress_called = True
+                self.data = b"CORRUPTED_BY_OLD_PYIMG4"
+
+        plain = b"\xcf\xfa\xed\xfe" + b"KERNEL_PAYLOAD_TEST_" * 16
+        try:
+            import lzss as real_lzss
+
+            comp = real_lzss.compress(plain)
+            hdr = bytearray(b"complzss")
+            hdr += (0).to_bytes(4, "big")
+            hdr += len(plain).to_bytes(4, "big")
+            hdr += len(comp).to_bytes(4, "big")
+            hdr += (1).to_bytes(4, "big")
+            hdr += bytearray(0x180 - len(hdr))
+            p = BrokenOldPyimg4Payload(bytes(hdr) + comp + b"\x00" * 32)
+            out = pyimg4_compat.decompress_im4p_payload(p)
+            self.assertFalse(p.decompress_called)
+            self.assertEqual(out, plain)
+        except ImportError:
+            fake_comp = b"FAKE_LZSS_STREAM_BYTES"
+            hdr = bytearray(b"complzss")
+            hdr += (0).to_bytes(4, "big")
+            hdr += len(plain).to_bytes(4, "big")
+            hdr += len(fake_comp).to_bytes(4, "big")
+            hdr += (1).to_bytes(4, "big")
+            hdr += bytearray(0x180 - len(hdr))
+            seen = []
+            fake_mod = types.SimpleNamespace(decompress=lambda b: (seen.append(b), plain)[1])
+            p = BrokenOldPyimg4Payload(bytes(hdr) + fake_comp + b"TRAILING")
+            with mock.patch.dict(sys.modules, {"lzss": fake_mod}):
+                out = pyimg4_compat.decompress_im4p_payload(p)
+            self.assertFalse(p.decompress_called)
+            self.assertEqual(seen, [fake_comp])
+            self.assertEqual(out, plain)
+
+        for rel in (
+            "scripts/03_build_kernel.py",
+            "scripts/04_build_dtree.py",
+            "scripts/05_build_ramdisk.py",
+            "scripts/relink_baseband_mav13.py",
+            "scripts/patch_pmu.py",
+            "scripts/linux_build_rootfs.py",
+        ):
+            self.assertIn("decompress_im4p_payload", (ROOT / rel).read_text(encoding="utf-8"), rel)
+        self.assertIn("pyimg4>=0.8.9", (ROOT / "scripts/00_check_env.sh").read_text(encoding="utf-8"))
+
+
 class TestSyntaxChecks(unittest.TestCase):
     def test_all_python_scripts_compile(self):
         py_files = sorted(

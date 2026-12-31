@@ -1,4 +1,4 @@
-# yigitzra1n v6.2.1
+# yigitzra1n v6.2.2
 
 **iOS 16.7.16 for iPhone 6s & iPhone 6s Plus, and iOS 18.7.12 for iPhone 7 & iPhone 7 Plus — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
@@ -23,6 +23,11 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 - **Desktop App redesign & USB fix:** Cleaner UI, faster background USB/DFU detection that doesn't conflict with `irecovery`, and fixed Manual DFU timing.
 - **SSH & Security:** Fresh installs keep `sshd` on USB localhost by default; added Wi-Fi SSH toggle and root password settings inside `yigitzra1n.app`.
 - **Stability fixes:** Auto-recovery for stale A10 LLB bundles, PosterBoard dylib check on `patch`, and macOS `fetch_deps` mount fix.
+
+### v6.2.2
+
+- Fixed A9 `prepare` `Kernel patch mismatch at 0x5a2948` errors on Python 3.8 and older `pyimg4 <= 0.8.8` environments, caused by decompressing the `0x180`-byte `complzss` header along with the LZSS stream.
+- Fixed Linux udev version mismatch warnings and `v4`/`v5` rule ping-pong, caused by `00_check_env.sh` and `doctor.py` checking `yigitzra1n-udev-v4` while A10 `doctor` required `yigitzra1n-udev-v5`.
 
 ### v6.2.1
 
@@ -121,7 +126,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v6.2.1.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v6.2.2.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -357,6 +362,11 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 - **SSH ve Güvenlik:** Yeni kurulumlarda `sshd` varsayılan olarak USB üzerinden çalışır; `yigitzra1n.app` içine Wi-Fi SSH ve root parolası ayarları eklendi.
 - **Kararlılık düzeltmeleri:** Eskiyen A10 LLB için otomatik yenileme, `patch` sırasında PosterBoard dylib kontrolü ve macOS `fetch_deps` mount düzeltmesi.
 
+### v6.2.2
+
+- Python 3.8 ve eski `pyimg4 <= 0.8.8` ortamlarında A9 `prepare` sırasında oluşan `Kernel patch mismatch at 0x5a2948` hatasını düzelttim; `0x180` baytlık `complzss` başlığı atlanmadan LZSS akışına veriliyordu.
+- Linux’taki sahte udev uyarılarını ve `v4`/`v5` kural çakışmasını düzelttim; `00_check_env.sh` ve `doctor.py` `yigitzra1n-udev-v4` ararken A10 `doctor` `yigitzra1n-udev-v5` bekliyordu.
+
 ### v6.2.1
 
 - Qualcomm iPhone 7 / 7 Plus (`d10_ios18` / `d11_ios18`) Stage 2 kernel panic hatasını (`extra 1` üzerinde `Level 3 Translation Fault`) düzelttim; `relink_qc_baseband_a10.py` içindeki `scratch` MMU eşleme kodu `extra 1` segmentini eklemiyordu.
@@ -454,7 +464,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.2.1.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.2.2.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash

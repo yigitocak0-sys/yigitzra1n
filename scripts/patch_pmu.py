@@ -20,6 +20,7 @@ import usb_ssh
 from inject_dylib import inject_dylib
 from gen_vpv4_d20_tunings import generate_d20_tunings
 from patch_jetsam_stability import patch_jetsam_file
+from pyimg4_compat import decompress_im4p_payload
 from patch_virtualaudio_vspd import patch_virtualaudio_vspd, patch_virtualaudio_n66_audio
 from verify_macho_sig import parse_macho_cs_info, verify_signed_macho
 
@@ -190,8 +191,7 @@ def verify_v22_kernel_im4p(path: Path) -> tuple[bytes, str]:
         raise RuntimeError(f"Expected krnl IM4P, got {im.fourcc!r}: {path}")
     if not im.payload.extra or len(im.payload.extra) != 49152:
         raise RuntimeError(f"Missing 49152-byte KPP extra in {path}")
-    im.payload.decompress()
-    dec = bytes(im.payload.data)
+    dec = decompress_im4p_payload(im.payload)
     for req_kext in (
         b"com.apple.driver.AppleD2255PMU",
         b"com.apple.driver.AppleChestnutDisplayPMU",
@@ -223,8 +223,7 @@ def verify_v22_dt_im4p(path: Path) -> tuple[bytes, str]:
     im = pyimg4.IM4P(raw)
     if im.fourcc != "dtre":
         raise RuntimeError(f"Expected dtre IM4P, got {im.fourcc!r}: {path}")
-    im.payload.decompress()
-    dec = bytes(im.payload.data)
+    dec = decompress_im4p_payload(im.payload)
     if b"pmu,d2255\x00" not in dec:
         raise RuntimeError(f"DeviceTree missing pmu,d2255 compatible: {path}")
     for req_tok in (
@@ -1805,16 +1804,7 @@ def _kc_payload_bytes(raw: bytes) -> bytes:
         im4p = None
     if im4p is None:
         im4p = pyimg4.IM4P(raw)
-    payload = im4p.payload
-    comp = getattr(payload, "compression", None)
-    if comp is not None and comp != pyimg4.Compression.NONE:
-        payload.decompress()
-    else:
-        try:
-            payload.decompress()
-        except Exception:
-            pass
-    return bytes(payload.data)
+    return decompress_im4p_payload(im4p.payload)
 
 
 def fetch_preboot_kc_sn2400_ssh(host: str, pw: str, opts: list[str], uuid: str) -> tuple[bool | None, bytes | None]:

@@ -24,6 +24,11 @@ def extract_im4p_payload(im4p_path: str) -> bytes:
     try:
         import pyimg4
         payload = pyimg4.IM4P(Path(im4p_path).read_bytes()).payload
+        raw = bytes(payload.data)
+        if raw.startswith(b"complzss") and len(raw) >= 0x180:
+            import lzss
+            cmp_len = int.from_bytes(raw[0x10:0x14], "big")
+            return bytes(lzss.decompress(raw[0x180 : (0x180 + cmp_len) if cmp_len > 0 else len(raw)]))
         if payload.compression:
             payload.decompress()
         return bytes(payload.data)

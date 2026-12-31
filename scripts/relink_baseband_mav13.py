@@ -20,6 +20,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT_DIR = SCRIPT_DIR.parent
 sys.path.insert(0, str(SCRIPT_DIR))
 import relink_cs42l71 as rl
+from pyimg4_compat import decompress_im4p_payload
 
 J128_IPSW_URL = (
     "https://updates.cdn-apple.com/2025FallFCS/fullrestores/122-76793/"
@@ -264,8 +265,7 @@ def ensure_donor_macho(cache_dir: Path) -> bytes:
         im4p_p.write_bytes(raw_im4p)
 
     im = pyimg4.IM4P(im4p_p.read_bytes())
-    im.payload.decompress()
-    data = bytes(im.payload.data)
+    data = decompress_im4p_payload(im.payload)
     macho_p.write_bytes(data)
     return data
 

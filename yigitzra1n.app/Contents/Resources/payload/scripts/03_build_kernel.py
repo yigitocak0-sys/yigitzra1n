@@ -13,6 +13,9 @@ from pathlib import Path
 import pyimg4
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+from pyimg4_compat import decompress_im4p_payload
 ROOT_DIR = SCRIPT_DIR.parent
 def _resolve_host_bin_dir() -> Path:
     if platform.system() == "Linux":
@@ -348,8 +351,7 @@ def extract_kernel_from_ipsw(ipsw_path: Path, member: str):
         ) from None
     im = pyimg4.IM4P(raw_im4p)
     fourcc, desc, extra = im.fourcc, im.description, im.payload.extra
-    im.payload.decompress()
-    return fourcc, desc, extra, bytes(im.payload.data)
+    return fourcc, desc, extra, decompress_im4p_payload(im.payload)
 
 def main() -> None:
     ap = argparse.ArgumentParser()
@@ -496,8 +498,7 @@ def main() -> None:
 
         chk = pyimg4.IM4P(out_bytes)
         assert chk.payload.extra == extra, "KPP extra mismatch on round-trip!"
-        chk.payload.decompress()
-        assert bytes(chk.payload.data) == bytes(final_buf), "LZSS round-trip mismatch!"
+        assert decompress_im4p_payload(chk.payload) == bytes(final_buf), "LZSS round-trip mismatch!"
 
         out_path = Path(args.out)
         out_path.parent.mkdir(parents=True, exist_ok=True)

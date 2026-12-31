@@ -3,9 +3,15 @@ from __future__ import annotations
 import argparse
 import hashlib
 import struct
+import sys
 import zipfile
 from pathlib import Path
 import pyimg4
+
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+from pyimg4_compat import decompress_im4p_payload
 
 class DTNode:
     def __init__(self):
@@ -98,8 +104,7 @@ def extract_dt_from_ipsw(ipsw_path: Path, member: str) -> bytes:
             f"This IPSW is either corrupted or for the wrong device (e.g. iPhone 6s Plus instead of 4.7-inch iPhone 6s). "
             f"Delete it from ipsw/ and let prepare download the stock IPSW."
         ) from None
-    im.payload.decompress()
-    return bytes(im.payload.data)
+    return decompress_im4p_payload(im.payload)
 
 def build_hybrid_dt_legacy(raw15: bytes, raw16: bytes) -> bytes:
     _ = raw16
@@ -355,8 +360,7 @@ def write_dt_im4p(out_raw: bytes, out_path: Path, label: str) -> None:
     out_path.write_bytes(out_bytes)
 
     chk = pyimg4.IM4P(out_bytes)
-    chk.payload.decompress()
-    assert chk.fourcc == "dtre" and bytes(chk.payload.data) == out_raw, f"{label} LZFSE round-trip failed"
+    assert chk.fourcc == "dtre" and decompress_im4p_payload(chk.payload) == out_raw, f"{label} LZFSE round-trip failed"
 
     print(f"[+] Built {label}: {out_path} (raw={len(out_raw)} B, im4p={len(out_bytes)} B, sha256={hashlib.sha256(out_bytes).hexdigest()[:16]})")
 

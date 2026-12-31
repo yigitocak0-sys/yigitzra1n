@@ -538,12 +538,12 @@ def main() -> int:
         (stage_r16 / d).mkdir(parents=True, exist_ok=True)
 
     aop_im = pyimg4.IM4P((hybrid_dir / "Firmware/AOP/aopfw-s8000aop.im4p").read_bytes())
-    if aop_im.payload.compression != pyimg4.Compression.NONE:
-        aop_im.payload.decompress()
+    from pyimg4_compat import decompress_im4p_payload
+    aop_data = decompress_im4p_payload(aop_im.payload)
     aop_out = stage_r16 / "usr/local/share/firmware/s8000aop.bin"
-    aop_out.write_bytes(aop_im.payload.data)
+    aop_out.write_bytes(aop_data)
     os.chmod(aop_out, 0o644)
-    print(f"[+] Extracted s8000aop.bin ({len(aop_im.payload.data)} B)")
+    print(f"[+] Extracted s8000aop.bin ({len(aop_data)} B)")
 
     print(f"=== [5/7] Integrating {ip8_label} (16.7.16) iPhone UI Layer, Carrier Bundles, Keyboard, Wallpapers & Ringtones ===")
     ip8_dmg = dmgs_dir / "ip8_os.dmg"

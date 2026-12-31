@@ -14,11 +14,11 @@
 		</data>
 		<key>Resources/payload/README.md</key>
 		<data>
-		8XYZkjT6KduqQmERnTZCq7zODek=
+		qpTiyVWFU5dUqa0kh7X5sfAtuMw=
 		</data>
 		<key>Resources/payload/VERSION</key>
 		<data>
-		p788+I76Au5Ejs+fEY1k5IpgMlQ=
+		XVFdQDfuDUh6wZz2DQBKP/hI+EU=
 		</data>
 		<key>Resources/payload/config/firmware_urls.env</key>
 		<data>
@@ -86,7 +86,7 @@
 		</data>
 		<key>Resources/payload/scripts/00_check_env.sh</key>
 		<data>
-		rVuSmCpxvO3ysaaW5uMrvydYF7k=
+		1quM0Y97sxMyGXWTbY5FbkZt8N8=
 		</data>
 		<key>Resources/payload/scripts/01_fetch_assets.sh</key>
 		<data>
@@ -98,19 +98,19 @@
 		</data>
 		<key>Resources/payload/scripts/03_build_kernel.py</key>
 		<data>
-		QgGRcKI3n1X5Wkw6NaWN26SCGY4=
+		jSyNTZJSyn/rsriwrk/yF+2bDDo=
 		</data>
 		<key>Resources/payload/scripts/04_build_dtree.py</key>
 		<data>
-		iMmUwaSjLLP9tGStdzEHP5Gniwc=
+		6sCfcfGocRwcyhq5Nog98HoKA6g=
 		</data>
 		<key>Resources/payload/scripts/05_build_ramdisk.py</key>
 		<data>
-		5hpDYBCmUBiPrFQdV/uzPyxiz5s=
+		ebCcn3U5bpZtUKVWxPFJx645GcQ=
 		</data>
 		<key>Resources/payload/scripts/06_build_rootfs.sh</key>
 		<data>
-		FU8aOF4+TMrV2WghyeT2ys9A66Y=
+		jlL3QjOnOPW133s6tN8O6LDWur4=
 		</data>
 		<key>Resources/payload/scripts/build_all.sh</key>
 		<data>
@@ -150,7 +150,7 @@
 		</data>
 		<key>Resources/payload/scripts/doctor.py</key>
 		<data>
-		bK99ZTzmcMzXyOHgGxRa6mUstGE=
+		PTw5PWnsIXyVjkALnzn88l6ttK0=
 		</data>
 		<key>Resources/payload/scripts/fix_loctables_iphone.py</key>
 		<data>
@@ -174,7 +174,7 @@
 		</data>
 		<key>Resources/payload/scripts/linux_build_rootfs.py</key>
 		<data>
-		m9NcNH4G0p+LwCOqJbtw9NlT8ss=
+		fn1ww6SASNegSe28Ux9ItTZz9Bo=
 		</data>
 		<key>Resources/payload/scripts/panic_tools.py</key>
 		<data>
@@ -202,7 +202,7 @@
 		</data>
 		<key>Resources/payload/scripts/patch_pmu.py</key>
 		<data>
-		+/rsu8kgd/slU1YhmYdUobuyLb0=
+		ZPRXZCQCMdWSnN+Z3k/PmjPtVJw=
 		</data>
 		<key>Resources/payload/scripts/patch_thermal_plist.py</key>
 		<data>
@@ -224,9 +224,13 @@
 		<data>
 		ajEIyi89RMGUhavNaKUU2R8CvB0=
 		</data>
+		<key>Resources/payload/scripts/pyimg4_compat.py</key>
+		<data>
+		xAwqJ1W/x+cUrf4D4aOvWand/Gc=
+		</data>
 		<key>Resources/payload/scripts/relink_baseband_mav13.py</key>
 		<data>
-		Oxt4a+gGmgccdl0JNu3A3Vqe1Tg=
+		oSlkwoLXr0CkwcvzfSZa8eUnsq8=
 		</data>
 		<key>Resources/payload/scripts/relink_cs35l19.py</key>
 		<data>
@@ -474,7 +478,7 @@
 		</data>
 		<key>Resources/payload/targets/d111_ios18/assets/yigitzra1n-app.zip</key>
 		<data>
-		1QW1o5jEAob873hBrvZAi/nYSIc=
+		CWqH1TtCIEopF20DLaWipSb1T5U=
 		</data>
 		<key>Resources/payload/targets/d111_ios18/src/apfs_split/ygr_split.c</key>
 		<data>
@@ -554,7 +558,7 @@
 		</data>
 		<key>Resources/payload/targets/d111_ios18/tools/build_dt_a10.py</key>
 		<data>
-		rdnl5yxruhLsf9JIOjH/t066h4k=
+		eINOTROgQaYr5qB73/W0OHGCGo0=
 		</data>
 		<key>Resources/payload/targets/d111_ios18/tools/build_installer_ramdisk.py</key>
 		<data>
@@ -685,14 +689,14 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			r4lF3xWomPeqtYBtCXddLgXW9RrDPnT9Hc8OHyN5DnU=
+			L/Uf7UzlQXRirIwRU/Cn4dP/Q2sqSdftvu7OFnEGXsU=
 			</data>
 		</dict>
 		<key>Resources/payload/VERSION</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			6HbD7Qd8XcIGq4g44ivKpPLamK7qLeZkUMYRiglnn3M=
+			pwTJOqs4bN8uKxopbStUT1raPcAV3LDZ363G9VDnAUM=
 			</data>
 		</dict>
 		<key>Resources/payload/config/firmware_urls.env</key>
@@ -811,7 +815,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			Bxj0ily5+nGWPsGMmx5iK8eC2ckMkjG6iFE1J9FM5l8=
+			Tvbnypy2QjiEgphm4ZuKZRjB3xAPzBcpU7aRLEyq8w8=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/01_fetch_assets.sh</key>
@@ -832,28 +836,28 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			FfDVBMylbdnEr0xH6Y54BIW5PMeFnhh7/iUWje57IDc=
+			IXtnemEDp/BWVyiUKICvM9pnBg2b+v18GSi/OJENL6E=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/04_build_dtree.py</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			TLrb4sDAQLTtFHZ9OCOfaerCnZXX7q0/DVAaqOb/C2o=
+			2Kfthj6S69IyQIHFPlrd/n4kRjaGolHpX6PRdQ4h0Us=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/05_build_ramdisk.py</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			b6jDaV5MTpsY0PiydYg0kOz6EhIBIF1v3/4hbiDWCfc=
+			fs6OWZSlkDkPJeXAqKN+seKNtKLqxIIwc7/BfMdkvQs=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/06_build_rootfs.sh</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			rSjF5CA+RVe01E5hsYXlsJTH3jzN3o52UmsbUx+Kb44=
+			vsDX/cP+ngQcVwah00BLKyqV9hcDr8z8DFR1f5ryD9k=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/build_all.sh</key>
@@ -923,7 +927,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			qoFh89rDYff8RkR9lV9DNHs4H/vPQTjTut3BLQwoj9c=
+			E5pebKXAg5aiOK602wjoqXs5azNxIrHgCErM0EHG33E=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/fix_loctables_iphone.py</key>
@@ -965,7 +969,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			DckBUMU9YKzsr7R2xtXaLE+unEMUriqPckVlcIxYm/o=
+			R6dQbckbmt9lgBI680K5g2ZN187DWSJrU8WMhqjnpxs=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/panic_tools.py</key>
@@ -1014,7 +1018,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			fRt8WFrxtZYDemJqKG4UfU7XEzggfWE6ygixGdeTW2I=
+			ZWrTSL5IdjJw3NRuhKEQaoMYQ45VFwM0QJQCvZh4Ht0=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/patch_thermal_plist.py</key>
@@ -1052,11 +1056,18 @@
 			1E7TyMx/5FGgEc54wdoNH0jvHXSELxlu1a1/vTQfoL8=
 			</data>
 		</dict>
+		<key>Resources/payload/scripts/pyimg4_compat.py</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			zXvRN2fOX9gDrS86+PauuAFnFmaD8QXCesZlq3ZSSZk=
+			</data>
+		</dict>
 		<key>Resources/payload/scripts/relink_baseband_mav13.py</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			DWYRM3dMZExx54L1HfCBpPP65uqSXeaeom3rko3R+DA=
+			9yZ5RwukSEWb+n8YGyMuGx+xP6jCugABZCpk4U5OwKU=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/relink_cs35l19.py</key>
@@ -1490,7 +1501,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			CspXQmlRbx2U2f+VCy5bPpGGqk038Pg2uruWLZCHaXM=
+			yR1sFH7clLLoGyHSXrfgmNdfsEb6lmZ3vb4ubZSzN20=
 			</data>
 		</dict>
 		<key>Resources/payload/targets/d111_ios18/src/apfs_split/ygr_split.c</key>
@@ -1630,7 +1641,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			j5q+GCt/D5B3PBsnH5N+A22B8dpdNLch+SvyTOq3+gA=
+			s1qF8vjQzCcJHNty83+hRuMdxH+RdAJ7KaXyPpamBV8=
 			</data>
 		</dict>
 		<key>Resources/payload/targets/d111_ios18/tools/build_installer_ramdisk.py</key>
