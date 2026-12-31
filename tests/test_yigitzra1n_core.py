@@ -768,7 +768,7 @@ class TestV611Fixes(unittest.TestCase):
 
     def test_qc_stale_kernel_rebuild_and_kaslr_order(self):
         pipe_src = (ROOT / "targets/d111_ios18/tools/a10_pipeline.py").read_text(encoding="utf-8")
-        self.assertIn(".qc_relink_v2", pipe_src)
+        self.assertIn(".qc_relink_v3", pipe_src)
         self.assertIn("_stale_out(kc_qc_im4p, qc_script, kc_base_bin)", pipe_src)
         qc_src = (ROOT / "targets/d111_ios18/tools/relink_qc_baseband_a10.py").read_text(encoding="utf-8")
         self.assertIn("list(koffs18) + sorted(", qc_src)
@@ -1113,6 +1113,70 @@ class TestA10LinuxTurdusra1nAndPipelineFixes(unittest.TestCase):
         tel_sh = (ROOT / "scripts/telemetry.sh").read_text(encoding="utf-8")
         self.assertIn('YIGITZRA1N_NO_TELEMETRY="${YIGITZRA1N_NO_TELEMETRY:-0}"', tel_sh)
         self.assertFalse((ROOT / ".no_auto_update").exists())
+
+
+class TestQualcommExtra1ScratchMapping(unittest.TestCase):
+    def test_patch_scratch_maps_extra1_and_rebranches_cleanly(self):
+        import importlib.util
+        import struct
+
+        mod_path = ROOT / "targets/d111_ios18/tools/relink_qc_baseband_a10.py"
+        spec = importlib.util.spec_from_file_location("relink_qc_scratch_test", str(mod_path))
+        rqc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rqc)
+
+        sc_vm = 0xFFFFFFF007F24000
+        sc_foff = 0x100
+        extra1_vm = 0xFFFFFFF007F28000
+        extra1_sz = 0x18C000
+        orig_stub = bytes.fromhex(
+            "e0edff90"
+            "814880d2"
+            "21cc74d3"
+            "020080d2"
+            "030080d2"
+            "040080d2"
+            "050080d2"
+            "060080d2"
+            "cadcd097"
+            "7fdcd017"
+        )
+        out = bytearray(sc_foff + 0x4000)
+        out[sc_foff : sc_foff + len(orig_stub)] = orig_stub
+        segs18 = [("scratch", sc_vm, 0x4000, sc_foff, 0x4000, 0, 0)]
+
+        info = rqc._patch_scratch_map_extra1(out, segs18, extra1_vm, extra1_sz)
+        self.assertEqual(info["prot_fn_va"], 0xFFFFFFF00735B348)
+        self.assertEqual(info["ret_va"], 0xFFFFFFF00735B220)
+
+        # Verify extra 0 call (0x00..0x24) remained intact
+        self.assertEqual(bytes(out[sc_foff : sc_foff + 0x24]), orig_stub[:0x24])
+
+        # Decode new extra 1 stub at +0x24..+0x4C
+        words = struct.unpack_from("<10I", out, sc_foff + 0x24)
+        w_adrp, w_mov, w_lsl = words[0], words[1], words[2]
+        self.assertEqual(w_adrp & 0x9F00001F, 0x90000000)
+        immlo = (w_adrp >> 29) & 3
+        immhi = (w_adrp >> 5) & 0x7FFFF
+        imm21 = rqc._sign_extend((immhi << 2) | immlo, 21)
+        self.assertEqual(((sc_vm + 0x24) & ~0xFFF) + (imm21 << 12), extra1_vm)
+
+        self.assertEqual(w_mov & 0xFFE0001F, 0xD2800001)
+        self.assertEqual(((w_mov >> 5) & 0xFFFF) << 12, extra1_sz)
+        self.assertEqual(w_lsl, 0xD374CC21)
+        self.assertEqual(words[3:8], (0xD2800002, 0xD2800003, 0xD2800004, 0xD2800005, 0xD2800006))
+
+        w_bl, w_b = words[8], words[9]
+        self.assertEqual(w_bl & 0xFC000000, 0x94000000)
+        self.assertEqual((sc_vm + 0x44) + (rqc._sign_extend(w_bl & 0x03FFFFFF, 26) << 2), 0xFFFFFFF00735B348)
+        self.assertEqual(w_b & 0xFC000000, 0x14000000)
+        self.assertEqual((sc_vm + 0x48) + (rqc._sign_extend(w_b & 0x03FFFFFF, 26) << 2), 0xFFFFFFF00735B220)
+
+        ap_src = (ROOT / "targets/d111_ios18/tools/a10_pipeline.py").read_text(encoding="utf-8")
+        self.assertIn(".qc_relink_v3", ap_src)
+        self.assertIn("kernelcache source changed for", ap_src)
+        sh_src = (ROOT / "yigitzra1n.sh").read_text(encoding="utf-8")
+        self.assertIn(".qc_relink_v3", sh_src)
 
 
 class TestSyntaxChecks(unittest.TestCase):

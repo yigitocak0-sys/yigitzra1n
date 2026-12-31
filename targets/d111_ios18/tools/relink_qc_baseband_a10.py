@@ -549,6 +549,69 @@ def update_dict_integer(dict_bytes: bytes, key: str, new_val: int) -> bytes:
     return out
 
 
+def _sign_extend(val: int, bits: int) -> int:
+    sign = 1 << (bits - 1)
+    return (val & (sign - 1)) - (val & sign)
+
+
+def _patch_scratch_map_extra1(out: bytearray, segs18, extra1_vm: int, extra1_sz: int) -> dict:
+    sc_seg = next((s for s in segs18 if s[0] == "scratch"), None)
+    if sc_seg is None:
+        raise RuntimeError("Missing 'scratch' segment in base A10 kernelcache (required to map extra 1)")
+    sc_vm, sc_vmsz, sc_foff, sc_fsz = sc_seg[1], sc_seg[2], sc_seg[3], sc_seg[4]
+    if sc_fsz < 0x50 or sc_vmsz < 0x50:
+        raise RuntimeError(f"'scratch' segment too small ({sc_fsz:#x} B)")
+    if (extra1_vm & 0xFFF) != 0 or (extra1_sz & 0xFFF) != 0:
+        raise RuntimeError(f"Unaligned extra 1 range: vm={extra1_vm:#x} sz={extra1_sz:#x}")
+    pages4k = extra1_sz >> 12
+    if pages4k <= 0 or pages4k > 0xFFFF:
+        raise RuntimeError(f"extra 1 size out of movz<<12 range: {extra1_sz:#x}")
+
+    bl_w, b_w = struct.unpack_from("<2I", out, sc_foff + 0x20)
+    if (bl_w & 0xFC000000) != 0x94000000 or (b_w & 0xFC000000) != 0x14000000:
+        raise RuntimeError(f"Unexpected scratch stub tail at +0x20/+0x24: {bl_w:#x}, {b_w:#x}")
+    if any(b != 0 for b in out[sc_foff + 0x28 : sc_foff + 0x4C]):
+        raise RuntimeError("Expected zero padding in scratch segment at +0x28..+0x4C")
+
+    prot_fn_va = (sc_vm + 0x20) + (_sign_extend(bl_w & 0x03FFFFFF, 26) << 2)
+    ret_va = (sc_vm + 0x24) + (_sign_extend(b_w & 0x03FFFFFF, 26) << 2)
+
+    adrp_pc = sc_vm + 0x24
+    diff_pages = (extra1_vm - (adrp_pc & ~0xFFF)) >> 12
+    if not (-(1 << 20) <= diff_pages < (1 << 20)):
+        raise RuntimeError(f"extra 1 ADRP page delta out of range: {diff_pages}")
+    imm21 = diff_pages & 0x1FFFFF
+    w_adrp = 0x90000000 | ((imm21 & 3) << 29) | ((imm21 >> 2) << 5) | 0
+    w_mov_sz = 0xD2800001 | (pages4k << 5)
+    w_lsl_sz = 0xD374CC21
+
+    bl_off = (prot_fn_va - (sc_vm + 0x44)) >> 2
+    b_off = (ret_va - (sc_vm + 0x48)) >> 2
+    if not (-(1 << 25) <= bl_off < (1 << 25)) or not (-(1 << 25) <= b_off < (1 << 25)):
+        raise RuntimeError(f"Branch delta out of range from scratch: bl={bl_off}, b={b_off}")
+    w_bl = 0x94000000 | (bl_off & 0x03FFFFFF)
+    w_b = 0x14000000 | (b_off & 0x03FFFFFF)
+
+    patch_words = (
+        w_adrp,
+        w_mov_sz,
+        w_lsl_sz,
+        0xD2800002,
+        0xD2800003,
+        0xD2800004,
+        0xD2800005,
+        0xD2800006,
+        w_bl,
+        w_b,
+    )
+    struct.pack_into("<10I", out, sc_foff + 0x24, *patch_words)
+    return {
+        "scratch_vm": sc_vm,
+        "prot_fn_va": prot_fn_va,
+        "ret_va": ret_va,
+    }
+
+
 def relink_qc_kernel(kc18_path: str, kc17_path: str, out_raw: str, out_im4p: str | None = None) -> dict:
     buf18 = open(kc18_path, "rb").read()
     if kc17_path.endswith(".im4p"):
@@ -808,6 +871,7 @@ def relink_qc_kernel(kc18_path: str, kc17_path: str, out_raw: str, out_im4p: str
     out = bytearray(buf18[:pi_foff])
     out.extend(extra1_blob)
     out.extend(pi_blob)
+    _patch_scratch_map_extra1(out, segs18, extra1_vm, extra1_sz)
 
     _, _, _, _, ncmds, sizeofcmds, _, _ = struct.unpack_from("<8I", out, 0)
     lc_end = 32 + sizeofcmds

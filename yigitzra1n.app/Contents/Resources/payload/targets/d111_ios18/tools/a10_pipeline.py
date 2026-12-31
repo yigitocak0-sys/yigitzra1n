@@ -883,7 +883,7 @@ def ensure_a10_built_images(deps_dir: str, env: dict[str, str], board: str = "d1
         kc_qc_raw = os.path.join(built, "kernelcache_d11_qc_18.7.12.bin")
         kc_qc_im4p = os.path.join(built, bm["kc_im4p"])
         qc_script = os.path.join(SCRIPT_DIR, "relink_qc_baseband_a10.py")
-        qc_stamp = os.path.join(built, ".qc_relink_v2")
+        qc_stamp = os.path.join(built, ".qc_relink_v3")
         if _stale_out(kc_qc_im4p, qc_script, kc_base_bin) or not os.path.isfile(qc_stamp):
             kc17_cache = os.path.join(deps_dir, "kc_cache", "17.7.11.bin")
             kc17_src = kc17_cache if os.path.isfile(kc17_cache) else os.path.join(raw, "kernelcache_ipadpro2_17.7.11.im4p")
@@ -895,7 +895,7 @@ def ensure_a10_built_images(deps_dir: str, env: dict[str, str], board: str = "d1
                 "--out-im4p", kc_qc_im4p,
             ], env=env)
             with open(qc_stamp, "w", encoding="utf-8") as sf:
-                sf.write("v2\n")
+                sf.write("v3\n")
 
     llb_bin = os.path.join(built, bm["llb_out"])
     llb_script = os.path.join(SCRIPT_DIR, "build_llb_a10.py")
@@ -940,6 +940,7 @@ def _verify_boot_bundle(boot_dir: str, built_dir: str, bm: dict[str, str], img4:
         return False, f"board mismatch ({cached_board} != {bm['board']})"
 
     meta_path = os.path.join(boot_dir, ".bundle_meta.json")
+    meta = {}
     if os.path.isfile(meta_path):
         try:
             meta = json.loads(open(meta_path, "r", encoding="utf-8").read())
@@ -953,6 +954,9 @@ def _verify_boot_bundle(boot_dir: str, built_dir: str, bm: dict[str, str], img4:
     kc_src = os.path.join(built_dir, bm["kc_im4p"])
     if not (os.path.isfile(llb_src) and os.path.isfile(dt_src) and os.path.isfile(kc_src)):
         return False, "missing built source binaries"
+
+    if meta and meta.get("kc_sha256") and meta.get("kc_sha256") != _sha256_file(kc_src):
+        return False, f"kernelcache source changed for {bm['board']}"
 
     got_llb = _img4_extract_payload_sha(img4, os.path.join(boot_dir, "llb.img4"), img4_env)
     if got_llb != _sha256_file(llb_src):
@@ -1379,6 +1383,14 @@ def cmd_install(ecid: str, stage: int = 2, board: str = "d111ap") -> int:
     bm = board_meta(board)
     deps_dir, boot_dir = ensure_v5_a10_workspace(ecid)
     ensure_a10_boot_tools(deps_dir)
+    raw = os.path.join(deps_dir, "raw")
+    built = os.path.join(deps_dir, "built")
+    if bm["is_qc"] and not os.path.isfile(os.path.join(built, ".qc_relink_v3")):
+        if os.path.isfile(os.path.join(built, "kernelcache_d111_18.7.12.bin")) and (
+            os.path.isfile(os.path.join(deps_dir, "kc_cache", "17.7.11.bin"))
+            or os.path.isfile(os.path.join(raw, "kernelcache_ipadpro2_17.7.11.im4p"))
+        ):
+            ensure_a10_built_images(deps_dir, a10_host.tool_env({"YIGITZRA1N_A10_DEPS": deps_dir}), board=board)
     ensure_a10_boot_bundle(deps_dir, boot_dir, ecid, board=board)
     iproxy = find_host_bin("iproxy")
     if not iproxy:
@@ -1478,7 +1490,8 @@ def cmd_boot(ecid: str, boot_args: str | None, board: str = "d111ap") -> int:
     raw = os.path.join(deps_dir, "raw")
     built = os.path.join(deps_dir, "built")
     if os.path.isfile(os.path.join(raw, bm["dt_in"])) and os.path.isfile(os.path.join(raw, bm["llb_in"])):
-        if not (os.path.isfile(os.path.join(built, bm["dt_out"])) and os.path.isfile(os.path.join(built, bm["kc_im4p"])) and os.path.isfile(os.path.join(built, bm["llb_out"]))):
+        need_qc_relink = bm["is_qc"] and not os.path.isfile(os.path.join(built, ".qc_relink_v3"))
+        if need_qc_relink or not (os.path.isfile(os.path.join(built, bm["dt_out"])) and os.path.isfile(os.path.join(built, bm["kc_im4p"])) and os.path.isfile(os.path.join(built, bm["llb_out"]))):
             ensure_a10_built_images(deps_dir, a10_host.tool_env({"YIGITZRA1N_A10_DEPS": deps_dir}), board=board)
     ensure_a10_boot_bundle(deps_dir, boot_dir, ecid, board=board)
     llb = os.path.join(boot_dir, "llb.img4")

@@ -3367,7 +3367,11 @@ if [[ "$RESOLVED_TARGET" == "d111_ios18" || "$RESOLVED_TARGET" == "d101_ios18" |
       _a10_t0="$(date +%s)"
       if [[ "$CMD" == "install" ]]; then
         _a10_stage1_done=0
-        if [[ "${FORCE:-0}" -ne 1 ]]; then
+        _a10_qc_ok=1
+        if [[ "$A10_BOARD" == "d10ap" || "$A10_BOARD" == "d11ap" ]]; then
+          [[ -f "$ROOT_DIR/build/d111_ios18/deps/built/.qc_relink_v3" ]] || _a10_qc_ok=0
+        fi
+        if [[ "${FORCE:-0}" -ne 1 && "$_a10_qc_ok" -eq 1 ]]; then
           _a10_live_ecid=""
           _a10_live_ecid="$("$local_py" -c 'import sys; sys.path.insert(0, sys.argv[1]); import a10_pipeline; print(a10_pipeline.detect_connected_ecid(sys.argv[2]))' "$ROOT_DIR/targets/d111_ios18/tools" "$A10_BOARD" 2>/dev/null | tr -d '\r\n' || true)"
           if [[ -n "$_a10_live_ecid" ]]; then

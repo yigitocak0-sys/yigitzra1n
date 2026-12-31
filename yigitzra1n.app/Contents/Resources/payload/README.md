@@ -1,4 +1,4 @@
-# yigitzra1n v6.2.0
+# yigitzra1n v6.2.1
 
 **iOS 16.7.16 for iPhone 6s & iPhone 6s Plus, and iOS 18.7.12 for iPhone 7 & iPhone 7 Plus — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
@@ -23,6 +23,11 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 - **Desktop App redesign & USB fix:** Cleaner UI, faster background USB/DFU detection that doesn't conflict with `irecovery`, and fixed Manual DFU timing.
 - **SSH & Security:** Fresh installs keep `sshd` on USB localhost by default; added Wi-Fi SSH toggle and root password settings inside `yigitzra1n.app`.
 - **Stability fixes:** Auto-recovery for stale A10 LLB bundles, PosterBoard dylib check on `patch`, and macOS `fetch_deps` mount fix.
+
+### v6.2.1
+
+- Fixed Qualcomm iPhone 7 / 7 Plus (`d10_ios18` / `d11_ios18`) Stage 2 kernel panic (`Level 3 Translation Fault` on `extra 1`), caused by omitting `extra 1` from the `scratch` MMU mapping stub in `relink_qc_baseband_a10.py`.
+- Fixed stale Qualcomm `kernelcachd` / `preboot.tar` reuse after kernelcache updates, caused by skipping `kc_sha256` verification in `_verify_boot_bundle` and automatic `.qc_relink_v3` rebuild checks during `install`/`boot`.
 
 ### v6.2.0
 
@@ -116,7 +121,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v6.2.0.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v6.2.1.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -352,6 +357,11 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 - **SSH ve Güvenlik:** Yeni kurulumlarda `sshd` varsayılan olarak USB üzerinden çalışır; `yigitzra1n.app` içine Wi-Fi SSH ve root parolası ayarları eklendi.
 - **Kararlılık düzeltmeleri:** Eskiyen A10 LLB için otomatik yenileme, `patch` sırasında PosterBoard dylib kontrolü ve macOS `fetch_deps` mount düzeltmesi.
 
+### v6.2.1
+
+- Qualcomm iPhone 7 / 7 Plus (`d10_ios18` / `d11_ios18`) Stage 2 kernel panic hatasını (`extra 1` üzerinde `Level 3 Translation Fault`) düzelttim; `relink_qc_baseband_a10.py` içindeki `scratch` MMU eşleme kodu `extra 1` segmentini eklemiyordu.
+- Kernelcache güncellendiğinde eski Qualcomm `kernelcachd` / `preboot.tar` dosyalarının yeniden kullanılmasını düzelttim; `_verify_boot_bundle` içinde `kc_sha256` kontrolü ve `install`/`boot` sırasında otomatik `.qc_relink_v3` yenilemesi eksikti.
+
 ### v6.2.0
 
 - Linux A10 (`iPhone 7 / 7 Plus`) USB DFU ve checkm8 zaman aşımlarını resmi `turdusra1n` (`liteusb-linux`) backend'i ve otomatik `openra1n`/`palera1n` geri dönüşüyle düzelttim; standart `libusb` Intel xHCI portlarında zamanlama hatası veriyordu.
@@ -444,7 +454,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.2.0.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.2.1.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash
