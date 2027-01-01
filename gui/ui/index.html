@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
-  <meta name="description" content="yigitzra1n desktop utility for tethered iOS 16.7.16 and iOS 18.7.12 installation, DFU guidance, and device maintenance.">
+  <meta name="description" content="yigitzra1n desktop utility for tethered iOS 16.7.16, iOS 18.7.12, and iOS 26.7.5 installation, DFU guidance, and device maintenance.">
   <title>yigitzra1n</title>
   <link rel="stylesheet" href="/assets/style.css">
 </head>
@@ -22,7 +22,7 @@
           </div>
         </div>
         <div class="sb-meta mono">
-          <span id="app-ver">v6.0.0</span>
+          <button type="button" class="sb-ver-btn" id="app-ver" title="What's new in v7.0.0">v7.0.0</button>
           <span id="app-plat"></span>
         </div>
       </div>
@@ -37,6 +37,10 @@
           <option value="d101_ios18">iPhone 7 · Intel (Experimental)</option>
           <option value="d11_ios18">iPhone 7 Plus · Qualcomm (Experimental)</option>
           <option value="d10_ios18">iPhone 7 · Qualcomm (Experimental)</option>
+          <option value="d111_ios26">iPhone 7 Plus · Intel (iOS 26.7.5 · Beta)</option>
+          <option value="d101_ios26">iPhone 7 · Intel (iOS 26.7.5 · Beta · Experimental)</option>
+          <option value="d11_ios26">iPhone 7 Plus · Qualcomm (iOS 26.7.5 · Beta · Experimental)</option>
+          <option value="d10_ios26">iPhone 7 · Qualcomm (iOS 26.7.5 · Beta · Experimental)</option>
         </select>
         <div class="sb-dev mono" id="dev-status" data-state="disconnected">No device</div>
       </div>
@@ -46,9 +50,10 @@
         <button type="button" role="tab" class="nav-btn" data-tab="dfu" aria-selected="false">DFU</button>
         <button type="button" role="tab" class="nav-btn" data-tab="tools" aria-selected="false">Tools</button>
         <button type="button" role="tab" class="nav-btn" data-tab="messages" aria-selected="false">
-          <span>Messages</span>
+          <span>Support</span>
           <span class="unread-count mono" id="msg-unread-badge" hidden>0</span>
         </button>
+        <button type="button" role="tab" class="nav-btn" data-tab="messages-moved" aria-selected="false">Messages</button>
         <button type="button" role="tab" class="nav-btn" data-tab="forum" aria-selected="false">Forum</button>
         <button type="button" class="nav-link-btn" id="nav-guide-btn">
           <span>Guide</span>
@@ -92,6 +97,22 @@
           <img class="brand-logo" src="/assets/logo.png" alt="yigitzra1n" width="96" height="21">
         </button>
       </header>
+
+      <div id="dl-progress-bar" class="dl-bar" role="status" aria-live="polite" hidden>
+        <div class="dl-bar-top">
+          <div class="dl-bar-left">
+            <span class="dl-bar-dot" aria-hidden="true"></span>
+            <span class="dl-bar-label" id="dl-progress-label">Downloading...</span>
+          </div>
+          <div class="dl-bar-right mono">
+            <span class="dl-bar-detail muted" id="dl-progress-detail"></span>
+            <span class="dl-bar-pct" id="dl-progress-pct">0.0%</span>
+          </div>
+        </div>
+        <div class="dl-bar-track" aria-hidden="true">
+          <div class="dl-bar-fill" id="dl-progress-fill" style="width: 0%"></div>
+        </div>
+      </div>
 
       <main class="workspace" id="workspace">
         <div id="broadcast-toast" class="msg-toast app-notice" role="status" aria-live="polite" hidden>
@@ -167,6 +188,19 @@
             </div>
           </div>
 
+          <div class="ios26-beta-banner" id="ios26-beta-banner" role="alert" hidden>
+            <span class="ios26-beta-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            </span>
+            <div class="ios26-beta-body">
+              <strong>iOS 26.7.5 Beta</strong>
+              <span>iOS 26 is unstable, and some features might not work. I recommend iOS 18.7.12 for daily use.</span>
+            </div>
+            <button type="button" class="ios26-beta-close" id="ios26-beta-close" aria-label="Dismiss iOS 26 Beta warning">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
+
           <div class="action-list">
             <div class="action-row" id="row-prepare">
               <div class="action-lead">
@@ -200,6 +234,22 @@
               <button type="button" class="btn btn-action" id="btn-install" data-run="install">Install</button>
             </div>
 
+            <div class="action-row" id="row-upgrade" hidden>
+              <div class="action-lead">
+                <span class="action-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4"/><path d="M12 16V8"/></svg>
+                </span>
+                <div class="action-body">
+                  <div class="action-meta">
+                    <strong>Upgrade to iOS 26.7.5 (Beta)</strong>
+                    <span class="state-label mono" id="badge-upgrade" data-state="idle">Beta · Keep Data</span>
+                  </div>
+                  <div class="action-desc" id="desc-upgrade">Beta: I recommend iOS 18.7.12 for daily use. Already on yigitzra1n iOS 18.7.12? Upgrade in place to iOS 26.7.5 (Beta) in one DFU step without erasing your photos, apps, or settings.</div>
+                </div>
+              </div>
+              <button type="button" class="btn btn-action" id="btn-upgrade" data-run="upgrade">Upgrade</button>
+            </div>
+
             <div class="action-row" id="row-boot">
               <div class="action-lead">
                 <span class="action-icon" aria-hidden="true">
@@ -211,6 +261,7 @@
                     <span class="state-label mono" id="badge-boot" data-state="idle">Step 3</span>
                     <div class="inline-opts">
                       <label class="chk"><input type="checkbox" id="opt-verbose"> Verbose (-v)</label>
+                      <label class="chk"><input type="checkbox" id="opt-force"> Force</label>
                       <label class="chk" id="opt-ssv-wrap"><input type="checkbox" id="opt-ssv"> Sealed SSV</label>
                     </div>
                   </div>
@@ -261,7 +312,7 @@
                 <div class="dfu-track"><div class="dfu-fill" id="dfu-bar"></div></div>
               </div>
               <div class="dfu-btns">
-                <button type="button" class="btn btn-accent" id="dfu-start-btn">Start</button>
+                <button type="button" class="btn btn-accent" id="dfu-start-btn">Start Guided DFU</button>
                 <button type="button" class="btn" id="dfu-reset-btn" disabled>Reset</button>
               </div>
               <div id="cable-banner-dfu" class="cable-cue cable-cue-dfu" role="alert" aria-live="assertive" hidden>
@@ -344,41 +395,78 @@
                 <button type="button" class="link-btn copy-button" command="--copy" commandfor="msg-id-value" aria-label="Copy support ID">Copy</button>
                 <span class="copy-tip" role="status"></span>
               </span>
-              <button type="button" class="btn btn-quiet" id="btn-open-forum-msg">Open in Forum</button>
+              <button type="button" class="btn btn-quiet" id="btn-open-forum-msg">Open Forum ↗</button>
+              <button type="button" class="btn btn-quiet" id="btn-open-telegram">Telegram @ygtxzra1n ↗</button>
             </div>
             <div class="chat-bar-right">
-              <label for="msg-name-input" class="visually-hidden">Optional handle</label>
-              <input id="msg-name-input" class="input input-inline" type="text" maxlength="40" placeholder="Name or handle">
-              <button type="button" class="btn btn-quiet" id="msg-save-name">Save</button>
               <button type="button" class="btn btn-quiet" id="msg-refresh-btn">Refresh</button>
             </div>
           </div>
           <div id="msg-error" class="chat-err" hidden></div>
+          <div id="topic-success" class="forum-alert forum-alert-ok" hidden></div>
 
           <div class="chat-layout">
-            <div class="chat-main" id="chat-drop-zone">
-              <div id="msg-stream" class="chat-feed" role="log" aria-live="polite">
-                <div class="muted">Loading messages...</div>
-              </div>
-
-              <div id="msg-img-preview" class="attach-preview" hidden>
-                <img id="msg-img-thumb" src="" alt="Selected attachment preview" width="44" height="44">
-                <div id="msg-log-icon" class="attach-log-badge mono" hidden>LOG</div>
-                <div class="attach-preview-meta">
-                  <span id="msg-img-name" class="mono">image.png</span>
-                  <span id="msg-img-size" class="mono muted">0 KB</span>
+            <div class="topic-main" id="chat-drop-zone">
+              <form id="topic-form" class="topic-form" autocomplete="off">
+                <div class="topic-head">
+                  <strong>Open a forum topic</strong>
+                  <span class="muted">Direct messages are closed. Ask on the forum or message me on Telegram.</span>
                 </div>
-                <button type="button" class="btn btn-quiet" id="msg-img-clear">Remove</button>
-              </div>
 
-              <form id="msg-form" class="chat-form">
-                <input type="file" id="msg-file-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
-                <button type="button" class="btn btn-quiet" id="msg-attach-btn" title="Attach image (PNG, JPG, WebP, GIF)">Photo</button>
-                <button type="button" class="btn btn-quiet" id="msg-attach-log-btn" title="Attach current yigitzra1n console log">Log</button>
-                <label for="msg-input" class="visually-hidden">Message</label>
-                <textarea id="msg-input" class="chat-textarea" maxlength="1500" placeholder="Message Yigit... (drop/paste image or click Log)"></textarea>
-                <button type="submit" id="msg-send-btn" class="btn btn-accent">Send</button>
+                <label for="topic-title" class="visually-hidden">Title</label>
+                <input id="topic-title" class="input" type="text" minlength="6" maxlength="130" placeholder="Title (e.g. iPhone 7 Plus iOS 18 boot stuck)" required>
+
+                <div class="topic-row">
+                  <div class="topic-field">
+                    <label for="topic-category">Category</label>
+                    <select id="topic-category" class="input">
+                      <option value="bug">Bug report</option>
+                      <option value="help">Help</option>
+                      <option value="guide">Guide</option>
+                      <option value="chat">General</option>
+                    </select>
+                  </div>
+                  <div class="topic-field">
+                    <label for="topic-device">Device</label>
+                    <select id="topic-device" class="input">
+                      <option value="">Not specified</option>
+                      <option value="iPhone 6s">iPhone 6s</option>
+                      <option value="iPhone 6s Plus">iPhone 6s Plus</option>
+                      <option value="iPhone 7">iPhone 7</option>
+                      <option value="iPhone 7 Plus">iPhone 7 Plus</option>
+                    </select>
+                  </div>
+                </div>
+
+                <label for="topic-body" class="visually-hidden">Description</label>
+                <textarea id="topic-body" class="input topic-textarea" minlength="10" maxlength="12000" placeholder="Describe what happened and what step it stopped on..." required></textarea>
+
+                <div class="topic-attach-list" id="topic-attach-list" hidden></div>
+
+                <div class="topic-actions">
+                  <label class="chk topic-private-chk">
+                    <input type="checkbox" id="topic-private">
+                    <span>Private (only Yiğit and you can see this)</span>
+                  </label>
+                  <div class="topic-btns">
+                    <input type="file" id="topic-file-input" accept=".jpg,.jpeg,.png,.webp,.ips,.synced,.crash,.log,.txt,.json,.panic,.zip,.gz,.plist,.diag,.analytics" multiple hidden>
+                    <button type="button" class="btn btn-quiet" id="topic-attach-file-btn">Attach File</button>
+                    <button type="button" class="btn btn-quiet" id="topic-attach-log-btn">Attach Log</button>
+                    <button type="submit" id="topic-submit-btn" class="btn btn-accent">Post Topic</button>
+                  </div>
+                </div>
+                <p class="topic-hint muted">Turn on Private when attaching crash logs or personal details. Up to 5 files (5 MB each).</p>
               </form>
+
+              <div class="topic-list-wrap">
+                <div class="topic-list-head">
+                  <strong>Your topics</strong>
+                  <span class="mono muted" id="topic-list-count"></span>
+                </div>
+                <div id="topic-list" class="topic-list">
+                  <div class="muted topic-empty">Loading topics...</div>
+                </div>
+              </div>
             </div>
 
             <aside id="crash-drawer" class="crash-drawer" aria-label="Device Crash Logs" hidden>
@@ -400,6 +488,17 @@
               <div id="crash-status" class="crash-status muted">Scanning device logs...</div>
               <div id="crash-list" class="crash-list"></div>
             </aside>
+          </div>
+        </section>
+
+        <section id="tab-messages-moved" class="pane pane-moved" hidden>
+          <div class="moved-box">
+            <h1>Messages moved to Support</h1>
+            <p class="muted">Direct messages are closed. Open a public or private forum topic in Support, or message me on Telegram.</p>
+            <div class="moved-actions">
+              <button type="button" class="btn btn-accent" id="btn-moved-to-support">Go to Support</button>
+              <button type="button" class="btn btn-quiet" id="btn-moved-telegram">Telegram @ygtxzra1n ↗</button>
+            </div>
           </div>
         </section>
 
@@ -546,6 +645,64 @@
       <p id="reboot-dialog-msg" class="muted">Power off your iPhone, enter DFU mode, and click Boot to apply updates.</p>
       <div class="modal-actions">
         <button type="submit" value="ok" class="btn btn-accent" autofocus>Got it</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="whats-new-dialog" class="modal whatsnew-modal" aria-labelledby="whats-new-title">
+    <form method="dialog" class="modal-box whatsnew-box">
+      <div class="whatsnew-head">
+        <h2 id="whats-new-title">What's new in v7.0.0</h2>
+      </div>
+      <ul class="whatsnew-list">
+        <li>
+          <span class="whatsnew-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M12 18h.01"/></svg>
+          </span>
+          <div class="whatsnew-copy">
+            <strong>Experimental iOS 26 support for iPhone 7 series</strong>
+            <span>iOS 26.7.5 (Beta). I still recommend iOS 18.7.12 for daily use.</span>
+          </div>
+        </li>
+        <li>
+          <span class="whatsnew-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+          </span>
+          <div class="whatsnew-copy">
+            <strong>Performance upgrades for iPhone 7 (iOS 18)</strong>
+            <span>Balanced profile by default, switchable in yigitzra1n.app.</span>
+          </div>
+        </li>
+        <li>
+          <span class="whatsnew-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+          </span>
+          <div class="whatsnew-copy">
+            <strong>Faster prepare steps</strong>
+            <span>Cut Linux iOS 26 prepare time from 58m to 26m, with live download progress.</span>
+          </div>
+        </li>
+        <li>
+          <span class="whatsnew-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4"/><path d="M12 16V8"/></svg>
+          </span>
+          <div class="whatsnew-copy">
+            <strong>Direct update to iOS 26</strong>
+            <span>Move from yigitzra1n iOS 18 without wiping your data.</span>
+          </div>
+        </li>
+        <li>
+          <span class="whatsnew-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
+          </span>
+          <div class="whatsnew-copy">
+            <strong>Redesigned yigitzra1n.app</strong>
+          </div>
+        </li>
+      </ul>
+      <div class="modal-actions whatsnew-actions">
+        <span class="whatsnew-foot muted">On v6.2.3? Just run Update.</span>
+        <button type="submit" value="ok" class="btn btn-accent" id="whats-new-close" autofocus>Continue</button>
       </div>
     </form>
   </dialog>

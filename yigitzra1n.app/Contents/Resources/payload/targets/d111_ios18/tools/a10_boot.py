@@ -36,14 +36,18 @@ SEP_RACER = os.path.join(TOOLS, "sep_racer")
 KPF_PONGO = os.path.join(TOOLS, "checkra1n-kpf-pongo")
 PALERA1N_RD = os.path.join(TOOLS, "ramdisk.dmg")
 BINPACK_DMG = os.environ.get("YGR_BINPACK_DMG") or os.path.join(V5_BUILD, "ygr_binpack.dmg")
-A10_BOOTLOGO_MOD = os.path.join(V5_BUILD, "compiled", "ygr_a10_bootlogo.bin")
+A10_BOOTLOGO_MOD = os.environ.get("YGR_A10_BOOTLOGO_MOD") or os.path.join(V5_BUILD, "compiled", "ygr_a10_bootlogo.bin")
+if not os.path.isfile(A10_BOOTLOGO_MOD):
+    _ios26_bl = os.path.join(V5_ROOT, "build", "d111_ios26", "compiled", "ygr_a10_bootlogo.bin")
+    if os.path.isfile(_ios26_bl):
+        A10_BOOTLOGO_MOD = _ios26_bl
 MAC_BIN = os.path.join(V5_ROOT, "tools", "host_bin", "macos-universal")
 LIBUSB_PATH = os.path.join(MAC_BIN, "libusb-1.0.dylib") if a10_host.IS_MACOS else ""
 if a10_host.IS_MACOS and not os.path.isfile(LIBUSB_PATH):
     LIBUSB_PATH = os.path.join(BIN, "libusb-1.0.dylib")
 
-P1_FLAGS = "0x4000001"
-P1_RAMDISK_FLAGS = "0x4000000"
+P1_FLAGS = os.environ.get("YGR_P1_FLAGS") or "0x4000001"
+P1_RAMDISK_FLAGS = os.environ.get("YGR_P1_RAMDISK_FLAGS") or "0x4000000"
 DEFAULT_BOOT_ARGS = "wdt=-1 wlan.factory=1"
 VERBOSE_BOOT_ARGS = "-v wdt=-1 wlan.factory=1"
 SPLIT_BOOT_ARGS = "rd=md0 wdt=-1"
@@ -1434,7 +1438,7 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
         args = boot_args or (DEFAULT_BOOT_ARGS if with_overlay else SPLIT_BOOT_ARGS)
         print(f"  [5/5] Handing off to kernel ({args})...", flush=True)
         pongo.cmd(f"xargs {args}")
-        if "-v" in args.split():
+        if "-v" in args.split() or not has_bootlogo:
             pongo.cmd("xfb")
         elif has_bootlogo:
             pongo.cmd("bootlogo")
@@ -1442,7 +1446,8 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
         bootx_sent = True
         if with_overlay:
             dev_short = "iPhone 7" if board in ("d101ap", "d10ap") else "iPhone 7 Plus"
-            print(f"[+] Boot handoff complete! {dev_short} is starting iOS 18.7.12.", flush=True)
+            ios_ver = os.environ.get("YGR_IOS_VER") or "18.7.12"
+            print(f"[+] Boot handoff complete! {dev_short} is starting iOS {ios_ver}.", flush=True)
         else:
             print("[+] Installer ramdisk booted. Waiting for USB...", flush=True)
     finally:

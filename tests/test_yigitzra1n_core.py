@@ -1,12 +1,17 @@
 import importlib.util
+import io
+import json
+import os
 import plistlib
 import py_compile
 import re
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 from pathlib import Path
 
@@ -1300,6 +1305,857 @@ class TestV622Fixes(unittest.TestCase):
         self.assertIn("@media (prefers-reduced-motion: no-preference)", css)
         self.assertIn("parseScriptLineForCable", js)
         self.assertIn("a9OnStock15", js)
+        self.assertIn('id="opt-force"', html)
+        self.assertIn('args.push("--force")', js)
+        sh_src = (ROOT / "yigitzra1n.sh").read_text(encoding="utf-8")
+        self.assertIn('"$CMD" == "prepare" || "$CMD" == "upgrade" || "$CMD" == "boot"', sh_src)
+        self.assertIn('id="whats-new-dialog"', html)
+        self.assertIn("ygr_whats_new_seen_v7.0.0_r2", js)
+        self.assertIn('id="ios26-beta-close"', html)
+        self.assertIn("Experimental iOS 26 support for iPhone 7 series", html)
+        self.assertNotIn("activeTarget(", js)
+        self.assertIn("No command will run automatically.", js)
+        self.assertIn('id="dfu-start-btn">Start Guided DFU</button>', html)
+        self.assertIn('id="topic-form"', html)
+        self.assertIn('id="topic-private"', html)
+        self.assertIn('id="btn-open-telegram"', html)
+        self.assertIn("/api/forum_topic_create", js)
+        self.assertIn("/api/forum_topics", js)
+
+
+class TestV7iOS26AndEdgeCases(unittest.TestCase):
+    """v7.0.0 iOS 26.7.5 & cross-target edge-case hardening tests (T01-T17)."""
+
+    @staticmethod
+    def _load_ios26_tools():
+        for p in (
+            str(ROOT / "targets/d111_ios26/tools"),
+            str(ROOT / "targets/d111_ios18/tools"),
+            str(ROOT / "scripts"),
+        ):
+            if p not in sys.path:
+                sys.path.insert(0, p)
+        import a10_pipeline as p18
+        import a10_pipeline_ios26 as p26
+        import fetch_deps_ios26 as fd26
+        return p18, p26, fd26
+
+    @staticmethod
+    def _sparse_file(path: Path, size: int) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("wb") as fh:
+            os.ftruncate(fh.fileno(), size)
+
+    def _populate_ios26_prepared(self, base: Path, p26, board: str = "d111ap", include_install: bool = True) -> dict[str, Path]:
+        bm = p26.board_meta(board)
+        build_dir = base / "build" / "d111_ios26"
+        built_dir = build_dir / "deps" / "built"
+        raw_dir = base / "deps_ios26" / "raw"
+        img_dir = build_dir / "26images"
+        self._sparse_file(built_dir / bm["llb_out"], 2048)
+        self._sparse_file(built_dir / bm["dt_im4p"], 2048)
+        self._sparse_file(built_dir / bm["kc_im4p"], 2 * 1024 * 1024)
+        self._sparse_file(raw_dir / f"aop_{bm['board']}.im4p", 2048)
+        self._sparse_file(built_dir / "AVE26.im4p", 2048)
+        self._sparse_file(built_dir / "sep_d111_ios26.im4p", 2048)
+        self._sparse_file(build_dir / "ygr_binpack.dmg", 2 * 1024 * 1024)
+        self._sparse_file(build_dir / "ygr_ramdisk_26.dmg", 2 * 1024 * 1024)
+        for cx_fn in p26.CRYPTEX_META_FILES:
+            self._sparse_file(img_dir / cx_fn, 64)
+        if bm["is_qc"]:
+            (built_dir / p26.QC_STAMP_NAME).write_text("ok\n", encoding="utf-8")
+        if include_install:
+            self._sparse_file(build_dir / bm["overlay"], p26.OVERLAY_MIN_BYTES)
+            self._sparse_file(build_dir / "rd_stage1_15.dmg", 2 * 1024 * 1024)
+            self._sparse_file(build_dir / "rd_stage2_17.dmg", 2 * 1024 * 1024)
+            for name in ("root.dmg", "os.dmg", "app.dmg"):
+                self._sparse_file(img_dir / name, p26.IMAGE_MIN_BYTES[name])
+                (img_dir / f".{name}.retargeted").write_text(p26._image_stamp(name), encoding="utf-8")
+        return {
+            "build_dir": build_dir,
+            "built_dir": built_dir,
+            "raw_dir": raw_dir,
+            "img_dir": img_dir,
+        }
+
+    def test_t01_all_v7_python_and_shell_syntax(self):
+        py_files = sorted(
+            list((ROOT / "scripts").glob("*.py"))
+            + list((ROOT / "targets/d111_ios18/tools").glob("*.py"))
+            + list((ROOT / "targets/d111_ios26/tools").glob("*.py"))
+        )
+        self.assertGreater(len(py_files), 40)
+        for p in py_files:
+            py_compile.compile(str(p), doraise=True)
+        r = subprocess.run(["bash", "-n", str(ROOT / "yigitzra1n.sh")], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, f"bash -n failed: {r.stderr}")
+
+    def test_t02_t03_boot_guards_ios26_and_ios18(self):
+        import tempfile
+        from unittest import mock
+
+        p18, p26, _ = self._load_ios26_tools()
+        ecid = "0xAABBCCDDEEFF"
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            dirs = self._populate_ios26_prepared(base, p26, board="d111ap", include_install=True)
+            empty_build = base / "empty_build"
+            empty_build.mkdir()
+            with (
+                mock.patch.object(p26, "BUILD_DIR", empty_build),
+                mock.patch.object(p26, "BUILT_DIR", empty_build / "deps" / "built"),
+                mock.patch.object(p26, "RAW_DIR", empty_build / "raw"),
+                mock.patch.object(p26, "IMG26_OUT", empty_build / "26images"),
+            ):
+                with self.assertRaises(SystemExit) as ctx:
+                    p26.verify_prepare_complete("d111ap", mode="boot", ecid=ecid)
+                self.assertIn("prepare --target d111_ios26", str(ctx.exception))
+
+            with (
+                mock.patch.object(p26, "BUILD_DIR", dirs["build_dir"]),
+                mock.patch.object(p26, "BUILT_DIR", dirs["built_dir"]),
+                mock.patch.object(p26, "RAW_DIR", dirs["raw_dir"]),
+                mock.patch.object(p26, "IMG26_OUT", dirs["img_dir"]),
+                mock.patch.object(p26, "detect_connected_ecid", return_value=""),
+            ):
+                # T03: prepared but missing .install_done -> refuse unless --force
+                with self.assertRaises(SystemExit) as ctx:
+                    p26.verify_prepare_complete("d111ap", mode="boot", ecid=ecid)
+                self.assertIn("install --target d111_ios26", str(ctx.exception))
+
+                # --force overrides missing .install_done
+                self.assertEqual(p26.verify_prepare_complete("d111ap", mode="boot", ecid=ecid, force=True), [])
+
+                # Wrong board in .install_done -> refuse
+                norm_ecid = p18.normalize_ecid(ecid)
+                bdir = dirs["build_dir"] / "boot" / norm_ecid
+                bdir.mkdir(parents=True)
+                (bdir / ".board").write_text("d111ap\n", encoding="utf-8")
+                (bdir / ".install_done").write_text(json.dumps({"ecid": norm_ecid, "board": "d101ap"}), encoding="utf-8")
+                with self.assertRaises(SystemExit) as ctx:
+                    p26.verify_prepare_complete("d111ap", mode="boot", ecid=ecid)
+                self.assertIn("board mismatch", str(ctx.exception))
+
+                # Matching ecid + board -> accept
+                (bdir / ".install_done").write_text(json.dumps({"ecid": norm_ecid, "board": "d111ap"}), encoding="utf-8")
+                self.assertEqual(p26.verify_prepare_complete("d111ap", mode="boot", ecid=ecid), [])
+
+        # iOS 18 a10_pipeline.cmd_boot guards
+        with tempfile.TemporaryDirectory() as td:
+            b18 = Path(td) / "build_18"
+            deps18 = b18 / "deps"
+            boot18 = b18 / "boot" / ecid
+            boot18.mkdir(parents=True)
+            deps18.mkdir(parents=True)
+            with (
+                mock.patch.object(p18, "ensure_v5_a10_workspace", return_value=(str(deps18), str(boot18))),
+                mock.patch.object(p18, "ensure_a10_boot_tools", side_effect=AssertionError("must refuse before boot tools")),
+            ):
+                with self.assertRaises(SystemExit) as ctx:
+                    p18.cmd_boot(ecid, None, board="d111ap", force=False)
+                self.assertIn("install --target d111_ios18", str(ctx.exception))
+
+            (boot18 / ".install_done").write_text(json.dumps({"board": "d111ap"}), encoding="utf-8")
+            with (
+                mock.patch.object(p18, "ensure_v5_a10_workspace", return_value=(str(deps18), str(boot18))),
+                mock.patch.object(p18, "ensure_a10_boot_tools") as mock_tools,
+                mock.patch.object(p18, "ensure_a10_boot_bundle"),
+                mock.patch.object(p18, "verify_manifest"),
+                mock.patch.object(p18, "_run_a10_boot_with_stale_recovery"),
+            ):
+                rc = p18.cmd_boot(ecid, None, board="d111ap", force=False)
+                self.assertEqual(rc, 0)
+                mock_tools.assert_called_once()
+
+    def test_t04_t05_t06_t07_install_preflight_and_artifact_validation(self):
+        import tempfile
+        from unittest import mock
+
+        _, p26, _ = self._load_ios26_tools()
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            # T04: empty workspace fails install pre-flight
+            empty = base / "empty"
+            empty.mkdir()
+            with (
+                mock.patch.object(p26, "BUILD_DIR", empty),
+                mock.patch.object(p26, "BUILT_DIR", empty / "deps" / "built"),
+                mock.patch.object(p26, "RAW_DIR", empty / "raw"),
+                mock.patch.object(p26, "IMG26_OUT", empty / "26images"),
+            ):
+                with self.assertRaises(SystemExit) as ctx:
+                    p26.verify_prepare_complete("d111ap", mode="install")
+                self.assertIn("prepare --target d111_ios26", str(ctx.exception))
+
+            # T05: valid prepared workspace passes, then deleting/truncating each critical artifact fails
+            dirs = self._populate_ios26_prepared(base, p26, board="d111ap", include_install=True)
+            with (
+                mock.patch.object(p26, "BUILD_DIR", dirs["build_dir"]),
+                mock.patch.object(p26, "BUILT_DIR", dirs["built_dir"]),
+                mock.patch.object(p26, "RAW_DIR", dirs["raw_dir"]),
+                mock.patch.object(p26, "IMG26_OUT", dirs["img_dir"]),
+            ):
+                self.assertEqual(p26.verify_prepare_complete("d111ap", mode="install"), [])
+
+                for rel_parent, name in [
+                    ("img_dir", "root.dmg"),
+                    ("img_dir", "os.dmg"),
+                    ("img_dir", "app.dmg"),
+                    ("img_dir", ".root.dmg.retargeted"),
+                    ("img_dir", ".os.dmg.retargeted"),
+                    ("img_dir", ".app.dmg.retargeted"),
+                    ("build_dir", "ygr_overlay_d111ap.tar"),
+                ]:
+                    target = dirs[rel_parent] / name
+                    orig_size = target.stat().st_size
+                    orig_bytes = target.read_bytes() if orig_size < 4096 else None
+                    # Truncate to 0-byte (T05 + T06)
+                    with target.open("wb") as fh:
+                        os.ftruncate(fh.fileno(), 0)
+                    with self.assertRaises(SystemExit, msg=f"0-byte {name} should fail install pre-flight"):
+                        p26.verify_prepare_complete("d111ap", mode="install")
+                    # Remove completely
+                    target.unlink()
+                    with self.assertRaises(SystemExit, msg=f"missing {name} should fail install pre-flight"):
+                        p26.verify_prepare_complete("d111ap", mode="install")
+                    # Restore
+                    if orig_bytes is not None:
+                        target.write_bytes(orig_bytes)
+                    else:
+                        self._sparse_file(target, orig_size)
+
+                # T07: stale stamps fail _image_current()
+                for name in ("root.dmg", "os.dmg", "app.dmg"):
+                    dmg_p = dirs["img_dir"] / name
+                    st_p = dirs["img_dir"] / f".{name}.retargeted"
+                    self.assertTrue(p26._image_current(dmg_p, st_p))
+                    st_p.write_text("old-v0\n", encoding="utf-8")
+                    self.assertFalse(p26._image_current(dmg_p, st_p))
+                    st_p.write_text(p26._image_stamp(name), encoding="utf-8")
+                    self.assertTrue(p26._image_current(dmg_p, st_p))
+
+                # T06: _valid_file() rejects 0-byte and truncated files
+                probe = base / "probe.bin"
+                probe.write_bytes(b"")
+                self.assertFalse(p26._valid_file(probe, 1))
+                probe.write_bytes(b"abc")
+                self.assertFalse(p26._valid_file(probe, 4))
+                self.assertTrue(p26._valid_file(probe, 3))
+
+    def test_t09_doctor_strict_rejects_missing_or_non_executable_tools(self):
+        import io
+        import tempfile
+        from contextlib import redirect_stderr, redirect_stdout
+        from unittest import mock
+
+        _, p26, _ = self._load_ios26_tools()
+
+        with tempfile.TemporaryDirectory() as td:
+            fake_tool = Path(td) / "ipsw"
+            fake_tool.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake_tool.chmod(0o644)  # non-executable
+            with (
+                mock.patch.object(p26, "_find_tool", return_value=None),
+                mock.patch.object(p26.shutil, "which", return_value=None),
+                mock.patch.object(p26, "_log_disk", return_value=100.0),
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(io.StringIO()) as err,
+            ):
+                rc = p26.cmd_doctor("d111ap", td, strict=True)
+            self.assertEqual(rc, 1)
+            self.assertIn("Missing required host tools", err.getvalue())
+
+            # Non-executable file in host_bin/boot_tools fails _find_tool
+            boot_bin = Path(td) / "boot_tools" / "bin"
+            boot_bin.mkdir(parents=True)
+            nx = boot_bin / "hfsplus"
+            nx.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            nx.chmod(0o644)
+            with (
+                mock.patch.object(p26, "DEPS_DIR", Path(td)),
+                mock.patch.object(p26.a10_host, "find_host_bin", return_value=""),
+                mock.patch.object(p26.shutil, "which", return_value=None),
+            ):
+                self.assertIsNone(p26._find_tool("hfsplus"))
+                nx.chmod(0o755)
+                self.assertEqual(p26._find_tool("hfsplus"), str(nx))
+
+    def test_t11_t12_t13_board_mismatch_bdid_regex_and_missing_board(self):
+        import tempfile
+        from unittest import mock
+
+        p18, p26, _ = self._load_ios26_tools()
+
+        # T11: connected n71ap or d101ap refuses immediately when target is d111ap
+        for bad_dev, expected_hint in [
+            ({"mode": "DFU", "cpid": "0x8000", "bdid": "0x04", "prod": "iPhone8,1", "board": "n71ap", "name": "iPhone 6s", "suggested_target": "n71_ios16", "ecid": "0x1111"}, "n71_ios16"),
+            ({"mode": "DFU", "cpid": "0x8010", "bdid": "0x0c", "prod": "iPhone9,3", "board": "d101ap", "name": "iPhone 7 Intel", "suggested_target": "d101_ios26", "ecid": "0x2222"}, "d101_ios26"),
+        ]:
+            with mock.patch.object(p26, "detect_connected_device", return_value=bad_dev):
+                with self.assertRaises(SystemExit) as ctx:
+                    p26.resolve_ecid_strict(None, board="d111ap", required=True)
+                self.assertIn(bad_dev["board"], str(ctx.exception))
+                self.assertIn(expected_hint, str(ctx.exception))
+
+            with (
+                mock.patch.object(p18, "detect_connected_ecid", return_value=""),
+                mock.patch.object(p18, "detect_connected_device", return_value={"board": bad_dev["board"], "desc": bad_dev["name"], "target": expected_hint, "ecid": bad_dev["ecid"]}),
+            ):
+                with self.assertRaises(SystemExit) as ctx:
+                    p18.resolve_ecid(None, required=True, board="d111ap")
+                self.assertIn(bad_dev["board"], str(ctx.exception))
+
+        # T12: anchored BDID regex in yigitzra1n.sh rejects 0x0e0 and 0x08f
+        sh_txt = (ROOT / "yigitzra1n.sh").read_text(encoding="utf-8")
+        self.assertIn('grep -qiE "BDID: ${want_bdid}([[:space:]]|$)"', sh_txt)
+        for want_bdid, bad_val in [("0x0e", "0x0e0"), ("0x08", "0x08f")]:
+            r = subprocess.run(
+                ["bash", "-c", f'echo "CPID: 0x8010\nBDID: {bad_val}" | grep -qiE "BDID: {want_bdid}([[:space:]]|$)"'],
+                capture_output=True,
+            )
+            self.assertNotEqual(r.returncode, 0, f"{want_bdid} must not match {bad_val}")
+            r_good = subprocess.run(
+                ["bash", "-c", f'echo "CPID: 0x8010\nBDID: {want_bdid}" | grep -qiE "BDID: {want_bdid}([[:space:]]|$)"'],
+                capture_output=True,
+            )
+            self.assertEqual(r_good.returncode, 0)
+
+        # T13: missing .board in cached boot/<ecid>/ never defaults to d111ap
+        with tempfile.TemporaryDirectory() as td:
+            bdir = Path(td) / "boot" / "AABBCCDDEEFF"
+            bdir.mkdir(parents=True)
+            (bdir / ".stage1_done").write_text("1\n", encoding="utf-8")
+            # No .board file!
+            with (
+                mock.patch.object(p26, "BUILD_DIR", Path(td)),
+                mock.patch.object(p26, "detect_connected_ecid", return_value=""),
+            ):
+                self.assertEqual(p26.resolve_ecid_strict(None, board="d111ap", required=False), "")
+            with (
+                mock.patch.object(p18, "BUILD_DIR", str(td)),
+                mock.patch.object(p18, "detect_connected_ecid", return_value=""),
+            ):
+                self.assertEqual(p18.resolve_ecid(None, required=False, board="d111ap"), "")
+
+    def test_t14_validate_local_ipsw_and_verify_ipsw_cli(self):
+        import plistlib
+        import tempfile
+        import zipfile
+
+        _, _, fd26 = self._load_ios26_tools()
+        verify_py = str(ROOT / "scripts/verify_ipsw.py")
+
+        def make_ipsw(path: Path, ver: str, build: str, prods: list[str]) -> None:
+            manifest = plistlib.dumps({
+                "ProductVersion": ver,
+                "ProductBuildVersion": build,
+                "SupportedProductTypes": prods,
+            })
+            with zipfile.ZipFile(path, "w") as zf:
+                zf.writestr("BuildManifest.plist", manifest)
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            z0 = d / "zero.ipsw"
+            z0.write_bytes(b"")
+            with self.assertRaises(ValueError):
+                fd26._validate_local_ipsw(z0, "ipad_pro_26.7.5")
+            self.assertNotEqual(subprocess.run([sys.executable, verify_py, str(z0), "test"]).returncode, 0)
+
+            zn = d / "notzip.ipsw"
+            zn.write_text("not a zip archive", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                fd26._validate_local_ipsw(zn, "ipad_pro_26.7.5")
+            self.assertEqual(subprocess.run([sys.executable, verify_py, str(zn), "test"]).returncode, 22)
+
+            zw_ver = d / "wrong_ver.ipsw"
+            make_ipsw(zw_ver, "16.7.16", "20H392", ["iPhone8,1"])
+            with self.assertRaises(ValueError):
+                fd26._validate_local_ipsw(zw_ver, "ipad_pro_26.7.5")
+            self.assertEqual(
+                subprocess.run([sys.executable, verify_py, str(zw_ver), "test", "--expect-version", "26.7.5"]).returncode,
+                24,
+            )
+
+            zw_build = d / "wrong_build.ipsw"
+            make_ipsw(zw_build, "26.7.5", "23H999", ["iPad8,1"])
+            with self.assertRaises(ValueError):
+                fd26._validate_local_ipsw(zw_build, "ipad_pro_26.7.5")
+            self.assertEqual(
+                subprocess.run([sys.executable, verify_py, str(zw_build), "test", "--expect-build", "23H250"]).returncode,
+                24,
+            )
+
+            zw_prod = d / "wrong_prod.ipsw"
+            make_ipsw(zw_prod, "26.7.5", "23H250", ["iPhone9,4"])
+            with self.assertRaises(ValueError):
+                fd26._validate_local_ipsw(zw_prod, "ipad_pro_26.7.5")
+            self.assertEqual(
+                subprocess.run([sys.executable, verify_py, str(zw_prod), "test", "--expect-product", "iPad8,1"]).returncode,
+                24,
+            )
+
+            z_ok = d / "good.ipsw"
+            make_ipsw(z_ok, "26.7.5", "23H250", ["iPad8,1", "iPad8,3"])
+            fd26._validate_local_ipsw(z_ok, "ipad_pro_26.7.5")
+            self.assertEqual(
+                subprocess.run([
+                    sys.executable, verify_py, str(z_ok), "test",
+                    "--expect-version", "26.7.5",
+                    "--expect-build", "23H250",
+                    "--expect-product", "iPad8,1",
+                ]).returncode,
+                0,
+            )
+
+    def test_t16_clean_removes_both_overlay_names_and_preserves_boot(self):
+        import tempfile
+
+        sh_lines = (ROOT / "yigitzra1n.sh").read_text(encoding="utf-8").splitlines()
+        start = next(i for i, ln in enumerate(sh_lines) if ln.startswith("cmd_clean()"))
+        end = next(i for i in range(start + 1, len(sh_lines)) if sh_lines[i] == "}")
+        cmd_clean_body = "\n".join(sh_lines[start:end + 1])
+
+        with tempfile.TemporaryDirectory() as td:
+            bdir = Path(td) / "build"
+            for sub_name, tgt, short in [
+                ("d111_ios26", "d101_ios26", "d101"),
+                ("d111_ios26", "d11_ios26", "d11"),
+                ("d111_ios26", "d10_ios26", "d10"),
+                ("d111_ios18", "d101_ios18", "d101"),
+                ("d111_ios18", "d11_ios18", "d11"),
+                ("d111_ios18", "d10_ios18", "d10"),
+            ]:
+                sdir = bdir / sub_name
+                sdir.mkdir(parents=True, exist_ok=True)
+                ov_ap = sdir / f"ygr_overlay_{short}ap.tar"
+                ov_sh = sdir / f"ygr_overlay_{short}.tar"
+                ov_ap.write_text("ap", encoding="utf-8")
+                ov_sh.write_text("sh", encoding="utf-8")
+                keep = sdir / "boot" / "AABB" / ".install_done"
+                keep.parent.mkdir(parents=True, exist_ok=True)
+                keep.write_text('{"ok":true}\n', encoding="utf-8")
+                script = (
+                    f'set -euo pipefail\n'
+                    f'ROOT_DIR="{td}"\n'
+                    f'BUILD_DIR="{bdir}"\n'
+                    f'TARGET_ID="{tgt}"\n'
+                    f'safe_tmp="{td}"\n'
+                    f'{cmd_clean_body}\n'
+                    f'cmd_clean\n'
+                )
+                r = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, f"clean {tgt} failed: {r.stderr}\n{r.stdout}")
+                self.assertFalse(ov_ap.exists(), f"{ov_ap} should be deleted")
+                self.assertFalse(ov_sh.exists(), f"{ov_sh} should be deleted")
+                self.assertTrue(keep.is_file(), f"{keep} must be preserved")
+
+    def test_t17_all_10_targets_and_qc_relink_v3_guard(self):
+        targets = [
+            "n71_ios16", "n66_ios16",
+            "d111_ios18", "d101_ios18", "d11_ios18", "d10_ios18",
+            "d111_ios26", "d101_ios26", "d11_ios26", "d10_ios26",
+        ]
+        tj = json.loads((ROOT / "config/targets.json").read_text(encoding="utf-8"))
+        tj_targets = tj.get("targets", tj)
+        for t in targets:
+            self.assertIn(t, tj_targets, f"missing {t} in config/targets.json")
+        for rel in ("yigitzra1n.sh", "scripts/gui_bridge.py", "gui/ui/index.html", "gui/ui/app.js"):
+            txt = (ROOT / rel).read_text(encoding="utf-8")
+            for t in targets:
+                self.assertIn(t, txt, f"missing {t} in {rel}")
+        sh_txt = (ROOT / "yigitzra1n.sh").read_text(encoding="utf-8")
+        self.assertIn('.qc_relink_v3', sh_txt)
+        self.assertIn('[[ "$A10_BOARD" == "d10ap" || "$A10_BOARD" == "d11ap" ]]', sh_txt)
+
+    def test_live_fix_lockin_invariants_and_readme_voice(self):
+        import re
+
+        # 1. build_ygr_binpack.py patches try_uicache.sh cleanly & idempotently
+        if str(ROOT / "targets/d111_ios18/tools") not in sys.path:
+            sys.path.insert(0, str(ROOT / "targets/d111_ios18/tools"))
+        import build_ygr_binpack as byb
+        sample = "#!/bin/sh\nwhile [ ! -e \"$1\" ]; do\n  echo wait\ndone\n"
+        once = byb._patch_try_uicache_script(sample)
+        twice = byb._patch_try_uicache_script(once)
+        self.assertIn(byb.TRY_UICACHE_GUARD_LINE, once)
+        self.assertIn("ygr_loop_cap", once)
+        self.assertEqual(once, twice, "try_uicache patch must be idempotent")
+
+        # 2. build_overlay_a10_ios26.py + a10_overlay_plists_ios26.py invariants
+        ov_txt = (ROOT / "targets/d111_ios26/tools/build_overlay_a10_ios26.py").read_text(encoding="utf-8")
+        pl_txt = (ROOT / "targets/d111_ios26/tools/a10_overlay_plists_ios26.py").read_text(encoding="utf-8")
+        for tok in ("direct_system_apps.json", "0:0", "libygr_ccfix.dylib", "libyigitzra1n_sb.dylib", "mobileactivationd", "gmr", "if \"awk\" in body:"):
+            self.assertIn(tok, ov_txt, f"missing invariant {tok} in build_overlay_a10_ios26.py")
+        self.assertIn("Generic", pl_txt)
+        self.assertIn("Haptics", pl_txt)
+
+        # 3. fetch_deps_ios26.py invariants
+        fd_txt = (ROOT / "targets/d111_ios26/tools/fetch_deps_ios26.py").read_text(encoding="utf-8")
+        self.assertIn("ygr_extract_18_baseband_runnable.py", fd_txt)
+        self.assertIn("--include-camera", fd_txt)
+        self.assertNotIn("dyld extract", fd_txt)
+        self.assertNotIn('"/Volumes/', fd_txt)
+        self.assertIn('"tvos26_ota"', fd_txt)
+        _, _, fd26 = self._load_ios26_tools()
+        self.assertIn("tvos26_ota", fd26.REMOTE_IPSW_URLS)
+
+        # 4. Zero home_button hits across targets/d111_ios26/tools/
+        for p in sorted((ROOT / "targets/d111_ios26/tools").glob("*.py")):
+            self.assertNotIn("home_button", p.read_text(encoding="utf-8"), f"unexpected home_button in {p}")
+
+        # 5. README v7.0.0 release notes strictly singular first person
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        for pat in (r"## What's new in v7\.0\.0.*?(?=\n## |\Z)", r"## v7\.0\.0 ile neler yeni\?.*?(?=\n## |\Z)"):
+            m = re.search(pat, readme, re.S)
+            self.assertIsNotNone(m, f"missing README section {pat}")
+            hits = re.findall(r"\b(we|our|ours|us|biz|bizim|bize|bizde|bizden)\b", m.group(0), re.I)
+            self.assertEqual(hits, [], f"plural first-person words in v7.0.0 notes: {hits}")
+
+
+class TestIos18To26UpgradeAndSmartAuto(unittest.TestCase):
+    def _load_ios26_mods(self):
+        tools26 = str(ROOT / "targets/d111_ios26/tools")
+        tools18 = str(ROOT / "targets/d111_ios18/tools")
+        for p in (tools18, tools26):
+            if p not in sys.path:
+                sys.path.insert(0, p)
+        import a10_pipeline_ios26 as p26
+        import ygr_a10_install_ios26 as inst26
+        return p26, inst26
+
+    def test_installer_c_apfs_delete_hard_whitelist(self):
+        src = (ROOT / "targets/d111_ios18/src/installer/ygr_a10_installer.c").read_text(encoding="utf-8")
+        self.assertIn("OP_APFS_DELETE = 13", src)
+        self.assertIn("APFSVolumeDelete", src)
+        self.assertIn('strcmp(probe_out, "YGRoot18") != 0 && strcmp(probe_out, "YGRoot26") != 0', src)
+        self.assertIn("refusing to delete protected volume", src)
+        # Keep iOS 18 OP_PING contract intact
+        self.assertIn('"yigitzra1n-v5-a10-installer-native"', src)
+
+    def test_install_done_ecid_0x_normalization_and_cryptex_meta_gate(self):
+        p26, _ = self._load_ios26_mods()
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            bdir = td_p / "boot" / "525D910338F26"
+            bdir.mkdir(parents=True)
+            (bdir / ".install_done").write_text(
+                json.dumps({"ecid": "0x000525d910338f26", "board": "d111ap"}),
+                encoding="utf-8",
+            )
+            ok, reason = p26._install_done_matches(bdir, "525D910338F26", "d111ap")
+            self.assertTrue(ok, f"0x-prefixed ECID should match normalized ECID: {reason}")
+            ok2, _ = p26._install_done_matches(bdir, "DEADBEEF", "d111ap")
+            self.assertFalse(ok2, "Different ECID must still be rejected")
+
+            # Verify missing cryptex metadata fails verify_prepare_complete for install, upgrade, and boot
+            fake_build = td_p / "build26"
+            fake_built = fake_build / "deps" / "built"
+            fake_raw = td_p / "deps26" / "raw"
+            fake_raw_img = td_p / "deps26" / "26images"
+            fake_out_img = fake_build / "26images"
+            for d in (fake_built, fake_raw, fake_raw_img, fake_out_img):
+                d.mkdir(parents=True, exist_ok=True)
+            for fn, sz in (
+                (fake_built / "llb_d111.bin", 2048),
+                (fake_built / "devicetree.d111ap.im4p", 2048),
+                (fake_built / "kernelcache_d111_26.7.5.im4p", 2 * 1024 * 1024),
+                (fake_raw / "aop_d111ap.im4p", 2048),
+                (fake_built / "AVE26.im4p", 2048),
+                (fake_built / "sep_d111_ios26.im4p", 2048),
+                (fake_build / "ygr_binpack.dmg", 2 * 1024 * 1024),
+                (fake_build / "ygr_ramdisk_26.dmg", 2 * 1024 * 1024),
+                (fake_build / "rd_stage2_17.dmg", 2 * 1024 * 1024),
+                (fake_build / "rd_stage1_15.dmg", 2 * 1024 * 1024),
+            ):
+                fn.write_bytes(b"\x00" * sz)
+            with mock.patch.object(p26, "BUILD_DIR", fake_build), \
+                 mock.patch.object(p26, "BUILT_DIR", fake_built), \
+                 mock.patch.object(p26, "RAW_DIR", fake_raw), \
+                 mock.patch.object(p26, "RAW_IMG26", fake_raw_img), \
+                 mock.patch.object(p26, "IMG26_OUT", fake_out_img):
+                for mode in ("install", "upgrade", "boot"):
+                    with self.assertRaises(SystemExit) as cm:
+                        p26.verify_prepare_complete("d111ap", mode=mode, ecid="525D910338F26", force=True)
+                    self.assertIn("app.dmg.root_hash", str(cm.exception))
+
+    def test_seed_im4m_from_ios18(self):
+        p26, _ = self._load_ios26_mods()
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            b18 = td_p / "build18"
+            src = b18 / "boot" / "525D910338F26" / "im4m"
+            src.parent.mkdir(parents=True)
+            im4m_bytes = b"\x30\x82\x10\x00\x16\x04IM4M" + (b"A" * 2048)
+            src.write_bytes(im4m_bytes)
+            dst_boot = td_p / "build26" / "boot" / "525D910338F26"
+            with mock.patch.object(p26, "IOS18_BUILD_DIR", b18):
+                seeded = p26._seed_im4m_from_ios18(dst_boot, "0x000525d910338f26")
+                self.assertTrue(seeded)
+                self.assertEqual((dst_boot / "im4m").read_bytes(), im4m_bytes)
+
+    def test_upgrade_a10_18_to_26_mock_e2e_and_safety_guards(self):
+        p26, inst26 = self._load_ios26_mods()
+
+        class FakeCli:
+            def __init__(self, vols, in_progress=False, has_apps=True):
+                self.vols = dict(vols)
+                self.in_progress = in_progress
+                self.has_apps = has_apps
+                self.devs = ["disk1s1", "disk1s2", "disk1s3", "disk1s4", "disk1s5", "disk1s6", "disk1s7"]
+                self.ops = []
+                self.deleted = []
+                self.puts = []
+                self.rms = []
+                self.nvram = []
+                self.rebooted = False
+                self.split_called = False
+
+            def connect(self): pass
+            def close(self): pass
+            def reboot(self): self.rebooted = True
+            def split_apfs(self):
+                self.split_called = True
+                return (0, "should not be called")
+
+            def _rpc(self, op, arg, file_path=None, timeout=120.0):
+                self.ops.append((op, arg.decode("utf-8", "ignore")))
+                if op == inst26.OP_APFS_DELETE:
+                    dev = arg.decode("utf-8")
+                    bare = dev.split("/")[-1]
+                    self.deleted.append(bare)
+                    if bare in self.devs:
+                        self.devs.remove(bare)
+                    return (0, f"deleted {dev}")
+                return (0, "ok")
+
+            def listdir(self, path, check=True):
+                if path == "/dev":
+                    return list(self.devs)
+                if path == "/mnt8":
+                    return [".ygr_upgrade_in_progress"] if self.in_progress else ["Applications"]
+                if path == "/mnt8/Applications":
+                    return ["Preferences.app", "Camera.app"] if self.has_apps else []
+                if path.endswith("/ICE16"):
+                    return ["ICE16.bbfw"]
+                if path.endswith("/Baseband"):
+                    return ["ICE16"]
+                if path.endswith("com.apple.factorydata"):
+                    return ["bbcl-00000060-1", "bbcl-00000065-1"]
+                if path.endswith("com.apple.kernelcaches"):
+                    return ["kernelcache.ios15.bak", "kernelcachd"]
+                if path == "/mnt8/System/Library/AppPlaceholders":
+                    return ["Camera.app"]
+                return []
+
+            def readfile(self, path):
+                if path == "/mnt6/active":
+                    return "ABCD1234\n"
+                return ""
+
+            def readfile_bytes(self, path):
+                if path.endswith("apticket.der"):
+                    return b"\x30\x82\x10\x00\x16\x04IM4M" + (b"T" * 1500)
+                return b""
+
+            def exec(self, argv, check=True, timeout=900.0):
+                if argv[0] == "/sbin/newfs_apfs":
+                    self.devs.append("disk1s8")
+                    return (0, "created")
+                if argv[0] == "/usr/sbin/nvram":
+                    self.nvram.append(argv[1])
+                    return (0, "")
+                return (0, "")
+
+            def put(self, local_path, remote_path):
+                self.puts.append(remote_path)
+
+            def untar(self, tar_path, dest_dir):
+                return "extracted 10 entries"
+
+            def mkdir(self, path): pass
+            def rm(self, path, check=False):
+                self.rms.append(path)
+            def symlink(self, tgt, lnk, check=True): pass
+            def rename(self, oldp, newp): return 0
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            bdir = td_p / "build26"
+            (bdir / "26images").mkdir(parents=True)
+            for fn in ("root.dmg", "os.dmg", "app.dmg"):
+                (bdir / "26images" / fn).write_bytes(b"img")
+            boot26 = bdir / "boot" / "525D910338F26"
+            boot26.mkdir(parents=True)
+            (boot26 / "im4m").write_bytes(b"\x30\x82\x10\x00\x16\x04IM4M" + (b"T" * 1500))
+            (boot26 / "preboot.tar").write_bytes(b"pb")
+            (boot26 / "cryptex.tar").write_bytes(b"cx")
+            ov = bdir / "ygr_overlay_d111ap.tar"
+            with tarfile.open(ov, "w") as tf:
+                ti = tarfile.TarInfo("./Applications/Camera.app/Camera")
+                ti.size = 4
+                tf.addfile(ti, io.BytesIO(b"TEST"))
+            boot18 = td_p / "build18" / "boot" / "525D910338F26"
+            boot18.mkdir(parents=True)
+            (boot18 / ".install_done").write_text('{"board":"d111ap"}\n', encoding="utf-8")
+
+            # 1. Happy path: YGRoot18 + Data + User -> deletes YGRoot18, preserves Data/User, skips split, writes .install_done
+            cli_ok = FakeCli({
+                "Preboot": ["disk1s3"], "Hardware": ["disk1s4"], "Data": ["disk1s2"],
+                "User": ["disk1s5"], "xART": ["disk1s6"], "YGRoot18": ["disk1s7"],
+            })
+            with mock.patch.object(inst26.base_inst, "YgrStreamClient", return_value=cli_ok), \
+                 mock.patch.object(inst26.base_inst, "discover_apfs_volumes", return_value=("disk1s", "/dev/disk1", cli_ok.vols)), \
+                 mock.patch("time.sleep", return_value=None):
+                inst26.upgrade_a10_18_to_26(
+                    str(bdir), str(boot26), str(ov), "iproxy",
+                    board="d111ap", ecid="525D910338F26", ios18_boot_dir=str(boot18),
+                )
+            self.assertEqual(cli_ok.deleted, ["disk1s7"])
+            self.assertFalse(cli_ok.split_called, "Keep-Data upgrade must NOT re-run apfs_migrator split")
+            self.assertTrue(cli_ok.rebooted)
+            self.assertIn("/mnt6/cryptex1/current", cli_ok.rms)
+            self.assertIn("/mnt8/.ygr_rc_hook.tar", cli_ok.puts)
+            self.assertIn("p1-fakefs-rootdev=disk1s8", cli_ok.nvram)
+            done_j = json.loads((boot26 / ".install_done").read_text(encoding="utf-8"))
+            self.assertEqual(done_j["upgraded_from"], "18.7.12")
+            self.assertEqual(done_j["volume"], "YGRoot26")
+            self.assertFalse((boot18 / ".install_done").exists())
+            self.assertTrue((boot18 / ".install_done.upgraded_to_ios26").is_file())
+
+            # 2. Safety guard: missing User volume must refuse before deleting anything
+            cli_no_user = FakeCli({
+                "Preboot": ["disk1s3"], "Hardware": ["disk1s4"], "Data": ["disk1s2"],
+                "YGRoot18": ["disk1s7"],
+            })
+            with mock.patch.object(inst26.base_inst, "YgrStreamClient", return_value=cli_no_user), \
+                 mock.patch.object(inst26.base_inst, "discover_apfs_volumes", return_value=("disk1s", "/dev/disk1", cli_no_user.vols)):
+                with self.assertRaises(RuntimeError) as cm:
+                    inst26.upgrade_a10_18_to_26(str(bdir), str(boot26), str(ov), "iproxy", board="d111ap", ecid="525D910338F26")
+                self.assertIn("User volume not found", str(cm.exception))
+            self.assertEqual(cli_no_user.deleted, [])
+
+            # 3. Safety guard: completed YGRoot26 must NOT be deleted
+            cli_done26 = FakeCli({
+                "Preboot": ["disk1s3"], "Hardware": ["disk1s4"], "Data": ["disk1s2"],
+                "User": ["disk1s5"], "YGRoot26": ["disk1s7"],
+            }, in_progress=False, has_apps=True)
+            with mock.patch.object(inst26.base_inst, "YgrStreamClient", return_value=cli_done26), \
+                 mock.patch.object(inst26.base_inst, "discover_apfs_volumes", return_value=("disk1s", "/dev/disk1", cli_done26.vols)):
+                with self.assertRaises(RuntimeError) as cm:
+                    inst26.upgrade_a10_18_to_26(str(bdir), str(boot26), str(ov), "iproxy", board="d111ap", ecid="525D910338F26")
+                self.assertIn("already has a completed YGRoot26", str(cm.exception))
+            self.assertEqual(cli_done26.deleted, [])
+
+            # 4. Safety guard: _apfs_delete_volume refuses Data/User/Preboot in Python layer too
+            with self.assertRaises(ValueError):
+                inst26._apfs_delete_volume(cli_ok, "disk1s2", "Data")
+
+    def test_smart_auto_ios_variant_selection(self):
+        scripts_dir = str(ROOT / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import gui_bridge as gb
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            b18 = root / "build" / "d111_ios18" / "boot" / "525D910338F26"
+            b26 = root / "build" / "d111_ios26" / "boot" / "525D910338F26"
+            b18.mkdir(parents=True)
+            b26.mkdir(parents=True)
+            (b18 / ".board").write_text("d111ap\n", encoding="utf-8")
+            (b26 / ".board").write_text("d111ap\n", encoding="utf-8")
+
+            # Neither has .install_done -> default ios18 when both build dirs exist
+            self.assertEqual(gb._resolve_a10_ios_variant(root, "d111ap", ecid="0x000525d910338f26"), "ios18")
+            # Only iOS 26 has .install_done -> smart auto picks ios26 even when build/d111_ios18 exists!
+            (b26 / ".install_done").write_text('{"board":"d111ap"}\n', encoding="utf-8")
+            self.assertEqual(gb._resolve_a10_ios_variant(root, "d111ap", ecid="0x000525d910338f26"), "ios26")
+            # Decimal UniqueChipID (from ideviceinfo) matches hex ECID folder too
+            dec_ecid = str(int("525D910338F26", 16))
+            self.assertEqual(gb._resolve_a10_ios_variant(root, "d111ap", ecid=dec_ecid), "ios26")
+            # Live iOS version overrides marker
+            self.assertEqual(gb._resolve_a10_ios_variant(root, "d111ap", ecid=dec_ecid, ios_version="18.7.12"), "ios18")
+            self.assertEqual(gb._resolve_a10_ios_variant(root, "d111ap", ecid=dec_ecid, ios_version="26.7.5"), "ios26")
+
+        # Also check gui_bridge ALLOWED_CMDS & USB_EXCLUSIVE_CMDS include upgrade
+        self.assertIn("upgrade", gb.ALLOWED_CMDS)
+        self.assertIn("upgrade", gb.USB_EXCLUSIVE_CMDS)
+
+    def test_cli_upgrade_guards_a9_and_a10_preflight(self):
+        # A9 must reject upgrade cleanly
+        r_a9 = subprocess.run(
+            ["bash", str(ROOT / "yigitzra1n.sh"), "upgrade", "--target", "n71_ios16", "--no-update"],
+            capture_output=True, text=True, env={**os.environ, "YIGITZRA1N_NO_GUI_INSTALL": "1"},
+        )
+        self.assertNotEqual(r_a9.returncode, 0)
+        self.assertIn("only for A10", r_a9.stderr)
+
+    def test_ios26_dt_disables_trm_for_usb_finder(self):
+        dt_src = (ROOT / "targets/d111_ios26/tools/build_dt_a10_ios26.py").read_text(encoding="utf-8")
+        self.assertIn('base[defaults_path].props["trm-enabled"] = (CELL.pack(0), 0)', dt_src)
+
+    def test_ios26_release_v7_guards_and_parity(self):
+        # 1. Stage 1 & Stage 2 install guard against existing YGRoot18 / YGRoot26
+        inst26_src = (ROOT / "targets/d111_ios26/tools/ygr_a10_install_ios26.py").read_text(encoding="utf-8")
+        self.assertIn("Existing yigitzra1n iOS 18", inst26_src)
+        self.assertGreaterEqual(inst26_src.count("vols.get(IOS18_VOLUME_NAME"), 2)
+
+        # 2. Per-family Stage-1 ramdisk paths separate d111/d11 vs d101/d10
+        sys.path.insert(0, str(ROOT / "targets/d111_ios26/tools"))
+        import a10_pipeline_ios26 as p26
+        self.assertEqual(p26._rd_stage1_path("d111ap").name, "rd_stage1_15.dmg")
+        self.assertEqual(p26._rd_stage1_path("d101ap").name, "rd_stage1_15_d101.dmg")
+        self.assertEqual(p26._rd_stage1_path("d10ap").name, "rd_stage1_15_d101.dmg")
+
+        # 3. CommCenter + libygr_cellular.dylib wired with com.apple.coretelephony
+        ov26_src = (ROOT / "targets/d111_ios26/tools/build_overlay_a10_ios26.py").read_text(encoding="utf-8")
+        inj26_src = (ROOT / "targets/d111_ios26/tools/ygr_inject_dylibs_26.py").read_text(encoding="utf-8")
+        self.assertIn("CoreTelephony.framework/Support/CommCenter", ov26_src)
+        self.assertIn("stage_intel_carrier_files", ov26_src)
+        self.assertIn("libygr_cellular.dylib", inj26_src)
+        self.assertIn("com.apple.coretelephony", inj26_src)
+
+        # 4. pyimg4<=0.8.8 complzss 0x180 header guard in iOS 26 tools
+        dt26_src = (ROOT / "targets/d111_ios26/tools/build_dt_a10_ios26.py").read_text(encoding="utf-8")
+        kc26_src = (ROOT / "targets/d111_ios26/tools/kc26.py").read_text(encoding="utf-8")
+        self.assertIn('raw.startswith(b"complzss")', dt26_src)
+        self.assertIn("0x180", kc26_src)
+
+        # 5. Prebuilt fakedyld_ios26 present and .gitignore tracks compiled/*.dylib
+        self.assertTrue((ROOT / "targets/d111_ios26/compiled/fakedyld_ios26").is_file())
+        gi_src = (ROOT / ".gitignore").read_text(encoding="utf-8")
+        self.assertIn("!targets/d111_ios26/compiled/*.dylib", gi_src)
+        self.assertIn("deps_ios26/", gi_src)
+
+        # 6. GUI app.js preserves ios26 suffix in parseScriptLineForDfu
+        app_js = (ROOT / "gui/ui/app.js").read_text(encoding="utf-8")
+        self.assertIn("const lineIs26 =", app_js)
+        self.assertIn("d111_${suf}", app_js)
+
+        # 7. QC manifest invalidation detects Intel KC change
+        import relink_qc_baseband_a10_ios26 as rqc26
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            f_intel = tdp / "intel.im4p"
+            f_donor = tdp / "donor.im4p"
+            f_out = tdp / "qc.im4p"
+            f_st = tdp / ".qc_relink_v3"
+            f_intel.write_bytes(b"intel_v1")
+            f_donor.write_bytes(b"donor_v1")
+            f_out.write_bytes(b"qc_v1")
+            f_st.write_text(json.dumps({
+                "format": "qc_relink_v3_manifest",
+                "intel_kc_sha256": rqc26._sha256_file(f_intel),
+                "donor_kc_sha256": rqc26._sha256_file(f_donor),
+                "relinker_sha256": rqc26._relinker_fingerprint(),
+                "out_im4p_sha256": rqc26._sha256_file(f_out),
+            }), encoding="utf-8")
+            self.assertTrue(rqc26.verify_qc_stamp_manifest(f_st, f_intel, f_donor, f_out))
+            f_intel.write_bytes(b"intel_v2")
+            self.assertFalse(rqc26.verify_qc_stamp_manifest(f_st, f_intel, f_donor, f_out))
 
 
 class TestSyntaxChecks(unittest.TestCase):
@@ -1307,8 +2163,9 @@ class TestSyntaxChecks(unittest.TestCase):
         py_files = sorted(
             list((ROOT / "scripts").glob("*.py"))
             + list((ROOT / "targets/d111_ios18/tools").glob("*.py"))
+            + list((ROOT / "targets/d111_ios26/tools").glob("*.py"))
         )
-        self.assertGreater(len(py_files), 5)
+        self.assertGreater(len(py_files), 15)
         for p in py_files:
             py_compile.compile(str(p), doraise=True)
 

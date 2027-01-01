@@ -3,8 +3,8 @@ set -Eeuo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT_APP="${1:-$ROOT_DIR/yigitzra1n.app}"
-VER="3.0"
-[[ -f "$ROOT_DIR/VERSION" ]] && VER="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo 3.0)"
+VER="7.0.0"
+[[ -f "$ROOT_DIR/VERSION" ]] && VER="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo 7.0.0)"
 
 TMP_BUILD="$(mktemp -d /tmp/yg_macgui.XXXXXX)"
 trap 'rm -rf "$TMP_BUILD"' EXIT
@@ -93,7 +93,7 @@ EOF
 PAYLOAD_DIR="$STAGE_APP/Contents/Resources/payload"
 rm -rf "$PAYLOAD_DIR"
 mkdir -p "$PAYLOAD_DIR/tools/host_bin" "$PAYLOAD_DIR/gui"
-for it in yigitzra1n.sh VERSION LICENSE README.md config entitlements scripts src targets; do
+for it in yigitzra1n.sh VERSION LICENSE README.md UPDATES.md config entitlements scripts src targets; do
   [[ -e "$ROOT_DIR/$it" ]] && ditto --norsrc "$ROOT_DIR/$it" "$PAYLOAD_DIR/$it"
 done
 ditto --norsrc "$ROOT_DIR/gui/ui" "$PAYLOAD_DIR/gui/ui"
@@ -105,6 +105,7 @@ if [[ -d "$ROOT_DIR/tools/host_bin/macos-universal" ]]; then
 fi
 find "$PAYLOAD_DIR" -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
 find "$PAYLOAD_DIR" -name "*.pyc" -delete 2>/dev/null || true
+rm -rf "$PAYLOAD_DIR/targets/d111_ios26/build" "$PAYLOAD_DIR/targets/d111_ios18/build" 2>/dev/null || true
 
 SDK_FLAGS=()
 for cand in \

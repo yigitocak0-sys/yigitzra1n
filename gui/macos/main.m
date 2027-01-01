@@ -159,7 +159,7 @@ static NSString *prepareWorkspaceAndInstall(void) {
     return activeRoot;
 }
 
-@interface YigitzAppDelegate : NSObject <NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate>
+@interface YigitzAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler>
 @property (strong) NSWindow *window;
 @property (strong) WKWebView *webView;
 @property (strong) NSTask *bridgeTask;
@@ -238,20 +238,29 @@ static NSString *prepareWorkspaceAndInstall(void) {
 
     NSRect frame = NSMakeRect(0, 0, 1080, 720);
     NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-                              NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+                              NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable |
+                              NSWindowStyleMaskFullSizeContentView;
     NSWindow *win = [[NSWindow alloc] initWithContentRect:frame
                                                 styleMask:style
                                                   backing:NSBackingStoreBuffered
                                                     defer:NO];
     win.title = @"yigitzra1n";
+    win.titleVisibility = NSWindowTitleHidden;
+    win.titlebarAppearsTransparent = YES;
+    win.movableByWindowBackground = YES;
     win.minSize = NSMakeSize(920, 640);
     win.maxSize = NSMakeSize(1240, 860);
     win.collectionBehavior = NSWindowCollectionBehaviorFullScreenNone;
-    win.backgroundColor = [NSColor colorWithRed:0.12 green:0.12 blue:0.13 alpha:1.0];
-    win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    win.backgroundColor = [NSColor windowBackgroundColor];
     [win center];
 
     WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
+    WKUserScript *platScript = [[WKUserScript alloc]
+        initWithSource:@"document.documentElement.dataset.platform='macos';"
+        injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+        forMainFrameOnly:YES];
+    [cfg.userContentController addUserScript:platScript];
+    [cfg.userContentController addScriptMessageHandler:self name:@"ygrDrag"];
     WKWebView *wv = [[WKWebView alloc] initWithFrame:win.contentView.bounds configuration:cfg];
     wv.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     wv.navigationDelegate = self;
@@ -260,10 +269,77 @@ static NSString *prepareWorkspaceAndInstall(void) {
     [win.contentView addSubview:wv];
 
     [wv loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:urlStr]]];
+    win.delegate = self;
     self.window = win;
     self.webView = wv;
+    [self alignTrafficLightsInWindow:win];
     [win makeKeyAndOrderFront:nil];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self alignTrafficLightsInWindow:win];
+    });
     [NSApp activateIgnoringOtherApps:YES];
+}
+
+- (void)alignTrafficLightsInWindow:(NSWindow *)win {
+    if (!win) return;
+    NSButton *closeBtn = [win standardWindowButton:NSWindowCloseButton];
+    NSButton *minBtn = [win standardWindowButton:NSWindowMiniaturizeButton];
+    NSButton *zoomBtn = [win standardWindowButton:NSWindowZoomButton];
+    if (!closeBtn || !minBtn || !zoomBtn || !closeBtn.superview) return;
+
+    NSView *titlebar = closeBtn.superview;
+    NSView *container = titlebar.superview;
+    if (container) {
+        CGFloat wantH = 44.0;
+        NSRect cf = container.frame;
+        CGFloat winH = win.frame.size.height;
+        cf.origin.y = winH - wantH;
+        cf.size.height = wantH;
+        container.frame = cf;
+
+        NSRect tf = titlebar.frame;
+        tf.origin.y = 0;
+        tf.size.height = container.bounds.size.height;
+        titlebar.frame = tf;
+    }
+
+    NSArray<NSButton *> *btns = @[closeBtn, minBtn, zoomBtn];
+    CGFloat x = 16.0;
+    CGFloat targetCenterFromTop = 21.0; // Matches CSS optical center of yigitzra1n wordmark (10 + 22/2).
+    for (NSButton *b in btns) {
+        NSRect f = b.frame;
+        f.origin.x = x;
+        f.origin.y = round(titlebar.bounds.size.height - targetCenterFromTop - f.size.height * 0.5);
+        b.frame = f;
+        x += 20.0;
+    }
+}
+
+- (void)userContentController:(WKUserContentController *)userContentController
+      didReceiveScriptMessage:(WKScriptMessage *)message {
+    (void)userContentController;
+    if ([message.name isEqualToString:@"ygrDrag"] && self.window) {
+        NSEvent *ev = [NSApp currentEvent];
+        if (ev) {
+            [self.window performWindowDragWithEvent:ev];
+        }
+    }
+}
+
+- (void)windowDidResize:(NSNotification *)notification {
+    [self alignTrafficLightsInWindow:(NSWindow *)notification.object];
+}
+
+- (void)windowDidEndLiveResize:(NSNotification *)notification {
+    [self alignTrafficLightsInWindow:(NSWindow *)notification.object];
+}
+
+- (void)windowDidBecomeKey:(NSNotification *)notification {
+    [self alignTrafficLightsInWindow:(NSWindow *)notification.object];
+}
+
+- (void)windowDidResignKey:(NSNotification *)notification {
+    [self alignTrafficLightsInWindow:(NSWindow *)notification.object];
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {

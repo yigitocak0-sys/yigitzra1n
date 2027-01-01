@@ -1,4 +1,16 @@
 (() => {
+  if (!document.documentElement.dataset.platform && /Linux/i.test(navigator.platform || navigator.userAgent || "")) {
+    document.documentElement.dataset.platform = "linux";
+  }
+  document.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    if (!window.webkit?.messageHandlers?.ygrDrag) return;
+    const t = e.target;
+    if (t && t.closest && t.closest("button, a, input, select, textarea, label, [role='button'], [contenteditable='true'], .log-out, .chat-feed, .crash-list, .nav-btn, pre, code")) return;
+    try {
+      window.webkit.messageHandlers.ygrDrag.postMessage(1);
+    } catch (_) {}
+  });
   const TOKEN = window.__YIGITZ_TOKEN__ || "";
   let activeTab = "main";
   let runningCmd = "";
@@ -24,6 +36,9 @@
   let manualDfuTimer = null;
   let scriptWaitingDfu = false;
   let scriptInDfuCountdown = false;
+  let ios26BetaDismissed = false;
+  let topicFiles = [];
+  let topicListData = [];
   let selectedTarget = "auto";
   let lastDetectedTarget = "";
   let pendingImage = null;
@@ -36,7 +51,7 @@
   let logExpanded = false;
   try { selectedTarget = localStorage.getItem("yigitz_gui_target") || "auto"; } catch {}
 
-  const KNOWN_TARGETS = new Set(["n71_ios16", "n66_ios16", "d111_ios18", "d101_ios18", "d11_ios18", "d10_ios18"]);
+  const KNOWN_TARGETS = new Set(["n71_ios16", "n66_ios16", "d111_ios18", "d101_ios18", "d11_ios18", "d10_ios18", "d111_ios26", "d101_ios26", "d11_ios26", "d10_ios26"]);
   let lastDevPollSeq = -1;
   let devicePollInFlight = false;
   let statusPollInFlight = false;
@@ -65,22 +80,81 @@
     if (wsStatus && wsStatus.prepare_ready_a10_d10 && !wsStatus.prepare_ready_a9) {
       return "d10_ios18";
     }
+    if (wsStatus && wsStatus.prepare_ready_a10_d111_ios26 && !wsStatus.prepare_ready_a9) {
+      return "d111_ios26";
+    }
+    if (wsStatus && wsStatus.prepare_ready_a10_d101_ios26 && !wsStatus.prepare_ready_a9) {
+      return "d101_ios26";
+    }
+    if (wsStatus && wsStatus.prepare_ready_a10_d11_ios26 && !wsStatus.prepare_ready_a9) {
+      return "d11_ios26";
+    }
+    if (wsStatus && wsStatus.prepare_ready_a10_d10_ios26 && !wsStatus.prepare_ready_a9) {
+      return "d10_ios26";
+    }
     return "n71_ios16";
   };
 
   const isA10Target = () => {
     const t = effectiveTarget();
-    return t === "d111_ios18" || t === "d101_ios18" || t === "d11_ios18" || t === "d10_ios18";
+    return t === "d111_ios18" || t === "d101_ios18" || t === "d11_ios18" || t === "d10_ios18"
+      || t === "d111_ios26" || t === "d101_ios26" || t === "d11_ios26" || t === "d10_ios26";
+  };
+  const isIos26Target = (tgt) => {
+    const t = tgt || effectiveTarget();
+    return t === "d111_ios26" || t === "d101_ios26" || t === "d11_ios26" || t === "d10_ios26";
+  };
+  const upgradeTarget26 = () => {
+    const t = effectiveTarget();
+    if (t === "d111_ios18" || t === "d111_ios26") return "d111_ios26";
+    if (t === "d101_ios18" || t === "d101_ios26") return "d101_ios26";
+    if (t === "d11_ios18" || t === "d11_ios26") return "d11_ios26";
+    if (t === "d10_ios18" || t === "d10_ios26") return "d10_ios26";
+    return "d111_ios26";
+  };
+  const ios26PrepReadyForBoard = () => {
+    if (!wsStatus) return false;
+    const t26 = upgradeTarget26();
+    if (t26 === "d111_ios26") return Boolean(wsStatus.prepare_ready_a10_d111_ios26);
+    if (t26 === "d101_ios26") return Boolean(wsStatus.prepare_ready_a10_d101_ios26);
+    if (t26 === "d11_ios26") return Boolean(wsStatus.prepare_ready_a10_d11_ios26);
+    if (t26 === "d10_ios26") return Boolean(wsStatus.prepare_ready_a10_d10_ios26);
+    return false;
+  };
+  const ios26InstalledForBoard = () => {
+    if (!wsStatus) return false;
+    const t26 = upgradeTarget26();
+    if (t26 === "d111_ios26") return Boolean(wsStatus.has_a10_bundle_d111_ios26);
+    if (t26 === "d101_ios26") return Boolean(wsStatus.has_a10_bundle_d101_ios26);
+    if (t26 === "d11_ios26") return Boolean(wsStatus.has_a10_bundle_d11_ios26);
+    if (t26 === "d10_ios26") return Boolean(wsStatus.has_a10_bundle_d10_ios26);
+    return false;
+  };
+  const ios18InstalledForBoard = () => {
+    if (!wsStatus) return false;
+    const t26 = upgradeTarget26();
+    if (t26 === "d111_ios26") return Boolean(wsStatus.has_a10_bundle_d111);
+    if (t26 === "d101_ios26") return Boolean(wsStatus.has_a10_bundle_d101);
+    if (t26 === "d11_ios26") return Boolean(wsStatus.has_a10_bundle_d11);
+    if (t26 === "d10_ios26") return Boolean(wsStatus.has_a10_bundle_d10);
+    return false;
   };
   const isN66Target = () => effectiveTarget() === "n66_ios16";
-  const isD101Target = () => effectiveTarget() === "d101_ios18";
+  const isD101Target = () => {
+    const t = effectiveTarget();
+    return t === "d101_ios18" || t === "d101_ios26";
+  };
   const isQualcommA10Target = () => {
     const t = effectiveTarget();
-    return t === "d11_ios18" || t === "d10_ios18";
+    return t === "d11_ios18" || t === "d10_ios18" || t === "d11_ios26" || t === "d10_ios26";
   };
   const secBtnLabel = () => (isA10Target() ? "VOLUME DOWN" : "HOME");
   const targetDeviceName = () => {
     const t = effectiveTarget();
+    if (t === "d101_ios26") return "iPhone 7 · Intel (iOS 26.7.5 · Beta · Experimental)";
+    if (t === "d111_ios26") return "iPhone 7 Plus · Intel (iOS 26.7.5 · Beta)";
+    if (t === "d10_ios26") return "iPhone 7 · Qualcomm (iOS 26.7.5 · Beta · Experimental)";
+    if (t === "d11_ios26") return "iPhone 7 Plus · Qualcomm (iOS 26.7.5 · Beta · Experimental)";
     if (t === "d101_ios18") return "iPhone 7 · Intel (Experimental)";
     if (t === "d111_ios18") return "iPhone 7 Plus · Intel";
     if (t === "d10_ios18") return "iPhone 7 · Qualcomm (Experimental)";
@@ -229,13 +303,9 @@
     if (mobBtn) mobBtn.setAttribute("aria-expanded", "false");
     if (tab === "messages") {
       hideMsgToast();
-      loadMessages(false);
+      prefillTopicDevice();
+      loadForumTopics(false);
       syncCrashDrawer(true);
-      if (!msgPollTimer) {
-        msgPollTimer = setInterval(() => {
-          if (activeTab === "messages") loadMessages(false, true);
-        }, 10000);
-      }
     } else {
       if (msgPollTimer) {
         clearInterval(msgPollTimer);
@@ -367,6 +437,10 @@
   const targetPrepReady = () => {
     if (!wsStatus) return false;
     const t = effectiveTarget();
+    if (t === "d111_ios26") return Boolean(wsStatus.prepare_ready_a10_d111_ios26);
+    if (t === "d101_ios26") return Boolean(wsStatus.prepare_ready_a10_d101_ios26);
+    if (t === "d11_ios26") return Boolean(wsStatus.prepare_ready_a10_d11_ios26);
+    if (t === "d10_ios26") return Boolean(wsStatus.prepare_ready_a10_d10_ios26);
     if (t === "d111_ios18") return Boolean(wsStatus.prepare_ready_a10);
     if (t === "d101_ios18") return Boolean(wsStatus.prepare_ready_a10_d101);
     if (t === "d11_ios18") return Boolean(wsStatus.prepare_ready_a10_d11);
@@ -378,6 +452,10 @@
   const targetBundleReady = () => {
     if (!wsStatus) return false;
     const t = effectiveTarget();
+    if (t === "d111_ios26") return Boolean(wsStatus.has_a10_bundle_d111_ios26);
+    if (t === "d101_ios26") return Boolean(wsStatus.has_a10_bundle_d101_ios26);
+    if (t === "d11_ios26") return Boolean(wsStatus.has_a10_bundle_d11_ios26);
+    if (t === "d10_ios26") return Boolean(wsStatus.has_a10_bundle_d10_ios26);
     if (t === "d111_ios18") return Boolean(wsStatus.has_a10_bundle_d111);
     if (t === "d101_ios18") return Boolean(wsStatus.has_a10_bundle_d101);
     if (t === "d11_ios18") return Boolean(wsStatus.has_a10_bundle_d11);
@@ -388,47 +466,61 @@
   const syncTargetUI = () => {
     const t = effectiveTarget();
     const a10 = isA10Target();
+    const ios26 = isIos26Target();
     const sec = secBtnLabel();
     const devNm = targetDeviceName();
     const fTgt = document.getElementById("fact-target");
     const heroTitle = document.getElementById("hero-device-title");
     const heroIos = document.getElementById("hero-ios-ver");
-    const baseLbl = t === "d101_ios18" ? "iPhone 7 Intel (Exp.)"
+    const baseLbl = t === "d101_ios26" ? "iPhone 7 Intel (iOS 26 · Exp.)"
+      : t === "d111_ios26" ? "iPhone 7 Plus Intel (iOS 26)"
+      : t === "d10_ios26" ? "iPhone 7 QCOM (iOS 26 · Exp.)"
+      : t === "d11_ios26" ? "iPhone 7 Plus QCOM (iOS 26 · Exp.)"
+      : t === "d101_ios18" ? "iPhone 7 Intel (Exp.)"
       : t === "d111_ios18" ? "iPhone 7 Plus Intel"
       : t === "d10_ios18" ? "iPhone 7 QCOM (Exp.)"
       : t === "d11_ios18" ? "iPhone 7 Plus QCOM (Exp.)"
       : t === "n66_ios16" ? "iPhone 6s Plus"
       : "iPhone 6s";
-    const iosLbl = a10 ? "iOS 18.7.12" : "iOS 16.7.16";
+    const iosLbl = ios26 ? "iOS 26.7.5 (Beta)" : (a10 ? "iOS 18.7.12" : "iOS 16.7.16");
     if (fTgt) {
       fTgt.textContent = selectedTarget === "auto" ? `${baseLbl} (auto)` : baseLbl;
     }
     if (heroTitle) heroTitle.textContent = devNm;
     if (heroIos) heroIos.textContent = iosLbl;
+    const betaBanner = document.getElementById("ios26-beta-banner");
+    if (!ios26) ios26BetaDismissed = false;
+    if (betaBanner) betaBanner.hidden = !ios26 || ios26BetaDismissed;
     const dPrep = document.getElementById("desc-prepare");
     const dInst = document.getElementById("desc-install");
     const dBoot = document.getElementById("desc-boot");
     if (dPrep) {
       dPrep.textContent = a10
-        ? `Download live Apple IPSWs and build iOS 18.7.12 images for ${devNm}.`
+        ? (ios26
+            ? `Download live Apple IPSWs and build ${iosLbl} images for ${devNm}. Beta: unstable, some features might not work. I recommend iOS 18.7.12.`
+            : `Download live Apple IPSWs and build ${iosLbl} images for ${devNm}.`)
         : `Download IPSWs and build iOS 16.7.16 images for ${devNm}.`;
     }
     if (dInst) {
       dInst.textContent = a10
         ? (isQualcommA10Target()
-            ? `Experimental Qualcomm ${devNm.replace(" (Experimental)", "")} install via DFU (untested on live hardware). Requires stock iOS 15.8.8.`
+            ? `Experimental Qualcomm ${devNm.replace(" (Experimental)", "")} ${iosLbl} install via DFU (untested on live hardware). Requires stock iOS 15.8.8.${ios26 ? " Unstable; I recommend iOS 18.7.12." : ""}`
             : (isD101Target()
-                ? "Experimental Intel iPhone 7 (D101AP) install via DFU. Requires stock iOS 15.8.8."
-                : "Install iOS 18.7.12 via DFU. Requires stock iOS 15.8.8."))
+                ? `Experimental Intel iPhone 7 (D101AP) ${iosLbl} install via DFU. Requires stock iOS 15.8.8.${ios26 ? " Unstable; I recommend iOS 18.7.12." : ""}`
+                : `Install ${iosLbl} via DFU. Requires stock iOS 15.8.8.${ios26 ? " Unstable; some features might not work. I recommend iOS 18.7.12." : ""}`))
         : `Install iOS 16.7.16 on ${devNm} (TSMC & Samsung) via DFU and save boot block. Requires stock iOS 15.8.8.`;
     }
     if (dBoot) {
       dBoot.textContent = a10
-        ? `Tethered boot ${devNm} into iOS 18.7.12.`
+        ? (ios26
+            ? `Tethered boot ${devNm} into ${iosLbl}. Unstable; some features might not work.`
+            : `Tethered boot ${devNm} into ${iosLbl}.`)
         : `Tethered boot ${devNm} into iOS 16.7.16.`;
     }
     const rowPatch = document.getElementById("row-patch");
     if (rowPatch) rowPatch.hidden = a10;
+    const rowUpgrade = document.getElementById("row-upgrade");
+    if (rowUpgrade) rowUpgrade.hidden = !a10;
     const ssvWrap = document.getElementById("opt-ssv-wrap");
     if (ssvWrap) ssvWrap.hidden = a10;
     const sshRd = document.getElementById("btn-ssh-rd");
@@ -457,17 +549,20 @@
 
   const syncWorkflowGuide = () => {
     const a10 = isA10Target();
+    const ios26 = isIos26Target();
     const devNm = targetDeviceName();
     const prepReady = targetPrepReady();
-    const step1DoneA10 = Boolean(a10 && wsStatus && wsStatus.install_state_a10);
+    const step1DoneA10 = Boolean(a10 && wsStatus && (ios26 ? wsStatus.install_state_a10_ios26 : wsStatus.install_state_a10));
     const hasInstalledBundle = targetBundleReady();
     const iosVer = (devStatus && devStatus.connected && devStatus.ios_version) ? String(devStatus.ios_version) : "";
-    const alreadyTargetIos = a10 ? iosVer.startsWith("18.") : iosVer.startsWith("16.");
+    const alreadyTargetIos = ios26 ? iosVer.startsWith("26.") : (a10 ? iosVer.startsWith("18.") : iosVer.startsWith("16."));
     const a9OnStock15 = !a10 && iosVer.startsWith("15.");
     const installedReady = prepReady && !step1DoneA10 && !a9OnStock15 && (hasInstalledBundle || alreadyTargetIos);
 
     let s1 = "next", s2 = "idle", s3 = "idle";
-    let hint = `Step 1: Click Prepare to download files and build the ${a10 ? "iOS 18.7.12" : "iOS 16.7.16"} image for ${devNm}.`;
+    let hint = ios26
+      ? `Beta notice: I recommend iOS 18.7.12 for daily use. Step 1: Click Prepare to build the iOS 26.7.5 (Beta) image for ${devNm}.`
+      : `Step 1: Click Prepare to download files and build the ${a10 ? "iOS 18.7.12" : "iOS 16.7.16"} image for ${devNm}.`;
     if (prepReady && step1DoneA10) {
       s1 = "done"; s2 = "next"; s3 = "idle";
       hint = `Step 1/2 of Install is done. Click Install to finish Step 2/2 on ${devNm}.`;
@@ -500,6 +595,39 @@
     setStep(2, s2, s2 === "done" ? "Done" : (s2 === "next" ? (step1DoneA10 ? "Step 2/2" : "Next") : "Step 2"));
     setStep(3, s3, s3 === "next" ? "Next" : "Step 3");
 
+    const rowUp = document.getElementById("row-upgrade");
+    const badgeUp = document.getElementById("badge-upgrade");
+    const descUp = document.getElementById("desc-upgrade");
+    const btnUp = document.getElementById("btn-upgrade");
+    if (a10 && rowUp) {
+      const upPrep26 = ios26PrepReadyForBoard();
+      const upDone26 = ios26InstalledForBoard() || iosVer.startsWith("26.");
+      const on18 = ios18InstalledForBoard() || iosVer.startsWith("18.");
+      let upState = "idle";
+      let upBadge = "Keep Data";
+      let upDesc = "Already on yigitzra1n iOS 18.7.12? Upgrade in place to iOS 26.7.5 in one DFU step without erasing your photos, apps, or settings.";
+      if (upDone26) {
+        upState = "done";
+        upBadge = "On iOS 26";
+        upDesc = "iOS 26.7.5 is already installed for this device. Use Boot to start iOS 26.7.5.";
+      } else if (upPrep26 && on18) {
+        upState = "next";
+        upBadge = "Ready · Keep Data";
+        upDesc = "iOS 18 install detected & iOS 26.7.5 images are ready. Click Upgrade to replace YGRoot18 with YGRoot26 in one DFU step while keeping all data.";
+      } else if (!upPrep26) {
+        upState = "idle";
+        upBadge = "Prep 26 First";
+        upDesc = "Select the iOS 26.7.5 target and run Prepare first, then click Upgrade to move from iOS 18.7.12 to iOS 26.7.5 without erasing your data.";
+      }
+      rowUp.dataset.state = upState;
+      if (badgeUp) {
+        badgeUp.dataset.state = upState;
+        badgeUp.textContent = upBadge;
+      }
+      if (descUp) descUp.textContent = upDesc;
+      if (btnUp) btnUp.classList.toggle("btn-accent", upState === "next");
+    }
+
     const hintEl = document.getElementById("guide-hint");
     if (hintEl) hintEl.textContent = hint;
   };
@@ -515,7 +643,7 @@
     dfuDesc.textContent = `Use a USB-A to Lightning cable. Hold POWER + ${sec} for 4 seconds, then release POWER and keep holding ${sec} for 10 seconds.`;
     dfuCount.textContent = "--";
     dfuBar.style.width = "0%";
-    dfuStartBtn.textContent = "Start";
+    dfuStartBtn.textContent = "Start Guided DFU";
   };
 
   const cableSlots = [
@@ -569,17 +697,23 @@
     if (!s) return;
 
     const progressCleared =
-      /PongoOS USB active|PongoOS ready|Connected to PongoOS|Booting kernel|Booting installer|Booting Step|Uploading|SSH connected|APFS split verified|Install & APFS split complete|\[\+\]\s+(Boot|Connected|Stage|STEP|DFU mode detected|DFU mode auto-detected)/i.test(s);
+      /PongoOS USB active|PongoOS ready|Connected to PongoOS|Booting kernel|Booting installer|Booting Step|Stage-2 DFU detected|Found stage-2|Uploading|Sending |Waiting for SSH|SSH connected|SSH ready|APFS split verified|Install & APFS split complete|^\[(3|4|5)\/5\]|^===\s|\[\+\]\s+(Boot|Connected|Stage|STEP|DFU mode detected|DFU mode auto-detected|PongoOS|Uploaded|Sent|Installed)/i.test(s);
     if (progressCleared) {
       hideCableBanner();
       return;
     }
 
+    // Never pop up the cable banner on passive parenthetical tips like "(Wait ~5s; if ...)"
+    if (/^\((Wait|If |Note:|Tip:)/i.test(s)) return;
+
     const isCableLine =
       /unplug\s*(&|and|\/)?\s*re-?plug|briefly unplug|kabloyu çıkar|replug USB-A|replug Lightning/i.test(s);
     if (!isCableLine) return;
 
-    const isSoftPreHint = /^\((Wait|If stuck)/i.test(s);
+    // Only trigger on explicit warning/action prompts, never informational prose
+    const isActionPrompt = /^\[!\]|NOW\b|waiting for USB re-enumeration|re-enter (clean )?DFU|kabloyu çıkar/i.test(s);
+    if (!isActionPrompt) return;
+
     const keepButtonsOff = /do NOT hold buttons|do NOT button-reset/i.test(s);
     const needsDfu = /re-enter (clean )?DFU/i.test(s);
     const title = needsDfu
@@ -591,38 +725,39 @@
         ? "Unplug for ~1 second and plug back in now — do NOT hold any phone buttons."
         : "Unplug for ~1 second and plug back in now (use a direct USB-A to Lightning cable).");
 
-    if (isSoftPreHint) {
-      clearCableHintTimer();
-      cableHintTimer = setTimeout(() => {
-        if (runningCmd) showCableBanner(title, desc);
-      }, 6000);
-    } else {
-      showCableBanner(title, desc);
-    }
+    showCableBanner(title, desc);
   };
 
   const parseScriptLineForDfu = (line) => {
     const s = String(line || "").trim();
     if (!s) return;
 
-    if (s.includes("D10AP") || s.includes("iPhone 7 (Qualcomm")) {
-      if (lastDetectedTarget !== "d10_ios18") {
-        lastDetectedTarget = "d10_ios18";
+    const lineIs26 = s.includes("26.7.5") || s.includes("iOS 26") || s.includes("_ios26");
+    const lineIs18 = s.includes("18.7.12") || s.includes("iOS 18") || s.includes("_ios18");
+    const suf = lineIs26 ? "ios26" : (lineIs18 ? "ios18" : (isIos26Target() ? "ios26" : "ios18"));
+
+    if (s.includes("D10AP") || s.includes("iPhone 7 (Qualcomm") || s.includes("iPhone 7 · Qualcomm")) {
+      const nextT = `d10_${suf}`;
+      if (lastDetectedTarget !== nextT) {
+        lastDetectedTarget = nextT;
         syncTargetUI();
       }
-    } else if (s.includes("D11AP") || s.includes("iPhone 7 Plus (Qualcomm")) {
-      if (lastDetectedTarget !== "d11_ios18") {
-        lastDetectedTarget = "d11_ios18";
+    } else if (s.includes("D11AP") || s.includes("iPhone 7 Plus (Qualcomm") || s.includes("iPhone 7 Plus · Qualcomm")) {
+      const nextT = `d11_${suf}`;
+      if (lastDetectedTarget !== nextT) {
+        lastDetectedTarget = nextT;
         syncTargetUI();
       }
-    } else if (s.includes("iPhone 7 (Experimental)") || s.includes("D101AP")) {
-      if (lastDetectedTarget !== "d101_ios18") {
-        lastDetectedTarget = "d101_ios18";
+    } else if (s.includes("iPhone 7 (Experimental)") || s.includes("D101AP") || s.includes("iPhone 7 · Intel")) {
+      const nextT = `d101_${suf}`;
+      if (lastDetectedTarget !== nextT) {
+        lastDetectedTarget = nextT;
         syncTargetUI();
       }
     } else if (s.includes("iPhone 7 Plus") || (s.includes("VOLUME DOWN") && !isA10Target())) {
-      if (lastDetectedTarget !== "d111_ios18") {
-        lastDetectedTarget = "d111_ios18";
+      const nextT = `d111_${suf}`;
+      if (lastDetectedTarget !== nextT) {
+        lastDetectedTarget = nextT;
         syncTargetUI();
       }
     } else if (s.includes("iPhone 6s Plus") || s.includes("N66AP") || s.includes("N66mAP")) {
@@ -748,7 +883,8 @@
     dfuResetBtn.disabled = false;
     const manualInRecovery = Boolean(devStatus && devStatus.connected && devStatus.mode === "Recovery");
     let manualRebootSent = false;
-    dfuSyncState.textContent = manualInRecovery ? "Manual timer (auto-reboot)" : "Manual timer";
+    let lastManualPollSec = 0;
+    dfuSyncState.textContent = manualInRecovery ? "Guided DFU only (auto-reboot)" : "Guided DFU only";
     const t0 = performance.now();
     const tick = () => {
       const sec = (performance.now() - t0) / 1000;
@@ -779,10 +915,14 @@
         dfuTitle.textContent = `Keep Holding ${btn2} (10s)`;
         dfuDesc.textContent = `Release POWER immediately and keep holding ${btn2}.`;
         dfuCount.textContent = `${Math.ceil(17 - sec)}s`;
+        if (sec >= 10 && sec - lastManualPollSec >= 1.5) {
+          lastManualPollSec = sec;
+          refreshDevice();
+        }
       } else {
         stopManualDfu();
         dfuTitle.textContent = `Release ${btn2}`;
-        dfuDesc.textContent = "If the screen stayed black, DFU mode should appear shortly.";
+        dfuDesc.textContent = "If the screen stayed black, DFU mode should appear shortly. No command will run automatically.";
         dfuCount.textContent = "0s";
         refreshDevice();
       }
@@ -909,8 +1049,38 @@
           args.push("--target", tgt);
         }
       }
+      if (cmd === "prepare" && isIos26Target(tgt)) {
+        if (!confirm(
+          "iOS 26.7.5 is in Beta. It is unstable and some features might not work.\n\n" +
+          "Are you sure you want to continue? I recommend iOS 18.7.12 for daily use."
+        )) {
+          return;
+        }
+      }
+      if (cmd === "upgrade") {
+        const t26 = upgradeTarget26();
+        args.push("--target", t26);
+        const labelMap26 = {
+          d111_ios26: "iPhone 7 Plus Intel (iOS 26.7.5 · Beta, D111AP)",
+          d101_ios26: "iPhone 7 Intel (iOS 26.7.5 · Beta · Experimental, D101AP)",
+          d11_ios26: "iPhone 7 Plus Qualcomm (iOS 26.7.5 · Beta · Experimental, D11AP)",
+          d10_ios26: "iPhone 7 Qualcomm (iOS 26.7.5 · Beta · Experimental, D10AP)",
+        };
+        const label26 = labelMap26[t26] || "iPhone 7 / 7 Plus (iOS 26.7.5 · Beta)";
+        if (!confirm(
+          `iOS 26.7.5 is in Beta. It is unstable and some features might not work.\n` +
+          `Are you sure? I recommend iOS 18.7.12 for daily use.\n\n` +
+          `Upgrade ${label26} while keeping your Data & User volumes? Back up important data first.`
+        )) {
+          return;
+        }
+      }
       if (cmd === "install") {
         const labelMap = {
+          d101_ios26: "iPhone 7 Intel (iOS 26.7.5 · Beta · Experimental, D101AP)",
+          d111_ios26: "iPhone 7 Plus Intel (iOS 26.7.5 · Beta, D111AP)",
+          d10_ios26: "iPhone 7 Qualcomm (iOS 26.7.5 · Beta · Experimental, D10AP)",
+          d11_ios26: "iPhone 7 Plus Qualcomm (iOS 26.7.5 · Beta · Experimental, D11AP)",
           d101_ios18: "iPhone 7 Intel (iOS 18.7.12 · Experimental, D101AP)",
           d111_ios18: "iPhone 7 Plus Intel (iOS 18.7.12, D111AP)",
           d10_ios18: "iPhone 7 Qualcomm (iOS 18.7.12 · Experimental / untested hardware, D10AP)",
@@ -919,12 +1089,16 @@
           n71_ios16: "iPhone 6s (iOS 16.7.16, TSMC & Samsung)",
         };
         const label = labelMap[tgt] || "iPhone 6s (iOS 16.7.16)";
-        if (!confirm(`Install ${label}? This will erase user data on the connected device.`)) {
+        const betaNote = isIos26Target(tgt)
+          ? "\n\niOS 26.7.5 is in Beta, unstable, and some features might not work. Are you sure? I recommend iOS 18.7.12 for daily use."
+          : "";
+        if (!confirm(`Install ${label}? This will erase user data on the connected device.${betaNote}`)) {
           return;
         }
       }
       if (cmd === "boot") {
         if (document.getElementById("opt-verbose").checked) args.push("--verbose");
+        if (document.getElementById("opt-force")?.checked) args.push("--force");
         if (!isA10Target() && document.getElementById("opt-ssv").checked) args.push("--sealed-ssv");
       } else if (cmd === "patch") {
         if (document.getElementById("opt-rebuild").checked) args.push("--rebuild");
@@ -1015,7 +1189,7 @@
       fBlk.className = (a10 ? prepReady : wsStatus.has_boot_block) ? "ok" : "";
       syncTargetUI();
 
-      document.getElementById("fact-stage").textContent = (a10 ? wsStatus.install_state_a10 : wsStatus.install_state) || "Idle";
+      document.getElementById("fact-stage").textContent = (isIos26Target() ? wsStatus.install_state_a10_ios26 : (a10 ? wsStatus.install_state_a10 : wsStatus.install_state)) || "Idle";
       renderClientIds(wsStatus.client_id || "");
 
       if (wsStatus.running_cmd && !runningCmd) {
@@ -1058,7 +1232,10 @@
       scriptWaitingDfu = false;
       scriptInDfuCountdown = false;
       dfuTitle.textContent = low.includes("pongo") ? "PongoOS Connected" : "DFU Mode Detected";
-      dfuDesc.textContent = "Release all buttons.";
+      dfuDesc.textContent = runningCmd
+        ? "Release all buttons. Watch the Debug Log below for progress."
+        : "Release all buttons. No command will run automatically.";
+      dfuSyncState.textContent = runningCmd ? `Running: yigitzra1n ${runningCmd}` : "DFU Ready (idle)";
       dfuCount.textContent = "OK";
       dfuBar.style.width = "100%";
       setDfuPins(false, false);
@@ -1158,31 +1335,35 @@
       meta.append(tag, document.createTextNode(`${fmtSize(item.size)} · ${dtStr}`));
       info.append(nm, meta);
 
-      const sendBtn = el("button", "btn btn-xs", sentCrashPaths.has(item.path) ? "Sent" : "Send");
+      const isAdded = topicFiles.some((f) => f.kind === "crash" && f.path === item.path);
+      const sendBtn = el("button", "btn btn-xs", isAdded ? "Added" : "Attach");
       sendBtn.type = "button";
-      if (!sentCrashPaths.has(item.path)) sendBtn.classList.add("btn-accent");
-      sendBtn.addEventListener("click", async () => {
-        sendBtn.disabled = true;
-        sendBtn.textContent = "...";
-        const r = await api("/api/send_crash_log", {
-          method: "POST",
-          body: JSON.stringify({
-            path: item.path,
-            source: item.source,
-            sender_name: document.getElementById("msg-name-input").value.trim(),
-          }),
-        });
-        sendBtn.disabled = false;
-        if (r.ok && r.data.ok) {
-          sentCrashPaths.add(item.path);
-          sendBtn.textContent = "Sent";
-          sendBtn.classList.remove("btn-accent");
-          crashStatusEl.textContent = `Sent ${item.name} to Yigit.`;
-          await loadMessages(false);
-        } else {
-          sendBtn.textContent = "Send";
-          crashStatusEl.textContent = r.data.error || `Failed to send ${item.name}`;
+      if (!isAdded) sendBtn.classList.add("btn-accent");
+      sendBtn.addEventListener("click", () => {
+        const idx = topicFiles.findIndex((f) => f.kind === "crash" && f.path === item.path);
+        const errEl = document.getElementById("msg-error");
+        if (idx >= 0) {
+          topicFiles.splice(idx, 1);
+          renderTopicAttachments();
+          renderCrashList();
+          return;
         }
+        if (topicFiles.length >= 5) {
+          if (errEl) { errEl.textContent = "You can attach up to 5 files per topic."; errEl.hidden = false; }
+          return;
+        }
+        topicFiles.push({
+          kind: "crash",
+          name: item.name,
+          size: Number(item.size || 0),
+          source: item.source,
+          path: item.path,
+        });
+        const privChk = document.getElementById("topic-private");
+        if (privChk) privChk.checked = true;
+        if (errEl) errEl.hidden = true;
+        renderTopicAttachments();
+        renderCrashList();
       });
       row.append(info, sendBtn);
       crashListEl.append(row);
@@ -1405,7 +1586,7 @@
   const loadBroadcastNotifications = async () => {
     const dev = devStatus || {};
     const tgt = effectiveTarget();
-    const board = dev.board || (tgt === "d111_ios18" ? "D111AP" : tgt === "d101_ios18" ? "D101AP" : tgt === "d11_ios18" ? "D11AP" : tgt === "d10_ios18" ? "D10AP" : tgt === "n66_ios16" ? "N66AP" : "N71AP");
+    const board = dev.board || (tgt === "d111_ios18" || tgt === "d111_ios26" ? "D111AP" : tgt === "d101_ios18" || tgt === "d101_ios26" ? "D101AP" : tgt === "d11_ios18" || tgt === "d11_ios26" ? "D11AP" : tgt === "d10_ios18" || tgt === "d10_ios26" ? "D10AP" : tgt === "n66_ios16" ? "N66AP" : "N71AP");
     const r = await api("/api/notifications", {
       method: "POST",
       body: JSON.stringify({
@@ -1435,257 +1616,228 @@
   });
   document.getElementById("msg-toast-dismiss")?.addEventListener("click", hideMsgToast);
 
-  const msgInput = document.getElementById("msg-input");
-  const msgForm = document.getElementById("msg-form");
-  const msgSendBtn = document.getElementById("msg-send-btn");
-  const msgFileInput = document.getElementById("msg-file-input");
-  const msgAttachBtn = document.getElementById("msg-attach-btn");
-  const msgAttachLogBtn = document.getElementById("msg-attach-log-btn");
-  const msgImgPreview = document.getElementById("msg-img-preview");
-  const msgImgThumb = document.getElementById("msg-img-thumb");
-  const msgLogIcon = document.getElementById("msg-log-icon");
-  const msgImgName = document.getElementById("msg-img-name");
-  const msgImgSize = document.getElementById("msg-img-size");
-  const msgImgClear = document.getElementById("msg-img-clear");
-  const chatDropZone = document.getElementById("chat-drop-zone");
+  const topicForm = document.getElementById("topic-form");
+  const topicTitle = document.getElementById("topic-title");
+  const topicCategory = document.getElementById("topic-category");
+  const topicDevice = document.getElementById("topic-device");
+  const topicBody = document.getElementById("topic-body");
+  const topicPrivate = document.getElementById("topic-private");
+  const topicFileInput = document.getElementById("topic-file-input");
+  const topicAttachFileBtn = document.getElementById("topic-attach-file-btn");
+  const topicAttachLogBtn = document.getElementById("topic-attach-log-btn");
+  const topicAttachList = document.getElementById("topic-attach-list");
+  const topicSubmitBtn = document.getElementById("topic-submit-btn");
+  const topicListEl = document.getElementById("topic-list");
+  const topicListCountEl = document.getElementById("topic-list-count");
+  const topicSuccessEl = document.getElementById("topic-success");
+  const msgErrEl = document.getElementById("msg-error");
 
-  const clearPendingImage = () => {
-    pendingImage = null;
-    pendingLog = null;
-    if (msgFileInput) msgFileInput.value = "";
-    if (msgImgPreview) msgImgPreview.hidden = true;
-    if (msgImgThumb) {
-      msgImgThumb.src = "";
-      msgImgThumb.hidden = false;
-    }
-    if (msgLogIcon) msgLogIcon.hidden = true;
+  const prefillTopicDevice = () => {
+    if (!topicDevice || topicDevice.value) return;
+    const t = effectiveTarget();
+    if (t.startsWith("n66")) topicDevice.value = "iPhone 6s Plus";
+    else if (t.startsWith("n71")) topicDevice.value = "iPhone 6s";
+    else if (t.startsWith("d111") || t.startsWith("d11_")) topicDevice.value = "iPhone 7 Plus";
+    else if (t.startsWith("d101") || t.startsWith("d10_")) topicDevice.value = "iPhone 7";
   };
 
-  const attachConsoleLog = () => {
-    const errEl = document.getElementById("msg-error");
+  const renderTopicAttachments = () => {
+    if (!topicAttachList) return;
+    topicAttachList.replaceChildren();
+    if (!topicFiles.length) {
+      topicAttachList.hidden = true;
+      return;
+    }
+    topicAttachList.hidden = false;
+    topicFiles.forEach((f, idx) => {
+      const chip = el("span", "topic-attach-item mono");
+      chip.append(document.createTextNode(`${f.name} (${fmtSize(f.size || 0)})`));
+      const rm = el("button", "topic-attach-rm", "×");
+      rm.type = "button";
+      rm.setAttribute("aria-label", `Remove ${f.name}`);
+      rm.addEventListener("click", () => {
+        topicFiles.splice(idx, 1);
+        renderTopicAttachments();
+        if (f.kind === "crash") renderCrashList();
+      });
+      chip.append(rm);
+      topicAttachList.append(chip);
+    });
+  };
+
+  const attachConsoleLogToTopic = () => {
     const txt = getAllConsoleText().trim();
     if (!txt) {
-      if (errEl) {
-        errEl.textContent = "Console log is empty. Run a command first or type a message.";
-        errEl.hidden = false;
-      }
-      return false;
-    }
-    const now = new Date();
-    const pad = (n) => String(n).padStart(2, "0");
-    const fname = `yigitzra1n-log-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.log`;
-    const byteLen = new TextEncoder().encode(txt).length;
-    const lineCount = txt.split("\n").length;
-    pendingImage = null;
-    pendingLog = { text: txt, filename: fname, size: byteLen, lineCount };
-    if (msgFileInput) msgFileInput.value = "";
-    if (msgImgThumb) {
-      msgImgThumb.src = "";
-      msgImgThumb.hidden = true;
-    }
-    if (msgLogIcon) msgLogIcon.hidden = false;
-    if (msgImgName) msgImgName.textContent = fname;
-    if (msgImgSize) msgImgSize.textContent = `${fmtSize(byteLen)} · ${lineCount} lines`;
-    if (msgImgPreview) msgImgPreview.hidden = false;
-    if (errEl) errEl.hidden = true;
-    msgInput?.focus();
-    return true;
-  };
-
-  const setPendingImageFile = (file) => {
-    const errEl = document.getElementById("msg-error");
-    if (!file) return;
-    if (!/^image\/(png|jpeg|webp|gif)$/i.test(file.type || "")) {
-      errEl.textContent = "Supported image types: PNG, JPG, WebP, GIF.";
-      errEl.hidden = false;
+      if (msgErrEl) { msgErrEl.textContent = "Console log is empty. Run a command first."; msgErrEl.hidden = false; }
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      errEl.textContent = "Image exceeds 5 MB limit.";
-      errEl.hidden = false;
+    const existing = topicFiles.findIndex((f) => f.kind === "log");
+    const entry = { kind: "log", name: "yigitzra1n-log.txt", size: new TextEncoder().encode(txt).length, text: txt };
+    if (existing >= 0) {
+      topicFiles[existing] = entry;
+    } else if (topicFiles.length >= 5) {
+      if (msgErrEl) { msgErrEl.textContent = "You can attach up to 5 files per topic."; msgErrEl.hidden = false; }
       return;
+    } else {
+      topicFiles.push(entry);
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result || "");
-      pendingLog = null;
-      pendingImage = { dataUrl, filename: file.name || "screenshot.png", size: file.size };
-      if (msgLogIcon) msgLogIcon.hidden = true;
-      if (msgImgThumb) {
-        msgImgThumb.hidden = false;
-        msgImgThumb.src = dataUrl;
-      }
-      if (msgImgName) msgImgName.textContent = pendingImage.filename;
-      if (msgImgSize) msgImgSize.textContent = fmtSize(pendingImage.size);
-      if (msgImgPreview) msgImgPreview.hidden = false;
-      errEl.hidden = true;
-    };
-    reader.readAsDataURL(file);
+    if (topicPrivate) topicPrivate.checked = true;
+    if (msgErrEl) msgErrEl.hidden = true;
+    renderTopicAttachments();
   };
 
-  msgAttachBtn?.addEventListener("click", async () => {
-    const errEl = document.getElementById("msg-error");
-    try {
-      const r = await api("/api/pick_file", { method: "POST", body: JSON.stringify({ ext: "image" }) });
-      if (r.ok && r.data) {
-        if (r.data.data_url) {
-          pendingLog = null;
-          pendingImage = {
-            dataUrl: r.data.data_url,
-            filename: r.data.name || "image.png",
-            size: Number(r.data.size || 0),
-          };
-          if (msgLogIcon) msgLogIcon.hidden = true;
-          if (msgImgThumb) {
-            msgImgThumb.hidden = false;
-            msgImgThumb.src = pendingImage.dataUrl;
-          }
-          if (msgImgName) msgImgName.textContent = pendingImage.filename;
-          if (msgImgSize) msgImgSize.textContent = fmtSize(pendingImage.size);
-          if (msgImgPreview) msgImgPreview.hidden = false;
-          errEl.hidden = true;
-          return;
-        }
-        if (r.data.path) {
-          pendingLog = null;
-          pendingImage = { path: r.data.path, filename: r.data.path.split(/[\\/]/).pop() || "image.png", size: 0 };
-          if (msgLogIcon) msgLogIcon.hidden = true;
-          if (msgImgThumb) msgImgThumb.hidden = true;
-          if (msgImgName) msgImgName.textContent = pendingImage.filename;
-          if (msgImgSize) msgImgSize.textContent = "Selected";
-          if (msgImgPreview) msgImgPreview.hidden = false;
-          errEl.hidden = true;
-          return;
-        }
-        return;
+  const addLocalTopicFiles = (fileList) => {
+    const files = Array.from(fileList || []);
+    for (const file of files) {
+      if (topicFiles.length >= 5) {
+        if (msgErrEl) { msgErrEl.textContent = "You can attach up to 5 files per topic."; msgErrEl.hidden = false; }
+        break;
       }
-    } catch {}
-    if (msgFileInput) msgFileInput.click();
-  });
-  msgAttachLogBtn?.addEventListener("click", () => {
-    attachConsoleLog();
-  });
+      if (file.size > 5 * 1024 * 1024) {
+        if (msgErrEl) { msgErrEl.textContent = `${file.name} exceeds the 5 MB limit.`; msgErrEl.hidden = false; }
+        continue;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (topicFiles.length >= 5) return;
+        topicFiles.push({
+          kind: "file",
+          name: file.name,
+          size: file.size,
+          data_b64: String(reader.result || ""),
+        });
+        renderTopicAttachments();
+      };
+      reader.readAsDataURL(file);
+    }
+    if (topicFileInput) topicFileInput.value = "";
+  };
+
+  const renderTopicList = () => {
+    if (!topicListEl) return;
+    topicListEl.replaceChildren();
+    if (topicListCountEl) topicListCountEl.textContent = `${topicListData.length}`;
+    if (!topicListData.length) {
+      topicListEl.append(el("div", "muted topic-empty", "No forum topics yet."));
+      return;
+    }
+    for (const t of topicListData) {
+      const btn = el("button", "topic-item");
+      btn.type = "button";
+      const top = el("div", "topic-item-top");
+      top.append(el("span", "topic-item-title", t.title || `Topic #${t.topic_id}`));
+      if (t.private) top.append(el("span", "topic-item-priv", "Private"));
+      const dt = t.updated ? shortDtFmt.format(new Date(t.updated)) : "";
+      const metaParts = [t.category || "bug"];
+      if (t.device) metaParts.push(t.device);
+      metaParts.push(`${Number(t.reply_count || 0)} replies`);
+      if (dt) metaParts.push(dt);
+      btn.append(top, el("div", "topic-item-meta mono", metaParts.join(" · ")));
+      btn.addEventListener("click", () => {
+        if (t.url) api("/api/open_forum_home", { method: "POST", body: JSON.stringify({ url: t.url }) });
+      });
+      topicListEl.append(btn);
+    }
+  };
+
+  const loadForumTopics = async (silent = false) => {
+    if (!topicListEl) return;
+    if (!silent && !topicListData.length) {
+      topicListEl.replaceChildren(el("div", "muted topic-empty", "Loading topics..."));
+    }
+    const r = await api("/api/forum_topics?visibility=all&limit=50");
+    if (!r.ok || !r.data || !r.data.ok) {
+      if (!silent && msgErrEl) {
+        msgErrEl.textContent = (r.data && (r.data.message || r.data.error)) || "Could not load forum topics.";
+        msgErrEl.hidden = false;
+      }
+      if (!topicListData.length) {
+        topicListEl.replaceChildren(el("div", "muted topic-empty", "Could not reach yigitzra1n.com/forum."));
+      }
+      return;
+    }
+    topicListData = Array.isArray(r.data.topics) ? r.data.topics : [];
+    renderTopicList();
+  };
+
+  topicAttachFileBtn?.addEventListener("click", () => topicFileInput?.click());
+  topicFileInput?.addEventListener("change", () => addLocalTopicFiles(topicFileInput.files));
+  topicAttachLogBtn?.addEventListener("click", attachConsoleLogToTopic);
   document.getElementById("con-send-log-btn")?.addEventListener("click", () => {
     switchTab("messages");
-    attachConsoleLog();
+    attachConsoleLogToTopic();
   });
-  msgFileInput?.addEventListener("change", () => {
-    const f = msgFileInput.files && msgFileInput.files[0];
-    if (f) setPendingImageFile(f);
+  document.getElementById("btn-open-telegram")?.addEventListener("click", () => {
+    api("/api/open_forum_home", { method: "POST", body: JSON.stringify({ url: "https://t.me/ygtxzra1n" }) });
   });
-  msgImgClear?.addEventListener("click", clearPendingImage);
-  msgInput.addEventListener("paste", (e) => {
-    const items = (e.clipboardData && e.clipboardData.items) || [];
-    for (const it of items) {
-      if (it.kind === "file" && /^image\/(png|jpeg|webp|gif)$/i.test(it.type || "")) {
-        const f = it.getAsFile();
-        if (f) {
-          e.preventDefault();
-          setPendingImageFile(f);
-          break;
-        }
-      }
-    }
+  document.getElementById("btn-moved-to-support")?.addEventListener("click", () => switchTab("messages"));
+  document.getElementById("btn-moved-telegram")?.addEventListener("click", () => {
+    api("/api/open_forum_home", { method: "POST", body: JSON.stringify({ url: "https://t.me/ygtxzra1n" }) });
   });
-  if (chatDropZone) {
-    ["dragenter", "dragover"].forEach((ev) => {
-      chatDropZone.addEventListener(ev, (e) => {
-        e.preventDefault();
-        chatDropZone.classList.add("drag-over");
-      });
-    });
-    ["dragleave", "drop"].forEach((ev) => {
-      chatDropZone.addEventListener(ev, (e) => {
-        e.preventDefault();
-        if (ev === "drop" || !chatDropZone.contains(e.relatedTarget)) {
-          chatDropZone.classList.remove("drag-over");
-        }
-      });
-    });
-    chatDropZone.addEventListener("drop", (e) => {
-      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-      if (f) setPendingImageFile(f);
-    });
-  }
+  document.getElementById("msg-refresh-btn")?.addEventListener("click", () => loadForumTopics(false));
 
-  msgInput.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      if (event.isComposing || event.keyCode === 229) return;
-      msgForm.requestSubmit();
-    }
-  });
-  msgForm.addEventListener("submit", async (e) => {
+  topicForm?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const txt = msgInput.value.trim();
-    const errEl = document.getElementById("msg-error");
-    if (!pendingImage && !pendingLog && txt.length < 2) {
-      errEl.textContent = "Write a message, attach an image, or click Log.";
-      errEl.hidden = false;
+    const title = (topicTitle?.value || "").trim();
+    const body = (topicBody?.value || "").trim();
+    if (title.length < 6) {
+      if (msgErrEl) { msgErrEl.textContent = "Title must be at least 6 characters."; msgErrEl.hidden = false; }
       return;
     }
-    msgSendBtn.disabled = true;
-    const sname = document.getElementById("msg-name-input").value.trim();
-    const r = pendingLog
-      ? await api("/api/send_log", {
-          method: "POST",
-          body: JSON.stringify({
-            text: pendingLog.text,
-            filename: pendingLog.filename,
-            message: txt,
-            sender_name: sname,
-          }),
-        })
-      : pendingImage
-      ? await api("/api/send_image", {
-          method: "POST",
-          body: JSON.stringify(
-            pendingImage.path
-              ? {
-                  path: pendingImage.path,
-                  filename: pendingImage.filename,
-                  message: txt,
-                  sender_name: sname,
-                }
-              : {
-                  data_url: pendingImage.dataUrl,
-                  filename: pendingImage.filename,
-                  message: txt,
-                  sender_name: sname,
-                }
-          ),
-        })
-      : await api("/api/message", {
-          method: "POST",
-          body: JSON.stringify({
-            message: txt,
-            sender_name: sname,
-          }),
+    if (body.length < 10) {
+      if (msgErrEl) { msgErrEl.textContent = "Description must be at least 10 characters."; msgErrEl.hidden = false; }
+      return;
+    }
+    if (msgErrEl) msgErrEl.hidden = true;
+    if (topicSuccessEl) topicSuccessEl.hidden = true;
+    if (topicSubmitBtn) { topicSubmitBtn.disabled = true; topicSubmitBtn.textContent = "Posting..."; }
+
+    const files = topicFiles.filter((f) => f.kind === "file").map((f) => ({ name: f.name, data_b64: f.data_b64 }));
+    const logItem = topicFiles.find((f) => f.kind === "log");
+    const crashLogs = topicFiles.filter((f) => f.kind === "crash").map((f) => ({ source: f.source, path: f.path }));
+
+    const r = await api("/api/forum_topic_create", {
+      method: "POST",
+      body: JSON.stringify({
+        title,
+        body,
+        category: topicCategory?.value || "bug",
+        device: topicDevice?.value || "",
+        private: Boolean(topicPrivate?.checked),
+        files,
+        log_text: logItem ? logItem.text : "",
+        crash_logs: crashLogs,
+      }),
+    });
+    if (topicSubmitBtn) { topicSubmitBtn.disabled = false; topicSubmitBtn.textContent = "Post Topic"; }
+
+    if (!r.ok || !r.data || !r.data.ok) {
+      if (msgErrEl) {
+        msgErrEl.textContent = (r.data && (r.data.message || r.data.error)) || `Failed to post topic (HTTP ${r.status}).`;
+        msgErrEl.hidden = false;
+      }
+      return;
+    }
+
+    if (topicTitle) topicTitle.value = "";
+    if (topicBody) topicBody.value = "";
+    topicFiles = [];
+    renderTopicAttachments();
+    renderCrashList();
+    if (topicSuccessEl) {
+      topicSuccessEl.replaceChildren(document.createTextNode(`Topic #${r.data.topic_id} posted${r.data.private ? " (Private)" : ""}. `));
+      if (r.data.url) {
+        const openBtn = el("button", "link-btn", "Open in browser ↗");
+        openBtn.type = "button";
+        openBtn.addEventListener("click", () => {
+          api("/api/open_forum_home", { method: "POST", body: JSON.stringify({ url: r.data.url }) });
         });
-    msgSendBtn.disabled = false;
-    if (r.ok) {
-      msgInput.value = "";
-      clearPendingImage();
-      errEl.hidden = true;
-      await loadMessages(false);
-    } else {
-      errEl.textContent = r.data.error || `Send failed (HTTP ${r.status})`;
-      errEl.hidden = false;
+        topicSuccessEl.append(openBtn);
+      }
+      topicSuccessEl.hidden = false;
     }
-    msgInput.focus();
+    await loadForumTopics(true);
   });
-  document.getElementById("msg-save-name").addEventListener("click", async (e) => {
-    const nm = document.getElementById("msg-name-input").value.trim();
-    const r = await api("/api/sender_name", { method: "POST", body: JSON.stringify({ name: nm }) });
-    if (r.ok && wsStatus) {
-      wsStatus.sender_name = r.data.sender_name || "";
-      const b = e.currentTarget;
-      b.textContent = "Saved";
-      setTimeout(() => { b.textContent = "Save"; }, 1000);
-      renderChat();
-    }
-  });
-  document.getElementById("msg-refresh-btn").addEventListener("click", () => loadMessages(false));
 
   const askDlg = document.getElementById("askpass-dialog");
   const askInput = document.getElementById("askpass-input");
@@ -1708,6 +1860,67 @@
     await api("/api/askpass_submit", { method: "POST", body: JSON.stringify({ cancelled: true }) });
   });
 
+  const dlBarEl = document.getElementById("dl-progress-bar");
+  const dlLabelEl = document.getElementById("dl-progress-label");
+  const dlDetailEl = document.getElementById("dl-progress-detail");
+  const dlPctEl = document.getElementById("dl-progress-pct");
+  const dlFillEl = document.getElementById("dl-progress-fill");
+
+  let clientDlLabelHint = "Downloading...";
+  const parseLogLineForProgress = (line) => {
+    const s = String(line || "").trim();
+    if (!s) return;
+    const hm = /^(?:\[\*\]\s*Downloading\s+|GET\s+|\[GET\]\s+)(.+?)(?:\.\.\.|$)/.exec(s);
+    if (hm) {
+      clientDlLabelHint = hm[1].trim().replace(/\.$/, "");
+      return;
+    }
+    const dm = /^\[DL\]\s+(.+?)\s*\|\s*([0-9]+(?:\.[0-9]+)?)%\s*\|\s*(.+?)\s*\|\s*(.+?)\s*$/.exec(s);
+    if (dm) {
+      const pct = Math.max(0, Math.min(100, Number(dm[2]) || 0));
+      const spd = dm[4].trim();
+      const done = spd.toLowerCase() === "done" || pct >= 100;
+      renderDownloadProgress({
+        active: !done,
+        label: dm[1].trim(),
+        percent: pct,
+        detail: dm[3].trim(),
+        speed: done ? "" : spd,
+      });
+      return;
+    }
+    const cm = /^[#O=\-\s]*([0-9]{1,3}(?:\.[0-9]+)?)%\s*$/.exec(s);
+    if (cm) {
+      const pct = Math.max(0, Math.min(100, Number(cm[1]) || 0));
+      renderDownloadProgress({
+        active: pct < 100,
+        label: clientDlLabelHint,
+        percent: pct,
+        detail: "",
+        speed: "",
+      });
+    }
+  };
+
+  const renderDownloadProgress = (prog) => {
+    if (!dlBarEl) return;
+    if (!prog || !prog.active) {
+      dlBarEl.hidden = true;
+      return;
+    }
+    const pct = Math.max(0, Math.min(100, Number(prog.percent) || 0));
+    if (dlLabelEl) dlLabelEl.textContent = String(prog.label || "Downloading...");
+    if (dlDetailEl) {
+      const parts = [];
+      if (prog.detail) parts.push(String(prog.detail));
+      if (prog.speed) parts.push(String(prog.speed));
+      dlDetailEl.textContent = parts.join(" · ");
+    }
+    if (dlPctEl) dlPctEl.textContent = `${pct.toFixed(1)}%`;
+    if (dlFillEl) dlFillEl.style.width = `${pct.toFixed(1)}%`;
+    dlBarEl.hidden = false;
+  };
+
   const connectStream = () => {
     const es = new EventSource(`/api/stream?token=${encodeURIComponent(TOKEN)}`);
     es.onmessage = (ev) => {
@@ -1715,6 +1928,7 @@
       try { msg = JSON.parse(ev.data); } catch { return; }
       if (msg.type === "sync") {
         if (msg.device) applyDeviceSnapshot(msg.device);
+        renderDownloadProgress(msg.progress || null);
         if (Array.isArray(msg.entries)) {
           activeRunId = msg.run_id || activeRunId;
           logLines = msg.entries.slice(-1500).map(normalizeEntry);
@@ -1728,6 +1942,8 @@
         }
       } else if (msg.type === "device") {
         if (msg.device) applyDeviceSnapshot(msg.device);
+      } else if (msg.type === "progress") {
+        renderDownloadProgress(msg);
       } else if (msg.type === "log") {
         const isErr = Boolean(msg.is_err);
         if (msg.partial) {
@@ -1740,10 +1956,17 @@
           if (logLines.length > 1500) logLines = logLines.slice(-1000);
         }
         renderConsole();
-        parseScriptLineForDfu(msg.line);
-        parseScriptLineForCable(msg.line);
+        try { parseScriptLineForDfu(msg.line); } catch {}
+        try { parseScriptLineForCable(msg.line); } catch {}
+        if (!isErr) {
+          try { parseLogLineForProgress(msg.line); } catch {}
+        }
       } else if (msg.type === "started") {
         hideCableBanner();
+        renderDownloadProgress(null);
+        scriptWaitingDfu = false;
+        scriptInDfuCountdown = false;
+        stopManualDfu();
         if (msg.run_id && msg.run_id !== activeRunId) {
           activeRunId = msg.run_id;
           logLines = msg.banner ? [{ text: msg.banner, isErr: false }] : [];
@@ -1757,6 +1980,7 @@
         setLogExpanded(true);
         syncRunUI();
       } else if (msg.type === "finished") {
+        renderDownloadProgress(null);
         if (liveLine !== null && liveLine !== "") {
           logLines.push({ text: liveLine, isErr: false });
         }
@@ -1789,7 +2013,7 @@
         }
         dfuSyncState.textContent = "Manual mode";
         dfuStartBtn.disabled = false;
-        dfuStartBtn.textContent = "Start";
+        dfuStartBtn.textContent = "Start Guided DFU";
         syncRunUI();
         refreshStatus();
         refreshDevice();
@@ -1978,15 +2202,43 @@
     }
   });
 
+  const ios26BetaClose = document.getElementById("ios26-beta-close");
+  if (ios26BetaClose) {
+    ios26BetaClose.addEventListener("click", () => {
+      ios26BetaDismissed = true;
+      const b = document.getElementById("ios26-beta-banner");
+      if (b) b.hidden = true;
+    });
+  }
+
+  const whatsNewDlg = document.getElementById("whats-new-dialog");
+  const appVerBtn = document.getElementById("app-ver");
+  const WHATS_NEW_KEY = "ygr_whats_new_seen_v7.0.0_r2";
+  const markWhatsNewSeen = () => {
+    try { localStorage.setItem(WHATS_NEW_KEY, "1"); } catch {}
+  };
+  if (whatsNewDlg) {
+    whatsNewDlg.addEventListener("close", markWhatsNewSeen);
+    if (appVerBtn) {
+      appVerBtn.addEventListener("click", () => {
+        if (!whatsNewDlg.open) whatsNewDlg.showModal();
+      });
+    }
+    let seenWhatsNew = false;
+    try { seenWhatsNew = localStorage.getItem(WHATS_NEW_KEY) === "1"; } catch {}
+    if (!seenWhatsNew && typeof whatsNewDlg.showModal === "function") {
+      setTimeout(() => {
+        if (!document.querySelector("dialog[open]")) whatsNewDlg.showModal();
+      }, 240);
+    }
+  }
+
   refreshStatus();
   refreshDevice();
-  loadMessages(true);
+  prefillTopicDevice();
   loadBroadcastNotifications();
   connectStream();
   setInterval(refreshDevice, 5000);
   setInterval(refreshStatus, 10000);
-  setInterval(() => {
-    if (activeTab !== "messages") loadMessages(true);
-  }, 30000);
   setInterval(loadBroadcastNotifications, 45000);
 })();

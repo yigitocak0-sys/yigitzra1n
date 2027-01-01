@@ -92,10 +92,11 @@ struct UpdatesView: View {
 
                 Section {
                     if state.isA10Ios18 && state.otaManifest == nil && !state.isLoadingOta {
+                        let osLabel = state.status?.iosMajorLabel ?? (DevicePlatform.isIos26 ? "iOS 26" : "iOS 18")
                         HStack(spacing: 10) {
                             Image(systemName: "checkmark.circle.fill")
                                 .foregroundColor(YGTheme.accent)
-                            Text("\(state.deviceDisplayName) (iOS 18) — system patches are up to date (v\(YIGITZRA1N_APP_VERSION))")
+                            Text("\(state.deviceDisplayName) (\(osLabel)) — system patches are up to date (v\(YIGITZRA1N_APP_VERSION))")
                                 .font(.subheadline)
                                 .foregroundColor(YGTheme.primary)
                         }
@@ -314,8 +315,9 @@ struct UpdatesView: View {
                 } header: {
                     Text(state.isA10Ios18 ? "System Patches (\(state.deviceDisplayName))" : "System Patches (OTA)")
                 } footer: {
+                    let osLabel = state.status?.iosMajorLabel ?? (DevicePlatform.isIos26 ? "iOS 26" : "iOS 18")
                     Text(state.isA10Ios18
-                         ? "\(state.deviceDisplayName) (A10 · iOS 18) uses its own dedicated patch channel separate from iPhone 6s."
+                         ? "\(state.deviceDisplayName) (A10 · \(osLabel)) uses its own dedicated patch channel separate from iPhone 6s."
                          : "Daemon, baseband, audio, Siri and tweak patches install directly on-device. Kernel and IPSW patches require yigitzra1n patch on Mac or Linux followed by DFU + Boot.")
                 }
 
@@ -353,7 +355,10 @@ struct UpdatesView: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(YGTheme.bg)
+            .background(Color.clear)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Color.clear.frame(height: YGLayoutMetrics.floatingTabBarClearance)
+            }
             .navigationTitle("Updates")
             .navigationBarTitleDisplayMode(.inline)
             .refreshable {

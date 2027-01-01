@@ -652,10 +652,46 @@ class YgrStreamClient:
             return []
         return [ln.strip() for ln in body.splitlines() if ln.strip()]
 
-    def put(self, local_path: str, remote_path: str) -> None:
-        rc, body = self._rpc(OP_PUT, remote_path.encode("utf-8"), file_path=local_path, timeout=900.0)
-        if rc != 0:
-            raise RuntimeError(f"PUT {remote_path} failed ({rc}): {body}")
+    def put(self, local_path: str, remote_path: str, max_retries: int = 3) -> None:
+        base = os.path.basename(local_path)
+        arg = remote_path.encode("utf-8")
+        last_exc: Exception | None = None
+        for attempt in range(max_retries + 1):
+            try:
+                rc, body = self._rpc(OP_PUT, arg, file_path=local_path, timeout=900.0)
+            except (BrokenPipeError, ConnectionError, TimeoutError, OSError) as exc:
+                last_exc = exc
+                if attempt >= max_retries:
+                    raise ConnectionError(
+                        f"Lost USB connection while transferring {base} -> {remote_path} "
+                        f"after {max_retries + 1} attempts (last error: {type(exc).__name__}: {exc}). "
+                        "Check your USB cable (avoid hubs/damaged Lightning cables) and retry Install."
+                    ) from exc
+                wait_s = min(3.0, 1.0 * (attempt + 1))
+                print(
+                    f"  [!] USB stream dropped during {base} ({type(exc).__name__}: {exc}) — "
+                    f"reconnecting and retrying ({attempt + 1}/{max_retries}) in {wait_s:.0f}s...",
+                    flush=True,
+                )
+                self.close()
+                time.sleep(wait_s)
+                try:
+                    self.connect(timeout_sec=60.0)
+                except Exception as recon_exc:
+                    last_exc = recon_exc
+                    if attempt + 1 >= max_retries:
+                        raise ConnectionError(
+                            f"Lost USB connection while transferring {base} -> {remote_path} "
+                            f"and failed to reconnect ({type(recon_exc).__name__}: {recon_exc}). "
+                            "Check that the device is still plugged in over USB and retry Install."
+                        ) from recon_exc
+                    continue
+                continue
+            if rc != 0:
+                raise RuntimeError(f"PUT {remote_path} failed ({rc}): {body}")
+            return
+        if last_exc is not None:
+            raise ConnectionError(f"PUT {remote_path} failed: {last_exc}") from last_exc
 
     def exec(self, argv: list[str], check: bool = True, timeout: float = 900.0) -> tuple[int, str]:
         payload = b"\x00".join(a.encode("utf-8") for a in argv) + b"\x00"

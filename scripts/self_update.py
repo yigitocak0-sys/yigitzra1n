@@ -25,6 +25,7 @@ PRESERVE_TOP = {
     ".cache",
     ".venv",
     "build",
+    "deps_ios26",
     "ipsw",
     "out",
     "work",

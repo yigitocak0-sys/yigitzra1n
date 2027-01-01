@@ -564,13 +564,14 @@ def build_ssh_ramdisk(
 
         ent_file = tmp / "ssh_ent.plist"
         ent_file.write_text(SSH_ENTITLEMENTS, encoding="utf-8")
-        cdhashes = []
-        for p in jb_min.rglob("*"):
-            if is_macho(p):
-                if p.suffix == ".dylib" or ".dylib." in p.name:
-                    cdhashes.append(sign_binary(p, None))
-                else:
-                    cdhashes.append(sign_binary(p, ent_file))
+        machos_to_sign = [p for p in jb_min.rglob("*") if is_macho(p)]
+        def _sign_jb_item(p: Path) -> bytes:
+            if p.suffix == ".dylib" or ".dylib." in p.name:
+                return sign_binary(p, None)
+            return sign_binary(p, ent_file)
+        import concurrent.futures as _cf
+        with _cf.ThreadPoolExecutor(max_workers=min(8, max(2, os.cpu_count() or 4))) as _ex:
+            cdhashes = list(_ex.map(_sign_jb_item, machos_to_sign))
 
         local_init = tmp / "ssh_rd_init"
         shutil.copy2(ssh_rd_init_bin, local_init)

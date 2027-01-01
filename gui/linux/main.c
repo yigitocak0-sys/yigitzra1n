@@ -231,6 +231,8 @@ static void prepare_linux_workspace(char *out_root, size_t out_sz) {
         migrate_data_dir_if_empty(exe_path, share_dir, "ipsw");
         migrate_data_dir_if_empty(exe_path, share_dir, "build");
         migrate_data_dir_if_empty(exe_path, share_dir, "build/d111_ios18");
+        migrate_data_dir_if_empty(exe_path, share_dir, "build/d111_ios26");
+        migrate_data_dir_if_empty(exe_path, share_dir, "deps_ios26");
         migrate_data_dir_if_empty(exe_path, share_dir, "build/yigitzra1n.app");
         migrate_data_dir_if_empty(exe_path, share_dir, ".cache");
     }
@@ -258,7 +260,7 @@ static void prepare_linux_workspace(char *out_root, size_t out_sz) {
             "[Desktop Entry]\n"
             "Type=Application\n"
             "Name=yigitzra1n\n"
-            "Comment=iOS 16.7.16 (iPhone 6s) & iOS 18.7.12 (iPhone 7 Plus)\n"
+            "Comment=iOS 16.7.16 (iPhone 6s) & iOS 18.7.12 / 26.7.5 (iPhone 7 / 7 Plus)\n"
             "Exec=\"%s/yigitzra1n-gui\"\n"
             "Icon=yigitzra1n\n"
             "Terminal=false\n"

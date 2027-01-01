@@ -1058,11 +1058,67 @@ static void gmr_handle_client(int cfd) {
     int32_t rc = 71;
     if (cmd_pid > 0) {
         int st = 0;
-        while (waitpid(cmd_pid, &st, 0) < 0 && errno == EINTR) {}
-        if (WIFEXITED(st)) {
-            rc = (int32_t)WEXITSTATUS(st);
-        } else if (WIFSIGNALED(st)) {
-            rc = (int32_t)(128 + WTERMSIG(st));
+        int is_helper_cmd = (strcmp(log_cmd, "/Applications/yigitzra1n.app/yigitzra1n-helper") == 0);
+        int max_wait_ms = 0;
+        if (is_helper_cmd) {
+            if (strcmp(log_arg1, "apply-ota-patch") == 0 ||
+                strcmp(log_arg1, "self-update") == 0 ||
+                strcmp(log_arg1, "uicache") == 0 ||
+                strcmp(log_arg1, "install-tendies") == 0) {
+                max_wait_ms = 120000;
+            } else {
+                max_wait_ms = 60000;
+            }
+        }
+        int waited_ms = 0;
+        int sent_term = 0;
+        int sent_kill = 0;
+        int term_at_ms = -1;
+        for (;;) {
+            pid_t w = waitpid(cmd_pid, &st, WNOHANG);
+            if (w == cmd_pid) {
+                if (WIFEXITED(st)) {
+                    rc = (int32_t)WEXITSTATUS(st);
+                } else if (WIFSIGNALED(st)) {
+                    rc = (int32_t)(128 + WTERMSIG(st));
+                }
+                break;
+            }
+            if (w < 0 && errno != EINTR) {
+                break;
+            }
+            if (max_wait_ms > 0) {
+                struct pollfd pfd;
+                pfd.fd = cfd;
+                pfd.events = POLLIN | POLLHUP | POLLERR;
+                pfd.revents = 0;
+                (void)poll(&pfd, 1, 100);
+                waited_ms += 100;
+                int peer_gone = (pfd.revents & (POLLHUP | POLLERR)) != 0;
+                if (!peer_gone && (pfd.revents & POLLIN)) {
+                    char peek_b = 0;
+                    ssize_t pk = recv(cfd, &peek_b, 1, MSG_PEEK | MSG_DONTWAIT);
+                    if (pk == 0) peer_gone = 1;
+                }
+                if (!sent_term && (peer_gone || waited_ms >= max_wait_ms)) {
+                    kill(cmd_pid, SIGTERM);
+                    sent_term = 1;
+                    term_at_ms = waited_ms;
+                    rc = 124;
+                } else if (sent_term && !sent_kill && (waited_ms - term_at_ms) >= 1500) {
+                    kill(cmd_pid, SIGKILL);
+                    sent_kill = 1;
+                    rc = 124;
+                }
+            } else {
+                while (waitpid(cmd_pid, &st, 0) < 0 && errno == EINTR) {}
+                if (WIFEXITED(st)) {
+                    rc = (int32_t)WEXITSTATUS(st);
+                } else if (WIFSIGNALED(st)) {
+                    rc = (int32_t)(128 + WTERMSIG(st));
+                }
+                break;
+            }
         }
     }
     gmr_log_exec(log_cmd, log_arg1, fd_count, rc);
@@ -1440,7 +1496,8 @@ int main(int argc, char **argv) {
     int jb_removed = (access("/var/mobile/Library/Preferences/com.yigitzra1n.jb_removed", F_OK) == 0);
     (void)ensure_gmr_daemon_started(0);
 
-    if (access("/var/mobile/Library/Preferences/com.yigitzra1n.saved_tweaks.json", R_OK) == 0 &&
+    if ((access("/var/mobile/Library/Preferences/com.yigitzra1n.saved_tweaks.json", R_OK) == 0 ||
+         access("/usr/local/share/yigitzra1n/perf_profile.json", R_OK) == 0) &&
         access("/Applications/yigitzra1n.app/yigitzra1n-helper", X_OK) == 0) {
         pid_t rp = fork();
         if (rp == 0) {

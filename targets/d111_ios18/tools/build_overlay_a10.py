@@ -2,6 +2,7 @@
 from __future__ import annotations
 import argparse
 import glob
+import json
 import os
 import plistlib
 import shutil
@@ -403,6 +404,106 @@ def main():
                 os.chmod(gmr_pl_path, 0o644)
                 print("  [+] Staged /usr/local/libexec/ios16_sshd_launcher + com.yigitzra1n.gmr.plist")
 
+            # Pre-bake safe 'balanced' A10 performance profile into fresh iOS 18 overlays (reversible via .ygr.orig).
+            try:
+                pol_path = os.path.join(V5_ROOT, "src", "yigitzra1n_app", "a10_perf_policy.json")
+                if os.path.isfile(pol_path):
+                    pol = json.loads(open(pol_path, "r", encoding="utf-8").read())
+                    model_key = {"d111ap": "D111", "d11ap": "D11", "d101ap": "D101", "d10ap": "D10"}.get(board.lower(), "D111")
+                    ram_gb = 3 if board.lower().startswith("d11") else 2
+                    disabled_list = []
+                    missing_list = []
+                    ld_out = os.path.join(stage, "System", "Library", "LaunchDaemons")
+                    os.makedirs(ld_out, exist_ok=True)
+                    for lbl, exe in sorted(pol.get("balanced", {}).items()):
+                        rel_pl = f"System/Library/LaunchDaemons/{lbl}.plist"
+                        try:
+                            src_pl = pull18(rel_pl, False)
+                        except Exception:
+                            src_pl = None
+                        if not src_pl or not os.path.isfile(src_pl):
+                            missing_list.append(lbl)
+                            continue
+                        raw_b = open(src_pl, "rb").read()
+                        pl_obj = plistlib.loads(raw_b)
+                        if not isinstance(pl_obj, dict):
+                            missing_list.append(lbl)
+                            continue
+                        p_args = pl_obj.get("ProgramArguments")
+                        p_exe = pl_obj.get("Program") or (p_args[0] if isinstance(p_args, list) and p_args else "")
+                        if pl_obj.get("Label") != lbl or p_exe != exe:
+                            missing_list.append(lbl)
+                            continue
+                        orig_dst = os.path.join(ld_out, f"{lbl}.plist.ygr.orig")
+                        cur_dst = os.path.join(ld_out, f"{lbl}.plist")
+                        with open(orig_dst, "wb") as f_orig:
+                            f_orig.write(raw_b)
+                        os.chmod(orig_dst, 0o644)
+                        pl_obj["Disabled"] = True
+                        pl_obj["RunAtLoad"] = False
+                        with open(cur_dst, "wb") as f_cur:
+                            plistlib.dump(pl_obj, f_cur, fmt=plistlib.FMT_BINARY)
+                        os.chmod(cur_dst, 0o644)
+                        disabled_list.append(lbl)
+                    j_rel = f"System/Library/LaunchDaemons/com.apple.jetsamproperties.{model_key}.plist"
+                    jetsam_map = {}
+                    try:
+                        j_src = pull18(j_rel, False)
+                    except Exception:
+                        j_src = None
+                    if j_src and os.path.isfile(j_src):
+                        j_raw = open(j_src, "rb").read()
+                        j_obj = plistlib.loads(j_raw)
+                        if isinstance(j_obj, dict) and isinstance(j_obj.get("Version4"), dict):
+                            for sec, caps in pol.get("limits_mb", {}).items():
+                                ov = j_obj["Version4"].get(sec, {}).get("Override", {})
+                                if not isinstance(ov, dict):
+                                    continue
+                                for j_lbl, lims in caps.items():
+                                    ent = ov.get(j_lbl)
+                                    if not isinstance(ent, dict):
+                                        continue
+                                    act_lim, inact_lim = lims[:2] if ram_gb == 2 else lims[2:]
+                                    for k, v in list(ent.items()):
+                                        if k in ("ActiveHardMemoryLimit", "ActiveSoftMemoryLimit",
+                                                 "WidgetRenderer_PrioritizedRenderingSoftMemoryLimit",
+                                                 "WidgetRenderer_HighMemorySoftMemoryLimit"):
+                                            lim = act_lim
+                                        elif k in ("InactiveHardMemoryLimit", "InactiveSoftMemoryLimit"):
+                                            lim = inact_lim
+                                        else:
+                                            continue
+                                        if type(v) is int and v > lim:
+                                            ent[k] = lim
+                            j_orig = os.path.join(ld_out, f"com.apple.jetsamproperties.{model_key}.plist.ygr.orig")
+                            j_cur = os.path.join(ld_out, f"com.apple.jetsamproperties.{model_key}.plist")
+                            with open(j_orig, "wb") as fo:
+                                fo.write(j_raw)
+                            os.chmod(j_orig, 0o644)
+                            with open(j_cur, "wb") as fc:
+                                plistlib.dump(j_obj, fc, fmt=plistlib.FMT_BINARY)
+                            os.chmod(j_cur, 0o644)
+                            jetsam_map[model_key] = {"ram_gb": ram_gb}
+                    perf_dir = os.path.join(stage, "usr", "local", "share", "yigitzra1n")
+                    os.makedirs(perf_dir, exist_ok=True)
+                    perf_state = {
+                        "schema": 2,
+                        "profile": "balanced",
+                        "board": board.lower(),
+                        "model": model_key,
+                        "ram_gb": ram_gb,
+                        "reduced_blur": False,
+                        "jetsam": jetsam_map,
+                        "disabled_daemons": sorted(disabled_list),
+                        "missing_daemons": sorted(missing_list),
+                    }
+                    with open(os.path.join(perf_dir, "perf_profile.json"), "w", encoding="utf-8") as pf:
+                        json.dump(perf_state, pf, sort_keys=True)
+                    os.chmod(os.path.join(perf_dir, "perf_profile.json"), 0o644)
+                    print(f"  [+] Pre-baked iOS 18 balanced perf profile ({len(disabled_list)} daemons, jetsam={bool(jetsam_map)})")
+            except Exception as _perf_exc:
+                print(f"  [!] Skipped pre-baked iOS 18 perf profile: {_perf_exc}")
+
             sudo_shim_src = os.path.join(DYLIBS_DIR, "ygr_sudo_shim")
             if os.path.exists(sudo_shim_src):
                 sudo_share = os.path.join(stage, "usr", "local", "share", "yigitzra1n")
@@ -729,7 +830,8 @@ def main():
                         sileo_dst = os.path.join(stage, "Applications", "Sileo.app")
                         if os.path.exists(sileo_dst):
                             shutil.rmtree(sileo_dst)
-                        copy_tree_merge(sileo_src, sileo_dst)
+                        os.makedirs(os.path.dirname(sileo_dst), exist_ok=True)
+                        shutil.move(sileo_src, sileo_dst)
                         gmr_cli = os.path.join(DYLIBS_DIR, "yigitzra1n_givemeroot")
                         if os.path.isfile(gmr_cli):
                             shutil.copy2(gmr_cli, os.path.join(sileo_dst, "giveMeRoot"))
@@ -737,13 +839,13 @@ def main():
                             bp = os.path.join(sileo_dst, bname)
                             if os.path.isfile(bp):
                                 os.chmod(bp, mode)
-                        shutil.rmtree(sileo_src)
                         os.symlink("/Applications/Sileo.app", sileo_src)
 
                     proc_dst = os.path.join(stage, "usr", "local", "procursus")
                     if os.path.exists(proc_dst):
                         shutil.rmtree(proc_dst)
-                    copy_tree_merge(jb_src, proc_dst)
+                    os.makedirs(os.path.dirname(proc_dst), exist_ok=True)
+                    shutil.move(jb_src, proc_dst)
 
                     sources_dir = os.path.join(proc_dst, "etc", "apt", "sources.list.d")
                     os.makedirs(sources_dir, exist_ok=True)

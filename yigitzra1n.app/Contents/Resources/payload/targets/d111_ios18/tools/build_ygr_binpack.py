@@ -157,6 +157,111 @@ def repair_and_verify_hfsx(rw_dmg: str) -> None:
         if chk.returncode != 0:
             raise RuntimeError(f"fsck.hfsplus verification failed (rc={chk.returncode}):\n{chk.stdout}\n{chk.stderr}")
 
+TRY_UICACHE_GUARD_LINE = 'if [ -z "$1" ] || [ ! -e "$1" ]; then'
+
+
+def _patch_try_uicache_script(text: str) -> str:
+    """Idempotently guard try_uicache.sh against missing targets and infinite busy loops."""
+    lines = text.splitlines(keepends=False)
+    out: list[str] = []
+    guard_present = TRY_UICACHE_GUARD_LINE in text
+    cap_present = "ygr_loop_cap" in text
+
+    guard_block = [
+        "# ygr_guard: exit immediately on missing target path (prevents Load Avg 438 spin)",
+        TRY_UICACHE_GUARD_LINE,
+        "  exit 0",
+        "fi",
+    ]
+
+    inserted_guard = guard_present
+    start_idx = 0
+    if lines and lines[0].startswith("#!"):
+        out.append(lines[0])
+        start_idx = 1
+    if not inserted_guard:
+        out.extend(guard_block)
+        inserted_guard = True
+
+    loop_idx = 0
+    pending_loop_var: str | None = None
+    in_heredoc_delim: str | None = None
+    for line in lines[start_idx:]:
+        stripped = line.strip()
+        if in_heredoc_delim is not None:
+            out.append(line)
+            if stripped == in_heredoc_delim:
+                in_heredoc_delim = None
+            continue
+        hd_m = re.search(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?", line)
+        if hd_m and not stripped.startswith("#"):
+            in_heredoc_delim = hd_m.group(1)
+
+        if not cap_present and not stripped.startswith("#"):
+            if pending_loop_var is not None:
+                out.append(line)
+                if re.match(r"^\s*do(\s|$)", line):
+                    indent = re.match(r"^(\s*)", line).group(1) + "  "
+                    out.append(f"{indent}{pending_loop_var}=$(({pending_loop_var} + 1)) # ygr_loop_cap")
+                    out.append(f'{indent}if [ "${pending_loop_var}" -gt 30 ]; then exit 0; fi')
+                    out.append(f"{indent}sleep 1")
+                    pending_loop_var = None
+                continue
+            wl_m = re.match(r"^(\s*)while\b(.*)$", line)
+            if wl_m:
+                loop_idx += 1
+                var_name = f"_ygr_tries_{loop_idx}"
+                indent = wl_m.group(1)
+                out.append(f"{indent}{var_name}=0")
+                out.append(line)
+                if re.search(r"(^|[;\s])do(\s|$)", wl_m.group(2)):
+                    body_indent = indent + "  "
+                    out.append(f"{body_indent}{var_name}=$(({var_name} + 1)) # ygr_loop_cap")
+                    out.append(f'{body_indent}if [ "${var_name}" -gt 30 ]; then exit 0; fi')
+                    out.append(f"{body_indent}sleep 1")
+                else:
+                    pending_loop_var = var_name
+                continue
+        out.append(line)
+
+    return "\n".join(out) + "\n"
+
+
+def _patch_try_uicache_in_dmg(rw_dmg: str, hfsplus_bin: str, td: str) -> None:
+    """Patch usr/libexec/try_uicache.sh inside rw_dmg and fail-closed verify the guard."""
+    rel = "usr/libexec/try_uicache.sh"
+    tmp_in = os.path.join(td, "try_uicache.sh.orig")
+    tmp_out = os.path.join(td, "try_uicache.sh")
+    tmp_chk = os.path.join(td, "try_uicache.sh.chk")
+    ext = subprocess.run(
+        [hfsplus_bin, rw_dmg, "extract", rel, tmp_in],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if ext.returncode != 0 or not os.path.isfile(tmp_in) or os.path.getsize(tmp_in) == 0:
+        return
+    orig_text = open(tmp_in, "r", encoding="utf-8", errors="replace").read()
+    has_while = any(
+        re.match(r"^\s*while\b", ln) and not ln.strip().startswith("#")
+        for ln in orig_text.splitlines()
+    )
+    patched_text = _patch_try_uicache_script(orig_text)
+    with open(tmp_out, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(patched_text)
+    os.chmod(tmp_out, 0o755)
+    subprocess.run([hfsplus_bin, rw_dmg, "rm", rel], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.check_call([hfsplus_bin, rw_dmg, "add", tmp_out, rel], stdout=subprocess.DEVNULL)
+    subprocess.check_call([hfsplus_bin, rw_dmg, "chmod", "0755", rel], stdout=subprocess.DEVNULL)
+    subprocess.check_call([hfsplus_bin, rw_dmg, "chown", "0:0", rel], stdout=subprocess.DEVNULL)
+    subprocess.check_call([hfsplus_bin, rw_dmg, "extract", rel, tmp_chk], stdout=subprocess.DEVNULL)
+    chk_text = open(tmp_chk, "r", encoding="utf-8", errors="replace").read()
+    if TRY_UICACHE_GUARD_LINE not in chk_text:
+        raise RuntimeError(f"Failed to verify try_uicache.sh guard inside {rw_dmg}")
+    if has_while and "ygr_loop_cap" not in chk_text:
+        raise RuntimeError(f"Failed to verify try_uicache.sh loop cap inside {rw_dmg}")
+    print("OK patched & verified usr/libexec/try_uicache.sh guard inside binpack")
+
+
 def build_ygr_binpack(
     base_binpack: str,
     out_dmg: str,
@@ -205,6 +310,8 @@ def build_ygr_binpack(
             subprocess.check_call([hfsplus_bin, rw_dmg, "add", ygr_daemon_bin, "usr/libexec/ygr_a10_daemon"], stdout=subprocess.DEVNULL)
             subprocess.check_call([hfsplus_bin, rw_dmg, "chmod", "0755", "usr/libexec/ygr_a10_daemon"], stdout=subprocess.DEVNULL)
             subprocess.check_call([hfsplus_bin, rw_dmg, "chown", "0:0", "usr/libexec/ygr_a10_daemon"], stdout=subprocess.DEVNULL)
+
+        _patch_try_uicache_in_dmg(rw_dmg, hfsplus_bin, td)
 
         repair_and_verify_hfsx(rw_dmg)
 

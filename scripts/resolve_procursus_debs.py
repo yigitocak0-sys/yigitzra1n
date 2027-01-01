@@ -358,6 +358,7 @@ def main():
 
     deb_dir = cache / "debs"
     total = 0
+    dl_jobs = []
     for p in order:
         d = db[p]
         sz = int(d.get("Size", 0))
@@ -367,7 +368,34 @@ def main():
         print(f"  + {p:22s} {d.get('Version', '?'):16s} ({sz} B)")
         if not args.list_only:
             out_deb = deb_dir / os.path.basename(fn)
-            download_if_needed(BASE_URL + fn, out_deb, sha)
+            dl_jobs.append((BASE_URL + fn, out_deb, sha))
+
+    if dl_jobs:
+        import concurrent.futures as _cf
+        import threading as _th
+        try:
+            import ygr_dl as _ygr_dl  # type: ignore
+        except Exception:
+            _ygr_dl = None
+        _dl_t0 = time.monotonic()
+        _dl_lock = _th.Lock()
+        _dl_done = [0]
+        if _ygr_dl is not None:
+            _ygr_dl.emit_dl_progress("Procursus packages", 0, len(dl_jobs), _dl_t0, unit_label="pkgs", force=True)
+
+        def _fetch_deb(job):
+            url_j, out_j, sha_j = job
+            download_if_needed(url_j, out_j, sha_j)
+            with _dl_lock:
+                _dl_done[0] += 1
+                if _ygr_dl is not None:
+                    _ygr_dl.emit_dl_progress("Procursus packages", _dl_done[0], len(dl_jobs), _dl_t0, unit_label="pkgs")
+
+        with _cf.ThreadPoolExecutor(max_workers=6) as _ex:
+            for _fut in [_ex.submit(_fetch_deb, j) for j in dl_jobs]:
+                _fut.result()
+        if _ygr_dl is not None:
+            _ygr_dl.emit_dl_progress("Procursus packages", len(dl_jobs), len(dl_jobs), _dl_t0, unit_label="pkgs", done=True, force=True)
 
     print(f"[+] Resolved {len(order)} extra packages ({total / 1024 / 1024:.2f} MB) in {deb_dir}")
 

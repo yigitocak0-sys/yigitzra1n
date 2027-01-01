@@ -25,7 +25,15 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <zlib.h>
+#if __has_include(<sys/reboot.h>)
+#include <sys/reboot.h>
+#else
+extern int reboot(int howto);
+#endif
 #include "../ygr_sudo_crypt.h"
+#include "../ygr_preferences.h"
+#include "A10Performance.h"
+#include <notify.h>
 
 extern int proc_pidpath(int pid, void *buffer, uint32_t buffersize);
 extern char **environ;
@@ -1147,6 +1155,9 @@ static NSDictionary *read_hardware_telemetry(void) {
     BOOL siriOk = isA10 ? YES : check_virtualaudio_vspd_patched();
     BOOL jetsamOk = isA10 ? YES : check_jetsam_stability_applied();
     BOOL ellekitOk = (access("/var/run/yigitzra1n_ellekit.loaded", F_OK) == 0);
+    BOOL audioFixOk = (access("/usr/lib/libygr_audiofix.dylib", F_OK) == 0);
+    BOOL sbTweakOk = (access("/usr/lib/libyigitzra1n_sb.dylib", F_OK) == 0);
+    BOOL motionArOk = (access("/usr/lib/libygr_motion_ar.dylib", F_OK) == 0);
 
     tel[@"bbvoice_active"] = @(bbOk);
     tel[@"bbvoice_status"] = bbOk ? @"installed_unverified" : @"missing";
@@ -1154,6 +1165,9 @@ static NSDictionary *read_hardware_telemetry(void) {
     tel[@"siri_mic_active"] = @(siriOk);
     tel[@"jetsam_tuned"] = @(jetsamOk);
     tel[@"ellekit_loaded"] = @(ellekitOk);
+    tel[@"audiofix_active"] = @(audioFixOk);
+    tel[@"sb_tweak_active"] = @(sbTweakOk);
+    tel[@"motion_ar_active"] = @(motionArOk);
 
     void *iokit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY);
     if (iokit) {
@@ -1521,15 +1535,141 @@ static NSDictionary *read_ssh_security_status(void) {
             if (!sawListen) wifiEnabled = YES;
         }
     }
+    NSDictionary *sysVer = read_system_version_plist() ?: @{};
+    NSString *sysIosVer = [sysVer[@"ProductVersion"] isKindOfClass:[NSString class]] ? sysVer[@"ProductVersion"] : @"";
+    BOOL isIos26 = (sysIosVer.integerValue >= 26);
+    int sshPort = isIos26 ? 4444 : (isA10 ? 2222 : 22);
     int defRc = ygr_sudo_verify_root_password("alpine");
     return @{
         @"wifi_enabled": wifiEnabled ? @YES : @NO,
         @"default_root_password": (defRc == 1) ? @YES : @NO,
-        @"is_key_only": isKeyOnly ? @YES : @NO
+        @"is_key_only": isIos26 ? @NO : (isKeyOnly ? @YES : @NO),
+        @"port": @(sshPort)
     };
 }
 
+static BOOL yg_is_23h250(void) {
+    NSDictionary *system = read_system_version_plist();
+    return [system[@"ProductBuildVersion"] isEqual:@"23H250"];
+}
+
+static NSString *yg_perf_board(void) {
+    NSDictionary *system = read_system_version_plist();
+    NSString *build = system[@"ProductBuildVersion"];
+    if (![build isEqual:@"23H250"] && ![build isEqual:@"22H390"]) return nil;
+    NSString *board = read_sysctl_string("hw.model").lowercaseString;
+    return [@[@"d111ap", @"d11ap", @"d101ap", @"d10ap"] containsObject:board] ? board : nil;
+}
+
+static BOOL yg_sync_launchd_disabled_plist(NSArray<NSString *> *wantDisabled, BOOL restoringStock) {
+    NSString *disabledPath = @"/var/db/com.apple.xpc.launchd/disabled.plist";
+    NSString *backupPath = @"/var/db/com.apple.xpc.launchd/disabled.plist.ygr.orig";
+    NSString *ownedPath = @"/usr/local/share/yigitzra1n/perf_launchd_owned.json";
+
+    NSData *liveData = [NSData dataWithContentsOfFile:disabledPath];
+    NSMutableDictionary *dict = nil;
+    if (liveData) {
+        id parsed = [NSPropertyListSerialization propertyListWithData:liveData
+                                                              options:NSPropertyListMutableContainers
+                                                               format:NULL
+                                                                error:NULL];
+        if (![parsed isKindOfClass:NSMutableDictionary.class]) return NO;
+        dict = parsed;
+        if (access(backupPath.fileSystemRepresentation, F_OK) != 0) {
+            if (![liveData writeToFile:backupPath options:NSDataWritingWithoutOverwriting error:NULL]) {
+                return NO;
+            }
+        }
+    } else {
+        dict = [NSMutableDictionary dictionary];
+    }
+
+    NSData *prevOwnedData = [NSData dataWithContentsOfFile:ownedPath];
+    NSArray *prevOwned = nil;
+    if (prevOwnedData) {
+        id j = [NSJSONSerialization JSONObjectWithData:prevOwnedData options:0 error:NULL];
+        if ([j isKindOfClass:NSArray.class]) prevOwned = j;
+    }
+    NSSet<NSString *> *prevOwnedSet = prevOwned ? [NSSet setWithArray:prevOwned] : [NSSet set];
+    NSSet<NSString *> *wantSet = restoringStock ? [NSSet set] : [NSSet setWithArray:(wantDisabled ?: @[])];
+
+    // Remove only labels previously added by yigitzra1n that are no longer desired.
+    for (NSString *lbl in prevOwnedSet) {
+        if (![wantSet containsObject:lbl]) {
+            [dict removeObjectForKey:lbl];
+        }
+    }
+
+    // Track keys that yigitzra1n owns (never claim pre-existing Apple entries).
+    NSMutableArray<NSString *> *newOwned = [NSMutableArray array];
+    for (NSString *lbl in wantSet) {
+        if ([prevOwnedSet containsObject:lbl]) {
+            dict[lbl] = @YES;
+            [newOwned addObject:lbl];
+        } else if (dict[lbl] == nil) {
+            dict[lbl] = @YES;
+            [newOwned addObject:lbl];
+        }
+    }
+    [newOwned sortUsingSelector:@selector(compare:)];
+
+    NSData *xmlOut = [NSPropertyListSerialization dataWithPropertyList:dict
+                                                              format:NSPropertyListXMLFormat_v1_0
+                                                             options:0
+                                                               error:NULL];
+    if (!xmlOut) return NO;
+    if (!write_data_atomic_fsync(xmlOut, disabledPath, 0, 0, 0644)) return NO;
+
+    NSData *ownedOut = [NSJSONSerialization dataWithJSONObject:newOwned options:NSJSONWritingSortedKeys error:NULL];
+    if (!ownedOut) return NO;
+    return write_data_atomic_fsync(ownedOut, ownedPath, 0, 0, 0644);
+}
+
+static NSString *yg_set_performance(NSString *profile, BOOL blur) {
+    NSString *board = yg_perf_board();
+    if (!board) return @"A10 Performance Boost requires a supported iOS 18.7.12 or iOS 26.7.5 A10 board.";
+    NSString *folder = @"/System/Library/LaunchDaemons";
+    int fd = open(folder.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        if (fd >= 0) close(fd);
+        return @"I cannot lock the A10 settings. Try again.";
+    }
+    BOOL readOnly = access(folder.fileSystemRepresentation, W_OK) != 0;
+    if (readOnly) ensure_rootfs_rw();
+    NSString *error = yg_perf_transaction(folder, @YG_PERF_PATH, board, profile, blur,
+        ^BOOL(NSData *data, NSString *path) {
+            return write_data_atomic_fsync(data, path, 0, 0, 0644);
+        });
+    if (readOnly) ensure_rootfs_ro();
+    close(fd);
+    if (!error) {
+        NSDictionary *state = yg_perf_state(@YG_PERF_PATH);
+        NSArray *disabled = [state[@"disabled_daemons"] isKindOfClass:NSArray.class] ? state[@"disabled_daemons"] : @[];
+        if (!yg_sync_launchd_disabled_plist(disabled, [profile isEqual:@"stock"])) {
+            return @"Updated LaunchDaemons, but failed to sync launchd disabled.plist.";
+        }
+        notify_post(YG_PERF_NOTIFICATION);
+    }
+    return error;
+}
+
+static BOOL yg_save_cc_settings(BOOL island, BOOL gestures, BOOL reset) {
+    if (!yg_is_23h250() || !yg_perf_board()) return YES;
+    NSMutableDictionary *app = read_plist_dict(@YG_APP_PREFS_PATH);
+    if (!app && access(YG_APP_PREFS_PATH, F_OK) == 0) return NO;
+    if (!app) app = [NSMutableDictionary dictionary];
+    if (reset) {
+        [app removeObjectsForKeys:@[@"dynamic_island_enabled", @"x_gestures"]];
+    } else {
+        app[@"dynamic_island_enabled"] = @(island);
+        app[@"x_gestures"] = @(gestures);
+    }
+    return write_plist_atomic(app, @YG_APP_PREFS_PATH, 501, 501, 0644);
+}
+
 static int cmd_status(void) {
+    NSDictionary *performance = yg_perf_state(@YG_PERF_PATH);
+    NSDictionary *appPrefs = yg_perf_board() ? read_plist_dict(@YG_APP_PREFS_PATH) : nil;
     NSString *mgPath = resolve_mg_plist_path();
     NSString *bakPath = resolve_mg_backup_path();
     NSDictionary *mg = read_plist_dict(mgPath) ?: @{};
@@ -1568,7 +1708,7 @@ static int cmd_status(void) {
         @"compact_di": (diActive && [ygSbP[@"compact_di"] boolValue]) ? @YES : @NO,
         @"home_safe_area": (diActive && [ygSbP[@"home_safe_area"] boolValue]) ? @YES : @NO,
         @"status_bar_style": sbStyle,
-        @"x_gestures": [ygSbP[@"x_gestures"] boolValue] ? @YES : @NO,
+        @"x_gestures": @([(appPrefs[@"x_gestures"] ?: ygSbP[@"x_gestures"]) boolValue]),
         @"tap_to_wake": @([ce[@"yZf3GTRMGTuwSV/lD7Cagw"] boolValue]),
         @"always_on_display": @([ce[@"j8/Omm6s1lsmTDFsXjsBfA"] boolValue]),
         @"charge_limit": @([ce[@"37NVydb//GP/GrhuTN+exg"] boolValue]),
@@ -1615,11 +1755,17 @@ static int cmd_status(void) {
         @"has_gestalt_backup": @([[NSFileManager defaultManager] fileExistsAtPath:bakPath]),
         @"device_client_id": derive_device_client_id(origMg),
         @"tweaks": tweaks,
+        @"a10_supported": @(yg_perf_board() != nil),
+        @"a10_profile": performance[@"profile"] ?: @"stock",
+        @"a10_reduced_blur": @([performance[@"reduced_blur"] boolValue]),
         @"posterboard": read_posterboard_status(),
         @"installed_patches": read_installed_patches(),
         @"telemetry": read_hardware_telemetry(),
         @"has_sim": hasSim ? @YES : @NO,
         @"jb_removed": (access(JB_REMOVED_MARKER, F_OK) == 0) ? @YES : @NO,
+        @"jb_present": (access("/var/jb", F_OK) == 0) ? @YES : @NO,
+        @"binpack_present": (access("/cores/binpack", F_OK) == 0) ? @YES : @NO,
+        @"sileo_present": ((access("/Applications/Sileo.app", F_OK) == 0) || (access("/var/jb/Applications/Sileo.app", F_OK) == 0)) ? @YES : @NO,
         @"jb_stash_ready": @(is_jb_stash_ready()),
         @"ssh": read_ssh_security_status()
     };
@@ -1833,7 +1979,7 @@ static BOOL apply_tweaks_dict(NSDictionary *cfg, BOOL saveState, NSString **errO
     BOOL showRealCarrier = (cfg[@"show_real_carrier"] != nil) ? [cfg[@"show_real_carrier"] boolValue] : NO;
     sync_statusbar_carrier_state(hasSim, showRealCarrier);
     if (fixDiCorners || compactDi || homeSafeArea || sbStyle.length > 0 || aodOn || xGestures || cfg[@"show_real_carrier"] != nil) {
-        write_plist_atomic(@{
+        if (!write_plist_atomic(@{
             @"dynamic_island_enabled": diActive ? @YES : @NO,
             @"fix_di_corners": fixDiCorners ? @YES : @NO,
             @"compact_di": compactDi ? @YES : @NO,
@@ -1842,9 +1988,17 @@ static BOOL apply_tweaks_dict(NSDictionary *cfg, BOOL saveState, NSString **errO
             @"aod_lcd_fix": aodOn ? @YES : @NO,
             @"x_gestures": xGestures ? @YES : @NO,
             @"show_real_carrier": showRealCarrier ? @YES : @NO
-        }, @YG_SB_PREFS_PATH, 501, 501, 0644);
+        }, @YG_SB_PREFS_PATH, 501, 501, 0644)) {
+            if (errOut) *errOut = @"Cannot save SpringBoard preferences.";
+            return NO;
+        }
     } else {
         [fm removeItemAtPath:@YG_SB_PREFS_PATH error:nil];
+    }
+
+    if (!yg_save_cc_settings(diActive, xGestures, NO)) {
+        if (errOut) *errOut = @"Cannot save Control Center preferences.";
+        return NO;
     }
 
     if (aodOn) {
@@ -1940,6 +2094,15 @@ static int cmd_apply(NSString *jsonPath) {
 }
 
 static int cmd_boot_reapply(void) {
+    // Sync /var/db/com.apple.xpc.launchd/disabled.plist for pre-baked or user-selected A10 performance profiles.
+    if (yg_perf_board() && access(YG_PERF_PATH, F_OK) == 0) {
+        NSDictionary *pstate = yg_perf_state(@YG_PERF_PATH);
+        NSString *prof = [pstate[@"profile"] isKindOfClass:NSString.class] ? pstate[@"profile"] : @"stock";
+        NSArray *disabled = [pstate[@"disabled_daemons"] isKindOfClass:NSArray.class] ? pstate[@"disabled_daemons"] : @[];
+        if ([@"balanced" isEqual:prof] || [@"ultra" isEqual:prof]) {
+            (void)yg_sync_launchd_disabled_plist(disabled, NO);
+        }
+    }
     NSDictionary *cfg = load_stock_tweaks();
     if (!cfg) {
         print_json(@{@"ok": @YES, @"reapplied": @NO});
@@ -2023,6 +2186,17 @@ static int cmd_boot_reapply(void) {
 }
 
 static int cmd_reset_all(void) {
+    if (yg_perf_board() && access(YG_PERF_PATH, F_OK) == 0) {
+        NSString *error = yg_set_performance(@"stock", NO);
+        if (error) {
+            print_json(@{@"ok": @NO, @"error": error});
+            return 1;
+        }
+    }
+    if (!yg_save_cc_settings(NO, NO, YES)) {
+        print_json(@{@"ok": @NO, @"error": @"Cannot reset Control Center preferences."});
+        return 1;
+    }
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *mgPath = resolve_mg_plist_path();
     NSString *bakPath = resolve_mg_backup_path();
@@ -3083,21 +3257,48 @@ static int cmd_userspace_reboot(void) {
     return 0;
 }
 
+static int cmd_uicache(void) {
+    NSString *uicacheBin = nil;
+    if (access("/var/jb/usr/bin/uicache", X_OK) == 0) {
+        uicacheBin = @"/var/jb/usr/bin/uicache";
+    } else if (access("/cores/binpack/usr/bin/uicache", X_OK) == 0) {
+        uicacheBin = @"/cores/binpack/usr/bin/uicache";
+    }
+    if (!uicacheBin) {
+        print_json(@{@"ok": @NO, @"error": @"uicache binary not found"});
+        return 1;
+    }
+    int rc = run_tool(uicacheBin, @[@"-a"]);
+    if (rc != 0) {
+        print_json(@{@"ok": @NO, @"error": [NSString stringWithFormat:@"uicache failed (rc=%d)", rc]});
+        return 1;
+    }
+    print_json(@{@"ok": @YES, @"tool": uicacheBin});
+    return 0;
+}
+
+static int cmd_reboot(void) {
+    NSString *rebootBin = (access("/sbin/reboot", X_OK) == 0) ? @"/sbin/reboot" : ((access("/cores/binpack/sbin/reboot", X_OK) == 0) ? @"/cores/binpack/sbin/reboot" : nil);
+    print_json(@{@"ok": @YES, @"rebooting": @YES});
+    fflush(stdout);
+    if (rebootBin) {
+        run_tool(rebootBin, @[]);
+    }
+    reboot(0);
+    return 0;
+}
+
 static int cmd_respring(BOOL withBackboard) {
     if (is_a10_ios18_host()) {
-        // never kill backboardd on ios 18 or screen stays black
-        NSString *lctl = resolve_tool_path(@"launchctl");
-        if (!lctl && access("/bin/launchctl", X_OK) == 0) lctl = @"/bin/launchctl";
+        // Never kill backboardd on A10 iOS 18 or the screen stays black.
+        // launchctl kickstart returns 32 (Broken pipe) and SpringBoard ignores SIGTERM on 22H390.
         NSString *ka = resolve_tool_path(@"killall");
         int rc = -1;
-        if (lctl) {
-            rc = run_tool(lctl, @[@"kickstart", @"-k", @"user/501/com.apple.SpringBoard"]);
-        }
-        if (rc != 0 && ka) {
-            rc = run_tool(ka, @[@"-TERM", @"SpringBoard"]);
+        if (ka) {
+            rc = run_tool(ka, @[@"-9", @"SpringBoard"]);
         }
         if (rc != 0) {
-            rc = (native_kill_by_name(@[@"SpringBoard"], SIGTERM) > 0) ? 0 : -1;
+            rc = (native_kill_by_name(@[@"SpringBoard"], SIGKILL) > 0) ? 0 : -1;
         }
         if (rc != 0) {
             print_json(@{@"ok": @NO, @"error": @"SpringBoard restart failed"});
@@ -6328,7 +6529,7 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         ensure_interactive_priority();
         if (argc < 2) {
-            fprintf(stderr, "Usage: yigitzra1n-helper <status|apply|reset-all|install-tendies|delete-descriptor|reset-posterboard|respring|self-update|relaunch>\n");
+            fprintf(stderr, "Usage: yigitzra1n-helper <status|apply|performance|reset-all|install-tendies|delete-descriptor|reset-posterboard|respring|uicache|reboot|self-update|relaunch>\n");
             return 2;
         }
         if (geteuid() != 0) {
@@ -6338,6 +6539,14 @@ int main(int argc, char **argv) {
         NSString *cmd = [NSString stringWithUTF8String:argv[1]];
         if ([cmd isEqualToString:@"status"]) {
             return cmd_status();
+        } else if ([cmd isEqualToString:@"performance"] && argc == 4) {
+            NSString *error = yg_set_performance([NSString stringWithUTF8String:argv[2]], !strcmp(argv[3], "1"));
+            if (error) {
+                print_json(@{@"ok": @NO, @"error": error});
+                return 1;
+            }
+            print_json(@{@"ok": @YES});
+            return 0;
         } else if ([cmd isEqualToString:@"apply"] && argc >= 3) {
             return cmd_apply([NSString stringWithUTF8String:argv[2]]);
         } else if ([cmd isEqualToString:@"boot-reapply"]) {
@@ -6354,6 +6563,10 @@ int main(int argc, char **argv) {
         } else if ([cmd isEqualToString:@"respring"]) {
             BOOL withBB = (argc >= 3 && strcmp(argv[2], "backboard") == 0);
             return cmd_respring(withBB);
+        } else if ([cmd isEqualToString:@"uicache"]) {
+            return cmd_uicache();
+        } else if ([cmd isEqualToString:@"reboot"]) {
+            return cmd_reboot();
         } else if ([cmd isEqualToString:@"self-update"] && argc >= 3) {
             NSString *sha = @"";
             BOOL autoRelaunch = NO;

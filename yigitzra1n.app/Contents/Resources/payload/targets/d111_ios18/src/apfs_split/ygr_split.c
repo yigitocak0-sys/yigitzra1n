@@ -362,7 +362,7 @@ static void discover_volumes(ygr_split_state_t *st) {
         } else if (strcmp(names[i], "xART") == 0) {
             if (st->dev_xart[0]) st->dup_vol = true;
             else snprintf(st->dev_xart, sizeof(st->dev_xart), "%s", slices[i]);
-        } else if (strcmp(names[i], "YGRoot18") == 0) {
+        } else if (strcmp(names[i], "YGRoot18") == 0 || strcmp(names[i], "YGRoot26") == 0) {
             if (st->dev_root[0]) st->dup_vol = true;
             else snprintf(st->dev_root, sizeof(st->dev_root), "%s", slices[i]);
         } else if (strcmp(names[i], "User") == 0) {

@@ -64,12 +64,19 @@ def detect_target_udid() -> str:
     uid, _ = detect_target_device()
     return uid
 
+class UsbSshConnectionError(RuntimeError):
+    """Raised when iOS SSH over USB is unreachable (device unplugged, not booted, or key missing)."""
+
+
 def _find_a10_ssh_key() -> str:
     root = Path(__file__).resolve().parent.parent
     cands = [
         root / "build/d111_ios18/deps/ssh/ygr_a10_ed25519",
+        root / "build/d111_ios26/deps/ssh/ygr_a10_ed25519",
         Path.home() / ".local/share/yigitzra1n/build/d111_ios18/deps/ssh/ygr_a10_ed25519",
+        Path.home() / ".local/share/yigitzra1n/build/d111_ios26/deps/ssh/ygr_a10_ed25519",
         Path.home() / "Library/Application Support/yigitzra1n/build/d111_ios18/deps/ssh/ygr_a10_ed25519",
+        Path.home() / "Library/Application Support/yigitzra1n/build/d111_ios26/deps/ssh/ygr_a10_ed25519",
     ]
     for c in cands:
         if c.is_file():
@@ -189,7 +196,17 @@ def open_usb_ssh(host: str = "127.0.0.1", explicit_port: int = 0, password: str 
             time.sleep(1.5)
 
         if not ready:
-            raise RuntimeError("Could not connect to iOS SSH over USB. Boot into iOS 16/18 and keep USB connected.")
+            if is_local and not udid:
+                raise UsbSshConnectionError(
+                    "No booted supported iPhone detected over USB. Boot into iOS 16/18/26, unlock & Trust this computer, and keep USB connected."
+                )
+            if is_a10 and not ssh_key:
+                raise UsbSshConnectionError(
+                    f"Could not connect to iOS SSH on {ptype} (missing A10 SSH key ygr_a10_ed25519 and password SSH failed). Re-run from the machine that prepared/installed this device."
+                )
+            raise UsbSshConnectionError(
+                "Could not connect to iOS SSH over USB. Boot into iOS 16/18/26, keep USB connected, and verify Dropbear/OpenSSH is running."
+            )
 
         yield host, port, password, ssh_opts(port)
     finally:

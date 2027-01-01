@@ -1,5 +1,5 @@
 {
-  "version": "6.0.4",
+  "version": "7.0.0",
   "targets": {
     "n71_ios16": {
       "id": "n71_ios16",
@@ -127,6 +127,93 @@
       ],
       "engine": "a10_ygr",
       "experimental": true
+    },
+    "d111_ios26": {
+      "id": "d111_ios26",
+      "name": "iPhone 7 Plus (Intel \u00b7 iOS 26.7.5 \u00b7 Beta)",
+      "ios_version": "26.7.5",
+      "ios_build": "23H250",
+      "soc": "A10 Fusion (T8010)",
+      "cpids": [
+        "0x8010"
+      ],
+      "bdids": [
+        "0x0e"
+      ],
+      "products": [
+        "iPhone9,4"
+      ],
+      "boards": [
+        "D111AP"
+      ],
+      "engine": "a10_ygr_ios26",
+      "beta": true
+    },
+    "d101_ios26": {
+      "id": "d101_ios26",
+      "name": "iPhone 7 (Intel \u00b7 iOS 26.7.5 \u00b7 Beta)",
+      "ios_version": "26.7.5",
+      "ios_build": "23H250",
+      "soc": "A10 Fusion (T8010)",
+      "cpids": [
+        "0x8010"
+      ],
+      "bdids": [
+        "0x0c"
+      ],
+      "products": [
+        "iPhone9,3"
+      ],
+      "boards": [
+        "D101AP"
+      ],
+      "engine": "a10_ygr_ios26",
+      "experimental": true,
+      "beta": true
+    },
+    "d11_ios26": {
+      "id": "d11_ios26",
+      "name": "iPhone 7 Plus (Qualcomm \u00b7 iOS 26.7.5 \u00b7 Beta)",
+      "ios_version": "26.7.5",
+      "ios_build": "23H250",
+      "soc": "A10 Fusion (T8010)",
+      "cpids": [
+        "0x8010"
+      ],
+      "bdids": [
+        "0x0a"
+      ],
+      "products": [
+        "iPhone9,2"
+      ],
+      "boards": [
+        "D11AP"
+      ],
+      "engine": "a10_ygr_ios26",
+      "experimental": true,
+      "beta": true
+    },
+    "d10_ios26": {
+      "id": "d10_ios26",
+      "name": "iPhone 7 (Qualcomm \u00b7 iOS 26.7.5 \u00b7 Beta)",
+      "ios_version": "26.7.5",
+      "ios_build": "23H250",
+      "soc": "A10 Fusion (T8010)",
+      "cpids": [
+        "0x8010"
+      ],
+      "bdids": [
+        "0x08"
+      ],
+      "products": [
+        "iPhone9,1"
+      ],
+      "boards": [
+        "D10AP"
+      ],
+      "engine": "a10_ygr_ios26",
+      "experimental": true,
+      "beta": true
     }
   }
 }

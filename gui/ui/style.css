@@ -178,6 +178,109 @@ textarea:focus-visible {
   filter: var(--logo-filter);
 }
 
+/* Native frameless macOS titlebar: align wordmark center (21px from top) with Cocoa traffic lights. */
+html[data-platform="macos"] .sidebar {
+  padding-top: 10px;
+}
+
+html[data-platform="macos"] .sb-top {
+  align-items: flex-start;
+  text-align: left;
+  padding-top: 0;
+  padding-left: 72px;
+  min-height: 22px;
+  gap: 0.25rem;
+}
+
+html[data-platform="macos"] .brand-btn {
+  padding: 0 4px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+}
+
+html[data-platform="macos"] .brand-logo {
+  height: 22px;
+}
+
+html[data-platform="macos"] .sb-meta {
+  padding-left: 4px;
+}
+
+/* Borderless soft-red warning shown only when an iOS 26 Beta target is selected. */
+.ios26-beta-banner {
+  display: grid;
+  grid-template-columns: 20px 1fr 28px;
+  align-items: start;
+  gap: 0.75rem;
+  margin-bottom: 0.8rem;
+  padding: 0.9rem 0.95rem 0.9rem 1rem;
+  border-radius: var(--r-md);
+  border: 0;
+  background: rgba(229, 72, 77, 0.14);
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+:root[data-theme="light"] .ios26-beta-banner {
+  background: rgba(217, 45, 32, 0.09);
+}
+
+.ios26-beta-icon {
+  display: inline-flex;
+  color: #ff6b6b;
+  margin-top: 2px;
+}
+
+:root[data-theme="light"] .ios26-beta-icon {
+  color: #b42318;
+}
+
+.ios26-beta-body {
+  display: grid;
+  gap: 0.18rem;
+}
+
+.ios26-beta-body strong {
+  color: #ff6b6b;
+  font-size: 13.5px;
+  font-weight: 650;
+}
+
+:root[data-theme="light"] .ios26-beta-body strong {
+  color: #b42318;
+}
+
+.ios26-beta-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  margin: -2px -2px 0 0;
+}
+
+.ios26-beta-close:hover {
+  background: rgba(229, 72, 77, 0.18);
+  color: var(--ink);
+}
+
+.ios26-beta-banner[hidden] {
+  display: none;
+}
+
+/* Linux top-right breathing room for window controls when titlebar is compact/overlay. */
+html[data-platform="linux"] .main {
+  padding-right: 48px;
+}
+
 .brand-tip {
   position: absolute;
   top: calc(100% + 6px);
@@ -1235,6 +1338,90 @@ textarea:focus-visible {
   font-size: 12.5px;
 }
 
+.dl-bar {
+  flex-shrink: 0;
+  padding: 0.55rem 1.25rem 0.6rem;
+  background: var(--rail);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.dl-bar[hidden] {
+  display: none;
+}
+
+.dl-bar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.35rem;
+  font-size: 12px;
+}
+
+.dl-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.dl-bar-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+  animation: dlPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes dlPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.dl-bar-label {
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dl-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.dl-bar-detail {
+  font-size: 11.5px;
+}
+
+.dl-bar-pct {
+  font-weight: 700;
+  color: var(--accent);
+  min-width: 44px;
+  text-align: right;
+}
+
+.dl-bar-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--hairline-strong, rgba(128, 128, 128, 0.25));
+  overflow: hidden;
+}
+
+.dl-bar-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.22s ease-out;
+}
+
 .cable-cue {
   display: flex;
   align-items: center;
@@ -1616,6 +1803,266 @@ dialog:modal { overscroll-behavior: contain; }
   gap: 0.5rem;
   margin-top: 0.25rem;
 }
+
+.topic-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-y: auto;
+  display: grid;
+  align-content: start;
+  gap: 1.25rem;
+  padding: 0.25rem 0.25rem 1rem 0;
+}
+
+.topic-form {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.topic-head {
+  display: grid;
+  gap: 0.18rem;
+}
+
+.topic-head strong {
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.topic-head span {
+  font-size: 12.5px;
+}
+
+.topic-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.65rem;
+}
+
+.topic-field {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.topic-field label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.topic-textarea {
+  min-height: 120px;
+  resize: vertical;
+  font-family: inherit;
+  line-height: 1.45;
+  padding: 0.65rem 0.75rem;
+}
+
+.topic-attach-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.topic-attach-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.28rem 0.55rem;
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.topic-attach-rm {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.topic-attach-rm:hover {
+  color: var(--ink);
+}
+
+.topic-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.7rem;
+}
+
+.topic-private-chk {
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.topic-btns {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.topic-hint {
+  margin: 0;
+  font-size: 12px;
+}
+
+.topic-list-wrap {
+  border-top: 1px solid var(--hairline);
+  padding-top: 1rem;
+  display: grid;
+  gap: 0.55rem;
+}
+
+.topic-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+}
+
+.topic-list {
+  display: grid;
+}
+
+.topic-item {
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  background: transparent;
+  color: var(--ink);
+  padding: 0.7rem 0.35rem;
+  display: grid;
+  gap: 0.22rem;
+  cursor: pointer;
+}
+
+.topic-item:hover {
+  background: var(--surface-hover);
+}
+
+.topic-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.topic-item-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topic-item-priv {
+  font-size: 11px;
+  font-weight: 600;
+  color: #ff6b6b;
+  flex: 0 0 auto;
+}
+
+:root[data-theme="light"] .topic-item-priv {
+  color: #b42318;
+}
+
+.topic-item-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.topic-empty {
+  padding: 0.75rem 0;
+  font-size: 13px;
+}
+
+.pane-moved {
+  display: grid;
+  place-items: center;
+}
+
+.pane-moved[hidden] {
+  display: none;
+}
+
+.moved-box {
+  max-width: 420px;
+  display: grid;
+  gap: 0.7rem;
+  text-align: center;
+  justify-items: center;
+}
+
+.moved-box h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+}
+
+.moved-box p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.moved-actions {
+  display: flex;
+  gap: 0.55rem;
+  margin-top: 0.25rem;
+}
+
+.sb-ver-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.sb-ver-btn:hover { color: var(--ink); text-decoration: underline; }
+
+.whatsnew-modal { max-width: 472px; }
+.whatsnew-box { padding: 1.5rem 1.5rem 1.25rem; gap: 1.05rem; }
+.whatsnew-head { display: grid; gap: 0.25rem; }
+.whatsnew-head h2 { font-size: 18px; letter-spacing: -0.01em; }
+.whatsnew-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+.whatsnew-list li {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  gap: 0.85rem;
+  align-items: start;
+  padding: 0.72rem 0;
+  border-top: 1px solid var(--hairline);
+}
+.whatsnew-list li:last-child { border-bottom: 1px solid var(--hairline); }
+.whatsnew-icon {
+  color: var(--ink);
+  opacity: 0.82;
+  display: inline-flex;
+  margin-top: 2px;
+}
+.whatsnew-copy { display: grid; gap: 0.16rem; }
+.whatsnew-copy strong { font-size: 13.5px; font-weight: 600; color: var(--ink); line-height: 1.3; }
+.whatsnew-copy span { font-size: 12.5px; color: var(--muted); line-height: 1.4; }
+.whatsnew-actions {
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.1rem;
+}
+.whatsnew-foot { font-size: 12px; }
 
 @media (prefers-reduced-motion: reduce) {
   .brand-btn, .nav-btn, .btn, .copy-tip, .pin, .dfu-fill {

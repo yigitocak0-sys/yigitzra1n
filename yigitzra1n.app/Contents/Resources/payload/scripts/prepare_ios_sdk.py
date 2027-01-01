@@ -8,7 +8,40 @@ import subprocess
 import sys
 from pathlib import Path
 
-STUB_REV = "v2"
+STUB_REV = "v3"
+
+
+def _patch_nsbundle_header_text(txt: str) -> str:
+    """Strip NS_FORMAT_ARGUMENT(...) from localizedAttributedStringForKey: declarations.
+
+    Older macOS 11 CLT clang rejects format_arg on NSAttributedString * return types with:
+      NSBundle.h:91:143: error: function does not return NSString
+    Removing the annotation inline preserves line numbers and all other declarations.
+    """
+    return re.sub(
+        r"(-\s*\(\s*NSAttributedString\s*\*\s*\)\s*localizedAttributedStringForKey\s*:[^;]*?)\s*\bNS_FORMAT_ARGUMENT\s*\(\s*\d+\s*\)",
+        r"\1",
+        txt,
+        flags=re.DOTALL,
+    )
+
+
+def _link_foundation_headers_patched(src_headers: Path, dst_headers: Path) -> None:
+    ns_bundle = src_headers / "NSBundle.h"
+    if not ns_bundle.is_file():
+        os.symlink(src_headers, dst_headers)
+        return
+    orig_txt = ns_bundle.read_text(encoding="utf-8", errors="ignore")
+    patched_txt = _patch_nsbundle_header_text(orig_txt)
+    if patched_txt == orig_txt:
+        os.symlink(src_headers, dst_headers)
+        return
+    dst_headers.mkdir(parents=True, exist_ok=True)
+    for entry in src_headers.iterdir():
+        if entry.name == "NSBundle.h":
+            (dst_headers / "NSBundle.h").write_text(patched_txt, encoding="utf-8")
+        else:
+            os.symlink(entry, dst_headers / entry.name)
 
 def find_real_iphoneos_sdk(root_dir: Path | None = None) -> str:
     if os.uname().sysname == "Darwin":
@@ -226,7 +259,10 @@ def build_clt_ios_stub_sdk(cache_dir: Path) -> str:
             for sub_name in ("Headers", "Frameworks"):
                 sub_p = (item / sub_name).resolve()
                 if sub_p.exists():
-                    os.symlink(sub_p, dfw / sub_name)
+                    if item.name == "Foundation.framework" and sub_name == "Headers":
+                        _link_foundation_headers_patched(sub_p, dfw / sub_name)
+                    else:
+                        os.symlink(sub_p, dfw / sub_name)
             fw_base = item.name.replace(".framework", "")
             tbd = (item / f"{fw_base}.tbd").resolve()
             if tbd.exists():

@@ -35,7 +35,14 @@ def _run_checked_capture(cmd: list[str], env: dict[str, str] | None = None) -> N
 def find_host_bin(name: str) -> str:
     return a10_host.find_host_bin(name)
 
+def _needs_rebuild(out_path: str, deps: list[str]) -> bool:
+    if not (os.path.isfile(out_path) and os.path.getsize(out_path) > 0):
+        return True
+    mt = os.path.getmtime(out_path)
+    return any(os.path.isfile(d) and os.path.getmtime(d) > mt for d in deps)
+
 def compile_a10_components() -> dict[str, str]:
+    import concurrent.futures as _cf
     out_dir = os.path.join(BUILD_DIR, "compiled")
     _clear_broken_symlink(out_dir)
     os.makedirs(out_dir, exist_ok=True)
@@ -47,44 +54,39 @@ def compile_a10_components() -> dict[str, str]:
     cc = a10_host.apple_clang_cmd(ios_sdk, ios_ver="15.0")
 
     nw = [] if a10_host.IS_LINUX else ["-Wl,-no_warn_inits"]
-    sb_out = os.path.join(out_dir, "libyigitzra1n_sb.dylib")
-    subprocess.check_call([
-        *cc, "-dynamiclib", "-fobjc-arc", "-framework", "Foundation", "-lobjc",
-        *nw, "-install_name", "/usr/lib/libyigitzra1n_sb.dylib",
-        "-o", sb_out, os.path.join(V5_ROOT, "src", "libyigitzra1n_sb.m"),
-    ], env=env)
-    a10_host.sign_macho(sb_out, "com.yigitzra1n.sb")
-
-    tips_out = os.path.join(out_dir, "libygr_tipsmodel.dylib")
-    subprocess.check_call([
-        *cc, "-dynamiclib", "-fobjc-arc", "-framework", "Foundation", "-lobjc",
-        *nw, "-install_name", "/usr/lib/libygr_tipsmodel.dylib",
-        "-o", tips_out, os.path.join(SRC_DYLIBS, "libygr_tipsmodel.m"),
-    ], env=env)
-    a10_host.sign_macho(tips_out, "com.yigitzra1n.libygr_tipsmodel")
-
     sshd_ent = os.path.join(V5_ROOT, "entitlements", "sshd_launcher.entitlements.plist")
     gmr_ent = os.path.join(V5_ROOT, "entitlements", "givemeroot.entitlements.plist")
-
-    daemon_out = os.path.join(out_dir, "ygr_a10_daemon")
-    subprocess.check_call([
-        *cc, "-o", daemon_out, os.path.join(SRC_INST, "ygr_a10_daemon.c"),
-    ], env=env)
-    a10_host.sign_macho(daemon_out, "com.yigitzra1n.daemon", ent_plist=sshd_ent, der=True)
-
-    gmr_out = os.path.join(out_dir, "ios16_sshd_launcher")
-    subprocess.check_call([
-        *cc, "-o", gmr_out, os.path.join(V5_ROOT, "src", "ios16_sshd_launcher.c"),
-    ], env=env)
-    a10_host.sign_macho(gmr_out, "com.yigitzra1n.gmr", ent_plist=sshd_ent, der=True)
-
-    gmr_cli_out = os.path.join(out_dir, "yigitzra1n_givemeroot")
-    subprocess.check_call([
-        *cc, "-o", gmr_cli_out, os.path.join(V5_ROOT, "src", "yigitzra1n_givemeroot.c"),
-    ], env=env)
-    a10_host.sign_macho(gmr_cli_out, "com.yigitzra1n.givemeroot", ent_plist=gmr_ent, der=True)
-
     dyn_extra = ["-Wl,-undefined,dynamic_lookup,-not_for_dyld_shared_cache"] if a10_host.IS_LINUX else ["-Wl,-undefined,dynamic_lookup,-not_for_dyld_shared_cache,-no_warn_inits"]
+
+    sb_out = os.path.join(out_dir, "libyigitzra1n_sb.dylib")
+    tips_out = os.path.join(out_dir, "libygr_tipsmodel.dylib")
+    daemon_out = os.path.join(out_dir, "ygr_a10_daemon")
+    gmr_out = os.path.join(out_dir, "ios16_sshd_launcher")
+    gmr_cli_out = os.path.join(out_dir, "yigitzra1n_givemeroot")
+    motion_ar_out = os.path.join(out_dir, "libygr_motion_ar.dylib")
+    bootlogo_src = os.path.join(TARGET_DIR, "src", "bootlogo", "ygr_a10_bootlogo.c")
+    bootlogo_out = os.path.join(out_dir, "ygr_a10_bootlogo.bin")
+
+    jobs = [
+        (sb_out, [os.path.join(V5_ROOT, "src", "libyigitzra1n_sb.m")],
+         [*cc, "-dynamiclib", "-fobjc-arc", "-framework", "Foundation", "-lobjc", *nw, "-install_name", "/usr/lib/libyigitzra1n_sb.dylib", "-o", sb_out, os.path.join(V5_ROOT, "src", "libyigitzra1n_sb.m")],
+         ("com.yigitzra1n.sb", None, False)),
+        (tips_out, [os.path.join(SRC_DYLIBS, "libygr_tipsmodel.m")],
+         [*cc, "-dynamiclib", "-fobjc-arc", "-framework", "Foundation", "-lobjc", *nw, "-install_name", "/usr/lib/libygr_tipsmodel.dylib", "-o", tips_out, os.path.join(SRC_DYLIBS, "libygr_tipsmodel.m")],
+         ("com.yigitzra1n.libygr_tipsmodel", None, False)),
+        (daemon_out, [os.path.join(SRC_INST, "ygr_a10_daemon.c"), sshd_ent],
+         [*cc, "-o", daemon_out, os.path.join(SRC_INST, "ygr_a10_daemon.c")],
+         ("com.yigitzra1n.daemon", sshd_ent, True)),
+        (gmr_out, [os.path.join(V5_ROOT, "src", "ios16_sshd_launcher.c"), sshd_ent],
+         [*cc, "-o", gmr_out, os.path.join(V5_ROOT, "src", "ios16_sshd_launcher.c")],
+         ("com.yigitzra1n.gmr", sshd_ent, True)),
+        (gmr_cli_out, [os.path.join(V5_ROOT, "src", "yigitzra1n_givemeroot.c"), gmr_ent],
+         [*cc, "-o", gmr_cli_out, os.path.join(V5_ROOT, "src", "yigitzra1n_givemeroot.c")],
+         ("com.yigitzra1n.givemeroot", gmr_ent, True)),
+        (motion_ar_out, [os.path.join(SRC_DYLIBS, "libygr_motion_ar.c")],
+         [*cc, "-dynamiclib", "-install_name", "/var/jb/usr/lib/TweakInject/libygr_motion_ar.dylib", *nw, "-o", motion_ar_out, os.path.join(SRC_DYLIBS, "libygr_motion_ar.c")],
+         ("com.yigitzra1n.libygr_motion_ar", None, False)),
+    ]
     for name, extra in [
         ("libygr_cellular", nw),
         ("libygr_sensors", ["-framework", "CoreFoundation", *dyn_extra]),
@@ -92,28 +94,30 @@ def compile_a10_components() -> dict[str, str]:
         ("libygr_audiofix", dyn_extra),
     ]:
         out_p = os.path.join(out_dir, f"{name}.dylib")
-        subprocess.check_call([
-            *cc, "-dynamiclib", "-install_name", f"/usr/lib/{name}.dylib",
-            *extra, "-o", out_p, os.path.join(SRC_DYLIBS, f"{name}.c"),
-        ], env=env)
-        a10_host.sign_macho(out_p, f"com.yigitzra1n.{name}")
-
-    motion_ar_out = os.path.join(out_dir, "libygr_motion_ar.dylib")
-    subprocess.check_call([
-        *cc, "-dynamiclib", "-install_name", "/var/jb/usr/lib/TweakInject/libygr_motion_ar.dylib",
-        *nw, "-o", motion_ar_out, os.path.join(SRC_DYLIBS, "libygr_motion_ar.c"),
-    ], env=env)
-    a10_host.sign_macho(motion_ar_out, "com.yigitzra1n.libygr_motion_ar")
-
-    bootlogo_src = os.path.join(TARGET_DIR, "src", "bootlogo", "ygr_a10_bootlogo.c")
-    bootlogo_out = os.path.join(out_dir, "ygr_a10_bootlogo.bin")
+        src_p = os.path.join(SRC_DYLIBS, f"{name}.c")
+        jobs.append((
+            out_p, [src_p],
+            [*cc, "-dynamiclib", "-install_name", f"/usr/lib/{name}.dylib", *extra, "-o", out_p, src_p],
+            (f"com.yigitzra1n.{name}", None, False),
+        ))
     if os.path.isfile(bootlogo_src):
-        subprocess.check_call([
-            *a10_host.apple_kext_cmd(),
-            bootlogo_src, "-o", bootlogo_out,
-        ], env=env)
+        jobs.append((bootlogo_out, [bootlogo_src], [*a10_host.apple_kext_cmd(), bootlogo_src, "-o", bootlogo_out], None))
 
-    print(f"[+] Compiled A10 binaries, dylibs & bootlogo into {out_dir}")
+    to_build = [j for j in jobs if _needs_rebuild(j[0], j[1])]
+    def _build_one(job):
+        out_p, _deps, cmd, sign_cfg = job
+        subprocess.check_call(cmd, env=env)
+        if sign_cfg is not None:
+            ident, ent_p, der = sign_cfg
+            a10_host.sign_macho(out_p, ident, ent_plist=ent_p, der=der)
+
+    if to_build:
+        with _cf.ThreadPoolExecutor(max_workers=min(8, max(2, os.cpu_count() or 4))) as ex:
+            for fut in [ex.submit(_build_one, j) for j in to_build]:
+                fut.result()
+        print(f"[+] Compiled {len(to_build)}/{len(jobs)} A10 binaries, dylibs & bootlogo into {out_dir}")
+    else:
+        print(f"[SKIP] All {len(jobs)} A10 compiled binaries up to date in {out_dir}")
     return {"sb_dylib": sb_out, "tips_dylib": tips_out, "daemon": daemon_out, "gmr": gmr_out, "gmr_client": gmr_cli_out, "bootlogo": bootlogo_out, "dir": out_dir}
 
 def sync_preboot_tar(boot_dir: str) -> None:
@@ -222,7 +226,6 @@ def cmd_doctor(board: str = "d111ap") -> int:
         else (
             "irecovery", "iproxy", "idevice_id", "openra1n", "img4", "iBootpatch2",
             "ipsw", "clang", "arm64-apple-darwin-ld", "ldid", "apfs-tool", "dmg",
-            "mkfs.hfsplus", "fsck.hfsplus",
         )
     )
     deps_dir_doc = os.environ.get("YIGITZRA1N_A10_DEPS") or os.path.join(BUILD_DIR, "deps")
@@ -344,12 +347,79 @@ def detect_connected_ecid(board: str = "d111ap") -> str:
                 pass
     return ""
 
+def detect_connected_device() -> dict[str, str]:
+    cpid_bdid_map = {
+        ("0x8010", "0x0e"): ("d111ap", "iPhone 7 Plus Intel", "d111_ios18"),
+        ("0x8010", "0x0c"): ("d101ap", "iPhone 7 Intel", "d101_ios18"),
+        ("0x8010", "0x0a"): ("d11ap", "iPhone 7 Plus Qualcomm", "d11_ios18"),
+        ("0x8010", "0x08"): ("d10ap", "iPhone 7 Qualcomm", "d10_ios18"),
+        ("0x8000", "0x04"): ("n71ap", "iPhone 6s (Samsung)", "n71_ios16"),
+        ("0x8003", "0x04"): ("n71map", "iPhone 6s (TSMC)", "n71_ios16"),
+        ("0x8000", "0x06"): ("n66ap", "iPhone 6s Plus (Samsung)", "n66_ios16"),
+        ("0x8003", "0x06"): ("n66map", "iPhone 6s Plus (TSMC)", "n66_ios16"),
+    }
+    prod_map = {
+        "iPhone9,4": ("d111ap", "iPhone 7 Plus Intel", "d111_ios18"),
+        "iPhone9,3": ("d101ap", "iPhone 7 Intel", "d101_ios18"),
+        "iPhone9,2": ("d11ap", "iPhone 7 Plus Qualcomm", "d11_ios18"),
+        "iPhone9,1": ("d10ap", "iPhone 7 Qualcomm", "d10_ios18"),
+        "iPhone8,1": ("n71ap", "iPhone 6s", "n71_ios16"),
+        "iPhone8,2": ("n66ap", "iPhone 6s Plus", "n66_ios16"),
+    }
+    irec = find_host_bin("irecovery")
+    if irec:
+        try:
+            r = subprocess.run([irec, "-q"], capture_output=True, text=True, timeout=2.0)
+            kv = {}
+            for ln in (r.stdout + "\n" + r.stderr).splitlines():
+                if ":" in ln:
+                    k, v = ln.split(":", 1)
+                    kv[k.strip().upper()] = v.strip()
+            cpid = kv.get("CPID", "").lower()
+            bdid = kv.get("BDID", "").lower()
+            if cpid or bdid:
+                b, desc, tgt = cpid_bdid_map.get((cpid, bdid), ("", f"CPID {cpid or '?'} / BDID {bdid or '?'}", ""))
+                return {"cpid": cpid, "bdid": bdid, "board": b, "desc": desc, "target": tgt, "ecid": normalize_ecid(kv["ECID"]) if kv.get("ECID") else ""}
+        except Exception:
+            pass
+    idev = find_host_bin("ideviceinfo")
+    if idev:
+        for extra in (["-s"], []):
+            try:
+                r = subprocess.run([idev, *extra], capture_output=True, text=True, timeout=2.5)
+                if r.returncode == 0 and r.stdout.strip():
+                    kv = {}
+                    for ln in r.stdout.splitlines():
+                        if ":" in ln:
+                            k, v = ln.split(":", 1)
+                            kv[k.strip()] = v.strip()
+                    prod = kv.get("ProductType", "")
+                    hw = kv.get("HardwareModel", "").lower()
+                    ecid_v = kv.get("UniqueChipID", "")
+                    if prod or hw:
+                        b, desc, tgt = prod_map.get(prod, (hw, prod or hw, ""))
+                        ecid_n = normalize_ecid(ecid_v, dec=(not ecid_v.lower().startswith("0x") and ecid_v.isdigit())) if ecid_v else ""
+                        return {"cpid": "", "bdid": "", "board": b, "desc": desc, "target": tgt, "ecid": ecid_n}
+            except Exception:
+                pass
+    return {}
+
 def resolve_ecid(explicit_ecid: str | None, required: bool = True, board: str = "d111ap") -> str:
     if explicit_ecid:
         return normalize_ecid(explicit_ecid)
     live = detect_connected_ecid(board)
     if live:
         return live
+    if required:
+        other = detect_connected_device()
+        if other and (other.get("board", "").lower() != board.lower()):
+            det_lbl = other.get("desc") or other.get("board") or "unknown device"
+            det_tgt = other.get("target")
+            hint = f" Re-run with --target {det_tgt}." if det_tgt else ""
+            raise SystemExit(
+                f"[!] Connected device is {det_lbl} (board={other.get('board') or '?'}), "
+                f"but selected target is {board}.{hint}"
+            )
     boot_root = os.path.join(BUILD_DIR, "boot")
     if os.path.isdir(boot_root):
         cands = []
@@ -357,10 +427,9 @@ def resolve_ecid(explicit_ecid: str | None, required: bool = True, board: str = 
             p = os.path.join(boot_root, name)
             if os.path.isdir(p) and not name.startswith((".", "_")):
                 bf = os.path.join(p, ".board")
-                if os.path.isfile(bf):
-                    if open(bf, "r", encoding="utf-8", errors="ignore").read().strip().lower() != board:
-                        continue
-                elif board != "d111ap":
+                if not os.path.isfile(bf):
+                    continue
+                if open(bf, "r", encoding="utf-8", errors="ignore").read().strip().lower() != board:
                     continue
                 try:
                     cands.append((os.path.getmtime(p), normalize_ecid(name)))
@@ -679,7 +748,9 @@ def ensure_a10_boot_tools(deps_dir: str, boot_only: bool = False) -> None:
     elif not has_linux_turdusra1n:
         downloads.append(("palera1n", palera1n_url, True, False))
 
-    for rel, url, is_exec, optional_offline in downloads:
+    import concurrent.futures as _cf
+    def _fetch_one_tool(item):
+        rel, url, is_exec, optional_offline = item
         dst = os.path.join(tools, rel)
         if not (os.path.isfile(dst) and os.path.getsize(dst) > 0):
             cached = _find_cached_boot_tool(rel, tools)
@@ -689,14 +760,18 @@ def ensure_a10_boot_tools(deps_dir: str, boot_only: bool = False) -> None:
                 if is_exec:
                     os.chmod(dst, 0o755)
                 print(f"  [+] Reused cached {os.path.basename(dst)} from {os.path.dirname(cached)}", flush=True)
-                continue
+                return
         try:
             _curl_download(url, dst, executable=is_exec)
         except (SystemExit, Exception) as exc:
             if optional_offline:
                 print(f"  [!] Skipping optional {os.path.basename(dst)} download (turdusra1n backend available): {exc}", flush=True)
-                continue
+                return
             raise
+
+    with _cf.ThreadPoolExecutor(max_workers=4) as _ex:
+        for _f in [_ex.submit(_fetch_one_tool, it) for it in downloads]:
+            _f.result()
     if not boot_only:
         ensure_ipsw_cli(bin_dir)
 
@@ -1018,11 +1093,39 @@ def ensure_a10_boot_bundle(deps_dir: str, boot_dir: str, ecid: str, board: str =
     missing_built = [p for p in req_built if not os.path.isfile(p) or os.path.getsize(p) == 0]
     if missing_built:
         tgt_id = bm["target_id"]
-        raise SystemExit(
-            "[!] Missing prepared A10 build artifact(s):\n  "
-            + "\n  ".join(missing_built)
-            + f"\n    Run 'yigitzra1n prepare --target {tgt_id}' first in: {V5_ROOT}"
+        other_targets: list[str] = []
+        for other_b, other_llb, other_dt, other_tgt in (
+            ("d111ap", "llb_d11.bin", "DeviceTree_d111ap_18.bin", "d111_ios18"),
+            ("d11ap", "llb_d11.bin", "DeviceTree_d11ap_18.bin", "d11_ios18"),
+            ("d101ap", "llb_d10.bin", "DeviceTree_d101ap_18.bin", "d101_ios18"),
+            ("d10ap", "llb_d10.bin", "DeviceTree_d10ap_18.bin", "d10_ios18"),
+        ):
+            if other_b == board.lower():
+                continue
+            if os.path.isfile(os.path.join(built, other_llb)) and os.path.isfile(os.path.join(built, other_dt)):
+                other_targets.append(other_tgt)
+        hint_lines = [
+            "[!] Missing prepared A10 build artifact(s):",
+            *("  " + p for p in missing_built),
+        ]
+        if other_targets:
+            hint_lines.append(
+                f"    Prepared artifacts found for: {', '.join(other_targets)} (not {tgt_id})."
+            )
+        has_raw_for_board = (
+            os.path.isfile(os.path.join(raw, bm["llb_in"]))
+            and os.path.isfile(os.path.join(raw, bm["dt_in"]))
+            and os.path.isfile(os.path.join(img18, "root.dmg"))
         )
+        if has_raw_for_board:
+            hint_lines.append(
+                f"    Raw deps are already cached — run 'yigitzra1n prepare --target {tgt_id}' for a quick board build in: {V5_ROOT}"
+            )
+        else:
+            hint_lines.append(
+                f"    Run 'yigitzra1n prepare --target {tgt_id}' first in: {V5_ROOT}"
+            )
+        raise SystemExit("\n".join(hint_lines))
 
     if not force_rebuild:
         ok, reason = _verify_boot_bundle(boot_dir, built, bm, img4, img4_env)
@@ -1482,10 +1585,17 @@ def _run_a10_boot_with_stale_recovery(cmd: list[str], env: dict[str, str], deps_
     raise subprocess.CalledProcessError(rc, cmd)
 
 
-def cmd_boot(ecid: str, boot_args: str | None, board: str = "d111ap") -> int:
+def cmd_boot(ecid: str, boot_args: str | None, board: str = "d111ap", force: bool = False) -> int:
     bm = board_meta(board)
     print_banner(f"Tethered Boot — {bm['name']} (iOS 18.7.12)")
     deps_dir, boot_dir = ensure_v5_a10_workspace(ecid)
+    done_mark = os.path.join(boot_dir, ".install_done")
+    if not force and not os.path.isfile(done_mark):
+        tgt_hint = bm.get("target_id", "d111_ios18")
+        raise SystemExit(
+            f"[!] {bm['name']} ({ecid}) has not completed installation yet (missing {done_mark}). "
+            f"Run './yigitzra1n.sh install --target {tgt_hint}' first, or pass --force if it was already installed on v6.2.2 or earlier."
+        )
     ensure_a10_boot_tools(deps_dir, boot_only=True)
     raw = os.path.join(deps_dir, "raw")
     built = os.path.join(deps_dir, "built")
@@ -1528,7 +1638,7 @@ def main() -> int:
         return cmd_prepare(ecid, force_overlay=args.force, board=args.board)
     if args.cmd == "install":
         return cmd_install(ecid, stage=args.stage, board=args.board)
-    return cmd_boot(ecid, args.boot_args, board=args.board)
+    return cmd_boot(ecid, args.boot_args, board=args.board, force=args.force)
 
 if __name__ == "__main__":
     try:

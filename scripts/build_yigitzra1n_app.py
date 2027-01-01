@@ -141,6 +141,10 @@ def write_info_plist(app_dir: Path, version: str) -> None:
         "Yigitzra1nBuildEpoch": int(time.time()),
         "LSRequiresIPhoneOS": True,
         "MinimumOSVersion": "16.0",
+        "DTPlatformName": "iphoneos",
+        "DTPlatformVersion": "26.0",
+        "DTSDKName": "iphoneos26.0",
+        "DTSDKBuild": "23H250",
         "UIDeviceFamily": [1, 2],
         "UIRequiredDeviceCapabilities": ["arm64"],
         "UIUserInterfaceStyle": "Dark",
@@ -163,6 +167,7 @@ def write_info_plist(app_dir: Path, version: str) -> None:
         },
         "UIFileSharingEnabled": True,
         "LSSupportsOpeningDocumentsInPlace": True,
+        "LSApplicationQueriesSchemes": ["sileo"],
         "NSAppTransportSecurity": {
             "NSAllowsArbitraryLoads": False,
         },
@@ -208,6 +213,7 @@ def main() -> None:
                 str(clang),
                 "-isysroot", str(sdk),
                 "-target", "arm64-apple-ios16.0",
+                "-std=gnu23",
                 "-fobjc-arc",
                 "-O2",
                 "-Wall",
@@ -246,6 +252,16 @@ def main() -> None:
             check=True,
             env=build_env,
         )
+        # Stamp LC_BUILD_VERSION sdk=26.0 so iOS 26 UIKit enables native Liquid Glass TabView/UINavigationBar.
+        vtool = Path(clang).parent / "vtool"
+        if not vtool.is_file():
+            vtool = Path("/usr/bin/vtool")
+        if vtool.is_file():
+            subprocess.run(
+                [str(vtool), "-set-build-version", "ios", "16.0", "26.0", "-replace", "-output", str(app_bin), str(app_bin)],
+                check=True,
+                env=build_env,
+            )
         os.chmod(app_bin, 0o755)
 
         print("[4/5] Building libyigitzra1n_sb.dylib (/usr/lib/libyigitzra1n_sb.dylib)...")
@@ -277,6 +293,19 @@ def main() -> None:
         embedded_sb = stage_app / "libyigitzra1n_sb.dylib"
         shutil.copy2(sb_stage, embedded_sb)
         os.chmod(embedded_sb, 0o755)
+
+        cc_stage = stage_app / "libygr_ccfix.dylib"
+        subprocess.run([
+            str(clang), "-isysroot", str(sdk), "-target", "arm64-apple-ios16.0",
+            "-dynamiclib", "-O2", "-Wall", "-Wextra", "-Werror",
+            "-install_name", "/usr/lib/libygr_ccfix.dylib", "-framework", "CoreGraphics", "-lobjc",
+            str(root / "targets/d111_ios26/src/dylibs/libygr_ccfix_26.c"), "-o", str(cc_stage),
+        ], check=True, env=build_env)
+        subprocess.run(["codesign", "-f", "-s", "-", "--pagesize", "4096", str(cc_stage)], check=True)
+        for compiled in (root / "build/d111_ios26/compiled", root / "targets/d111_ios26/compiled"):
+            compiled.mkdir(parents=True, exist_ok=True)
+            for dylib in (cc_stage, embedded_sb):
+                shutil.copy2(dylib, compiled / dylib.name)
 
         subprocess.run(["xattr", "-cr", str(stage_app)], check=False)
         subprocess.run(

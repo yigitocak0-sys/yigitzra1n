@@ -5,69 +5,44 @@ import UIKit
 struct Yigitzra1nApp: App {
     @StateObject private var state = AppState()
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("yg_theme_mode") private var themeRaw: String = YGThemeMode.system.rawValue
     @State private var selectedTab: Int = 0
 
-    init() {
-        let bgColor = UIColor(red: 0.03, green: 0.03, blue: 0.038, alpha: 1.0)
-        let tabAppearance = UITabBarAppearance()
-        tabAppearance.configureWithOpaqueBackground()
-        tabAppearance.backgroundColor = bgColor
-        tabAppearance.shadowColor = UIColor.white.withAlphaComponent(0.08)
-        UITabBar.appearance().standardAppearance = tabAppearance
-        UITabBar.appearance().scrollEdgeAppearance = tabAppearance
-
-        let navAppearance = UINavigationBarAppearance()
-        navAppearance.configureWithOpaqueBackground()
-        navAppearance.backgroundColor = bgColor
-        navAppearance.shadowColor = .clear
-        navAppearance.titleTextAttributes = [.foregroundColor: UIColor.white]
-        navAppearance.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
-        UINavigationBar.appearance().standardAppearance = navAppearance
-        UINavigationBar.appearance().scrollEdgeAppearance = navAppearance
+    private var activeThemeMode: YGThemeMode {
+        YGThemeMode(rawValue: themeRaw) ?? .system
     }
 
     var body: some Scene {
         WindowGroup {
-            VStack(spacing: 0) {
-                topActionBanner
+            TabView(selection: $selectedTab) {
+                tabContent(HomeView())
+                    .tabItem {
+                        Label(YGText.t("Ana Sayfa", "Home"), systemImage: "house")
+                    }
+                    .tag(0)
 
-                TabView(selection: $selectedTab) {
-                    FeaturesView()
-                        .tabItem {
-                            Label("Features", systemImage: "slider.horizontal.3")
-                        }
-                        .tag(0)
+                tabContent(DeviceView())
+                    .tabItem {
+                        Label(YGText.t("Cihaz", "Device"), systemImage: "iphone")
+                    }
+                    .tag(1)
 
-                    WallpapersView()
-                        .tabItem {
-                            Label("Wallpapers", systemImage: "photo.stack")
-                        }
-                        .tag(1)
+                tabContent(UpdatesView())
+                    .tabItem {
+                        Label(YGText.t("Güncellemeler", "Updates"), systemImage: "arrow.down.circle")
+                    }
+                    .badge(state.pendingOtaPatches.count)
+                    .tag(2)
 
-                    DeviceView()
-                        .tabItem {
-                            Label("Device", systemImage: "cpu")
-                        }
-                        .tag(2)
-
-                    UpdatesView()
-                        .tabItem {
-                            Label("Updates", systemImage: "arrow.down.circle")
-                        }
-                        .badge(state.pendingOtaPatches.count)
-                        .tag(3)
-
-                    MessagesView()
-                        .tabItem {
-                            Label("Messages", systemImage: "bubble.left.and.bubble.right")
-                        }
-                        .badge(state.unreadMessagesCount)
-                        .tag(4)
-                }
+                tabContent(MessagesView())
+                    .tabItem {
+                        Label(YGText.t("Mesajlar", "Messages"), systemImage: "bubble.left.and.bubble.right")
+                    }
+                    .badge(state.unreadMessagesCount)
+                    .tag(3)
             }
-            .background(YGTheme.bg)
-            .tint(YGTheme.primary)
-            .preferredColorScheme(.dark)
+            .tint(YGTheme.accent)
+            .preferredColorScheme(activeThemeMode.colorScheme)
             .environmentObject(state)
             .onAppear {
                 state.refreshStatus(force: true)
@@ -77,21 +52,21 @@ struct Yigitzra1nApp: App {
                 }
             }
             .onChange(of: selectedTab) { tab in
-                state.isOnMessagesTab = (tab == 4)
-                if tab == 4 {
+                state.isOnMessagesTab = (tab == 3)
+                if tab == 3 {
                     state.latestUnreadReply = nil
                 }
             }
             .onChange(of: state.shouldOpenMessagesTab) { shouldOpen in
                 if shouldOpen {
-                    selectedTab = 4
+                    selectedTab = 3
                     state.shouldOpenMessagesTab = false
                 }
             }
             .onChange(of: state.status?.deviceClientId) { cid in
                 if let cid = cid, !cid.isEmpty {
                     state.checkBroadcastNotifications()
-                    if selectedTab != 4 {
+                    if selectedTab != 3 {
                         state.checkUnreadMessages()
                     }
                 }
@@ -101,7 +76,7 @@ struct Yigitzra1nApp: App {
                     state.refreshStatus(force: false)
                     state.checkForAutoUpdate(force: false)
                     state.checkBroadcastNotifications()
-                    if selectedTab != 4 {
+                    if selectedTab != 3 {
                         state.checkUnreadMessages()
                     }
                 }
@@ -113,22 +88,34 @@ struct Yigitzra1nApp: App {
                     await MainActor.run {
                         if scenePhase == .active {
                             state.checkBroadcastNotifications()
-                            if selectedTab != 4 {
+                            if selectedTab != 3 {
                                 state.checkUnreadMessages()
                             }
                         }
                     }
                 }
             }
-            .alert("Update Installed", isPresented: $state.showRestartAlert) {
-                Button("Restart Now") {
+            .alert(YGText.t("Güncelleme Kuruldu", "Update Installed"), isPresented: $state.showRestartAlert) {
+                Button(YGText.t("Şimdi Yeniden Başlat", "Restart Now")) {
                     YGHaptics.impact(.medium)
                     state.restartAppNow()
                 }
-                Button("Later", role: .cancel) {}
+                Button(YGText.t("Sonra", "Later"), role: .cancel) {}
             } message: {
-                Text("yigitzra1n \(state.pendingRestartVersion ?? "") has been installed. Restart the app now to apply the update?")
+                Text(YGText.t(
+                    "yigitzra1n \(state.pendingRestartVersion ?? "") sürümünü kurdum. Uygulamayı şimdi yeniden başlatayım mı?",
+                    "I installed yigitzra1n \(state.pendingRestartVersion ?? ""). Restart the app now?"
+                ))
             }
+        }
+    }
+
+    @ViewBuilder
+    private func tabContent<Content: View>(_ content: Content) -> some View {
+        VStack(spacing: 0) {
+            topActionBanner
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -136,26 +123,26 @@ struct Yigitzra1nApp: App {
     private var topActionBanner: some View {
         if let note = state.activeBroadcastNotification {
             noticeBanner(note)
-        } else if let reply = state.latestUnreadReply, selectedTab != 4 {
+        } else if let reply = state.latestUnreadReply, selectedTab != 3 {
             bannerStrip(
                 icon: "bubble.left.and.bubble.right.fill",
                 tint: YGTheme.accent,
-                title: "New message from Yigit",
+                title: YGText.t("Yiğit'ten yeni mesaj", "New message from Yigit"),
                 subtitle: reply.text.trimmingCharacters(in: .whitespacesAndNewlines),
-                buttonTitle: "Open",
+                buttonTitle: YGText.t("Aç", "Open"),
                 isBusy: false
             ) {
                 YGHaptics.impact(.light)
                 state.latestUnreadReply = nil
-                selectedTab = 4
+                selectedTab = 3
             }
         } else if let pending = state.pendingRestartVersion {
             bannerStrip(
                 icon: "arrow.triangle.2.circlepath.circle.fill",
                 tint: YGTheme.accent,
-                title: "App update ready (\(pending))",
-                subtitle: "Restart yigitzra1n before applying OTA patches.",
-                buttonTitle: "Restart",
+                title: YGText.t("Güncelleme hazır (\(pending))", "Update ready (\(pending))"),
+                subtitle: YGText.t("Yamaları uygulamadan önce uygulamayı yeniden başlat.", "Restart the app before applying patches."),
+                buttonTitle: YGText.t("Başlat", "Restart"),
                 isBusy: false
             ) {
                 YGHaptics.impact(.medium)
@@ -165,8 +152,8 @@ struct Yigitzra1nApp: App {
             bannerStrip(
                 icon: "checkmark.circle.fill",
                 tint: YGTheme.accent,
-                title: "Patches applied",
-                subtitle: "Respring to finish applying system changes.",
+                title: YGText.t("Yamalar uygulandı", "Patches applied"),
+                subtitle: YGText.t("Sistem değişiklikleri için respring yap.", "Respring to apply system changes."),
                 buttonTitle: "Respring",
                 isBusy: false
             ) {
@@ -178,9 +165,11 @@ struct Yigitzra1nApp: App {
             bannerStrip(
                 icon: "arrow.down.circle.fill",
                 tint: YGTheme.accent,
-                title: "\(state.pendingOtaPatches.count) patch update(s) ready",
-                subtitle: state.isApplyingOta ? (state.otaStatusText ?? "Applying patches...") : "Install all latest system patches on-device.",
-                buttonTitle: "Install",
+                title: YGText.t("\(state.pendingOtaPatches.count) yama hazır", "\(state.pendingOtaPatches.count) patch update(s) ready"),
+                subtitle: state.isApplyingOta
+                    ? (state.otaStatusText ?? YGText.t("Yamalar uygulanıyor...", "Applying patches..."))
+                    : YGText.t("Son sistem yamalarını cihazda kur.", "Install the latest system patches on-device."),
+                buttonTitle: YGText.t("Kur", "Install"),
                 isBusy: state.isApplyingOta
             ) {
                 YGHaptics.impact(.medium)
@@ -192,38 +181,34 @@ struct Yigitzra1nApp: App {
     private func noticeBanner(_ note: BroadcastNotification) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "info.circle.fill")
-                .font(.subheadline.weight(.semibold))
-                .foregroundColor(YGTheme.blue)
+                .foregroundColor(.blue)
                 .padding(.top, 2)
             VStack(alignment: .leading, spacing: 2) {
                 if !note.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text(note.title)
                         .font(.caption.weight(.semibold))
-                        .foregroundColor(YGTheme.primary)
                 }
                 Text(note.body)
                     .font(.caption)
-                    .foregroundColor(YGTheme.secondary)
+                    .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 6)
             Button {
-                YGHaptics.impact(.light)
                 state.dismissBroadcastNotification(note)
             } label: {
                 Image(systemName: "xmark")
                     .font(.caption.weight(.bold))
-                    .foregroundColor(YGTheme.secondary)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
+                    .foregroundColor(.secondary)
+                    .frame(width: 32, height: 32)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Dismiss notice")
+            .accessibilityLabel(YGText.t("Duyuruyu kapat", "Dismiss notice"))
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(YGTheme.cardElevated)
-        .overlay(Rectangle().frame(height: 0.5).foregroundColor(YGTheme.border), alignment: .bottom)
+        .padding(.vertical, 8)
+        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .overlay(Divider(), alignment: .bottom)
     }
 
     private func bannerStrip(
@@ -237,34 +222,28 @@ struct Yigitzra1nApp: App {
     ) -> some View {
         HStack(spacing: 10) {
             Image(systemName: icon)
-                .font(.title3)
                 .foregroundColor(tint)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.caption.weight(.semibold))
-                    .foregroundColor(YGTheme.primary)
                 Text(subtitle)
                     .font(.caption2)
-                    .foregroundColor(YGTheme.secondary)
+                    .foregroundColor(.secondary)
                     .lineLimit(2)
             }
             Spacer(minLength: 6)
             if isBusy {
                 ProgressView()
-                    .tint(YGTheme.primary)
             } else {
                 Button(buttonTitle, action: action)
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(.black)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(YGTheme.primary)
-                    .cornerRadius(8)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .tint(YGTheme.accent)
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(YGTheme.cardElevated)
-        .overlay(Rectangle().frame(height: 0.5).foregroundColor(YGTheme.border), alignment: .bottom)
+        .padding(.vertical, 8)
+        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .overlay(Divider(), alignment: .bottom)
     }
 }

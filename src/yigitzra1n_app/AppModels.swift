@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-let YIGITZRA1N_APP_VERSION: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "5.0.0"
+let YIGITZRA1N_APP_VERSION: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "7.0.0"
 let YIGITZRA1N_BUILD_EPOCH: Double = (Bundle.main.object(forInfoDictionaryKey: "Yigitzra1nBuildEpoch") as? NSNumber)?.doubleValue ?? 0
 
 enum DevicePlatform {
@@ -16,6 +16,7 @@ enum DevicePlatform {
     static let machine: String = sysctlString("hw.machine")
     static let board: String = sysctlString("hw.model")
     static let iosMajor: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+    static let isIos26: Bool = iosMajor >= 26
 
     static let isA10Ios18: Bool = {
         let b = board.lowercased()
@@ -175,6 +176,14 @@ struct PosterBoardStatus: Codable, Equatable {
     var galleryCacheFiles: Int = 0
     var installedDescriptors: [InstalledDescriptor] = []
 
+    var storeVersionLabel: String {
+        let last = (path as NSString).lastPathComponent
+        if !last.isEmpty, Int(last) != nil {
+            return "v\(last)"
+        }
+        return DevicePlatform.isIos26 ? "iOS 26" : "Legacy"
+    }
+
     enum CodingKeys: String, CodingKey {
         case found
         case path
@@ -193,6 +202,9 @@ struct HardwareTelemetry: Codable, Equatable {
     var siriMicActive: Bool?
     var jetsamTuned: Bool?
     var ellekitLoaded: Bool?
+    var audiofixActive: Bool?
+    var sbTweakActive: Bool?
+    var motionArActive: Bool?
     var cycleCount: Int?
     var designCapacity: Int?
     var nominalCapacity: Int?
@@ -215,6 +227,9 @@ struct HardwareTelemetry: Codable, Equatable {
         case siriMicActive = "siri_mic_active"
         case jetsamTuned = "jetsam_tuned"
         case ellekitLoaded = "ellekit_loaded"
+        case audiofixActive = "audiofix_active"
+        case sbTweakActive = "sb_tweak_active"
+        case motionArActive = "motion_ar_active"
         case cycleCount = "cycle_count"
         case designCapacity = "design_capacity"
         case nominalCapacity = "nominal_capacity"
@@ -231,11 +246,13 @@ struct SSHSecurityStatus: Codable, Equatable {
     var wifiEnabled: Bool
     var defaultRootPassword: Bool
     var isKeyOnly: Bool
+    var port: Int?
 
-    init(wifiEnabled: Bool, defaultRootPassword: Bool, isKeyOnly: Bool) {
+    init(wifiEnabled: Bool, defaultRootPassword: Bool, isKeyOnly: Bool, port: Int? = nil) {
         self.wifiEnabled = wifiEnabled
         self.defaultRootPassword = defaultRootPassword
         self.isKeyOnly = isKeyOnly
+        self.port = port
     }
 
     private static func flexBool(_ c: KeyedDecodingContainer<CodingKeys>, _ k: CodingKeys, default def: Bool) -> Bool {
@@ -249,16 +266,25 @@ struct SSHSecurityStatus: Codable, Equatable {
         wifiEnabled = Self.flexBool(c, .wifiEnabled, default: false)
         defaultRootPassword = Self.flexBool(c, .defaultRootPassword, default: false)
         isKeyOnly = Self.flexBool(c, .isKeyOnly, default: false)
+        port = try? c.decode(Int.self, forKey: .port)
     }
 
     enum CodingKeys: String, CodingKey {
         case wifiEnabled = "wifi_enabled"
         case defaultRootPassword = "default_root_password"
         case isKeyOnly = "is_key_only"
+        case port
     }
 }
 
+enum A10Profile: String, Codable {
+    case stock, balanced, ultra
+}
+
 struct DeviceStatus: Codable {
+    var a10Supported: Bool
+    var a10Profile: A10Profile
+    var a10ReducedBlur: Bool
     var ok: Bool
     var rootOk: Bool
     var board: String
@@ -274,6 +300,9 @@ struct DeviceStatus: Codable {
     var telemetry: HardwareTelemetry?
     var hasSim: Bool?
     var jbRemoved: Bool?
+    var jbPresent: Bool?
+    var binpackPresent: Bool?
+    var sileoPresent: Bool?
     var jbStashReady: Bool?
     var ssh: SSHSecurityStatus?
 
@@ -294,9 +323,21 @@ struct DeviceStatus: Codable {
         return "iPhone 6s"
     }
 
+    var isIos26: Bool {
+        iosVersion.hasPrefix("26.") || DevicePlatform.isIos26
+    }
+
+    var iosMajorLabel: String {
+        if isIos26 { return "iOS 26" }
+        if iosVersion.hasPrefix("18.") { return "iOS 18" }
+        let parts = iosVersion.split(separator: ".")
+        if let maj = parts.first { return "iOS \(maj)" }
+        return "iOS \(DevicePlatform.iosMajor)"
+    }
+
     var isA10Ios18: Bool {
         let b = board.lowercased()
-        return iosVersion.hasPrefix("18.") || b.hasPrefix("d11") || b.hasPrefix("d10")
+        return isIos26 || iosVersion.hasPrefix("18.") || b.hasPrefix("d11") || b.hasPrefix("d10")
     }
 
     private static func flexOptBool(_ c: KeyedDecodingContainer<CodingKeys>, _ k: CodingKeys) -> Bool? {
@@ -316,12 +357,18 @@ struct DeviceStatus: Codable {
         pmuActive = (try? c.decode(Bool.self, forKey: .pmuActive)) ?? false
         hasGestaltBackup = (try? c.decode(Bool.self, forKey: .hasGestaltBackup)) ?? false
         deviceClientId = (try? c.decode(String.self, forKey: .deviceClientId)) ?? ""
+        a10Supported = Self.flexOptBool(c, .a10Supported) ?? false
+        a10Profile = (try? c.decode(A10Profile.self, forKey: .a10Profile)) ?? .stock
+        a10ReducedBlur = a10Profile != .stock && (Self.flexOptBool(c, .a10ReducedBlur) ?? false)
         tweaks = (try? c.decode(TweaksConfig.self, forKey: .tweaks)) ?? TweaksConfig()
         posterboard = (try? c.decode(PosterBoardStatus.self, forKey: .posterboard)) ?? PosterBoardStatus(collectionsCount: 0, photosCount: 0, mercuryCount: 0, installedDescriptors: [])
         installedPatches = try? c.decode([String: String].self, forKey: .installedPatches)
         telemetry = try? c.decode(HardwareTelemetry.self, forKey: .telemetry)
         hasSim = Self.flexOptBool(c, .hasSim)
         jbRemoved = Self.flexOptBool(c, .jbRemoved)
+        jbPresent = Self.flexOptBool(c, .jbPresent)
+        binpackPresent = Self.flexOptBool(c, .binpackPresent)
+        sileoPresent = Self.flexOptBool(c, .sileoPresent)
         jbStashReady = Self.flexOptBool(c, .jbStashReady)
         ssh = try? c.decode(SSHSecurityStatus.self, forKey: .ssh)
     }
@@ -336,12 +383,18 @@ struct DeviceStatus: Codable {
         case pmuActive = "pmu_active"
         case hasGestaltBackup = "has_gestalt_backup"
         case deviceClientId = "device_client_id"
+        case a10Supported = "a10_supported"
+        case a10Profile = "a10_profile"
+        case a10ReducedBlur = "a10_reduced_blur"
         case tweaks
         case posterboard
         case installedPatches = "installed_patches"
         case telemetry
         case hasSim = "has_sim"
         case jbRemoved = "jb_removed"
+        case jbPresent = "jb_present"
+        case binpackPresent = "binpack_present"
+        case sileoPresent = "sileo_present"
         case jbStashReady = "jb_stash_ready"
         case ssh
     }

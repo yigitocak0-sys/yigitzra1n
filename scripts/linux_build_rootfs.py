@@ -948,13 +948,14 @@ def main() -> int:
     if (stage_r16 / "usr/lib/libyigitzra1n_sb.dylib").is_file():
         patch_targets.append(("System/Library/CoreServices/SpringBoard.app/SpringBoard", "SpringBoard.orig", "/usr/lib/libyigitzra1n_sb.dylib", "com.apple.springboard", True))
 
-    for target_rel, bkp, dylib, bid, weak in patch_targets:
+    def _patch_one_target(item: tuple[str, str, str, str, bool]) -> None:
+        target_rel, bkp, dylib, bid, weak = item
         req_ent = bid == "com.apple.coretelephony"
         tpath = stage_r16 / target_rel
         if not tpath.is_file():
             if req_ent:
                 raise RuntimeError(f"Required binary missing from staged RootFS: {tpath}")
-            continue
+            return
         orig_bkp = stage_r16 / "usr/local/share/backups" / bkp
         shutil.copy2(tpath, orig_bkp)
         ent_bytes = extract_entitlements_ldid(ldid_bin, tpath)
@@ -984,6 +985,24 @@ def main() -> int:
         subprocess.run(ver_cmd, check=True)
         shutil.move(str(pat_p), str(tpath))
         os.chmod(tpath, 0o755)
+
+    import concurrent.futures as _cf
+    max_w = min(8, max(2, os.cpu_count() or 4))
+    # Avoid duplicate backup name collision between staged_system_apps/MobileNotes and Applications/MobileNotes
+    seen_bkps: set[str] = set()
+    par_batch: list[tuple[str, str, str, str, bool]] = []
+    seq_batch: list[tuple[str, str, str, str, bool]] = []
+    for item in patch_targets:
+        if item[1] in seen_bkps:
+            seq_batch.append(item)
+        else:
+            seen_bkps.add(item[1])
+            par_batch.append(item)
+    with _cf.ThreadPoolExecutor(max_workers=max_w) as _ex:
+        for _f in [_ex.submit(_patch_one_target, it) for it in par_batch]:
+            _f.result()
+    for item in seq_batch:
+        _patch_one_target(item)
 
     patch_manifest_out = stage_r16 / "usr/local/share/yigitzra1n/patches.json"
     patch_manifest_out.parent.mkdir(parents=True, exist_ok=True)
@@ -1092,7 +1111,8 @@ def main() -> int:
                 has_sileo = True
                 sileo_dst = stage_r16 / "Applications/Sileo.app"
                 shutil.rmtree(sileo_dst, ignore_errors=True)
-                shutil.copytree(sileo_src, sileo_dst, symlinks=True)
+                sileo_dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(sileo_src), str(sileo_dst))
                 os.chmod(sileo_dst, 0o755)
                 if (sileo_dst / "Sileo").is_file():
                     os.chmod(sileo_dst / "Sileo", 0o755)
@@ -1100,13 +1120,13 @@ def main() -> int:
                 if gmr.is_file():
                     shutil.copy2(gmr, sileo_dst / "giveMeRoot")
                     os.chmod(sileo_dst / "giveMeRoot", 0o4755)
-                shutil.rmtree(sileo_src)
                 sileo_src.symlink_to("/Applications/Sileo.app")
                 print("[+] Installed Sileo.app into /Applications/Sileo.app (giveMeRoot setuid) + /var/jb/Applications symlink")
 
             proc_dst = stage_r16 / "usr/local/procursus"
             shutil.rmtree(proc_dst, ignore_errors=True)
-            shutil.copytree(jb_stage, proc_dst, symlinks=True)
+            proc_dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(jb_stage), str(proc_dst))
             build_sileo_sources(proc_dst)
             lshim = bin_dir / "ygr_login_shim"
             if lshim.is_file():

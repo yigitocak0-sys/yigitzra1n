@@ -153,13 +153,41 @@ _refresh_linux_path() {
 _collect_linux_missing() {
   LINUX_MISSING=()
   local cmd_now="${TELEMETRY_CMD:-${CMD:-}}"
-  local need_hfs=1
-  case "$cmd_now" in
-    boot|doctor|activate|panic-check|remove-jb|restore-jb|status|clean|install-app|install_app|patch|patch-all|patch_all|patch-pmu|patch_pmu|patch-sileo|patch_sileo|patch-thermal|patch_thermal|fix-sileo|fix_sileo) need_hfs=0 ;;
+  local tgt_now="${RESOLVED_TARGET:-${TARGET:-}}"
+  local is_a10_tgt=0
+  case "$tgt_now" in
+    d10*|d11*|a10*|*_ios18|*_ios26|d111_ios18|d111_ios26) is_a10_tgt=1 ;;
   esac
+  local need_hfs=1
+  local need_7z=1
+  local need_sshpass=1
+  case "$cmd_now" in
+    boot|doctor|activate|panic-check|remove-jb|restore-jb|status|clean|install-app|install_app|patch|patch-all|patch_all|patch-pmu|patch_pmu|patch-sileo|patch_sileo|patch-thermal|patch_thermal|fix-sileo|fix_sileo)
+      need_hfs=0
+      need_7z=0
+      ;;
+  esac
+  case "$cmd_now" in
+    prepare|doctor|status|clean|activate|panic-check)
+      need_sshpass=0
+      ;;
+  esac
+  if (( is_a10_tgt == 1 )); then
+    need_hfs=0
+    need_7z=0
+    case "$cmd_now" in
+      boot|install|prepare|doctor|upgrade|upgrade-ios26) need_sshpass=0 ;;
+    esac
+  fi
   local tool
   for tool in curl tar unzip ar python3 clang cc ld.lld llvm-otool zstd iproxy irecovery sshpass 7z mkfs.hfsplus fsck.hfsplus apfs-tool dmg ldid img4 arm64-apple-darwin-ld; do
     if (( need_hfs == 0 )) && [[ "$tool" == "mkfs.hfsplus" || "$tool" == "fsck.hfsplus" ]]; then
+      continue
+    fi
+    if (( need_7z == 0 )) && [[ "$tool" == "7z" ]]; then
+      continue
+    fi
+    if (( need_sshpass == 0 )) && [[ "$tool" == "sshpass" ]]; then
       continue
     fi
     if [[ "$tool" == "7z" ]]; then
@@ -199,9 +227,9 @@ _collect_linux_missing() {
 _print_linux_manual_install_hint() {
   if command -v apt-get >/dev/null 2>&1; then
     echo "        Install Ubuntu/Debian/Mint packages:" >&2
-    echo "          sudo apt update && sudo apt install -y curl tar unzip binutils python3 python3-venv clang lld llvm zstd libimobiledevice-utils libusbmuxd-tools usbmuxd libirecovery-1.0-dev irecovery sshpass libusb-1.0-0-dev libssl-dev zlib1g-dev libuuid1 libjson-c5 libplist-2.0-4 zenity" >&2
-    echo "          sudo apt install -y hfsprogs || true   # On Debian 13 enable non-free for hfsprogs" >&2
-    echo "          sudo apt install -y 7zip || sudo apt install -y p7zip-full" >&2
+    echo "          sudo apt update && sudo apt install -y curl tar unzip binutils python3 python3-venv clang lld llvm zstd libimobiledevice-utils libusbmuxd-tools usbmuxd libirecovery-1.0-dev irecovery sshpass 7zip libusb-1.0-0-dev libssl-dev zlib1g-dev libuuid1 libjson-c5 libplist-2.0-4 zenity" >&2
+    echo "          # Note: on older Ubuntu/Debian without '7zip', install 'p7zip-full' instead." >&2
+    echo "          # For A9 (iPhone 6s) builds only: sudo apt install -y hfsprogs || true" >&2
   elif command -v pacman >/dev/null 2>&1; then
     echo "        Install Arch Linux packages:" >&2
     echo "          sudo pacman -S --needed curl tar unzip binutils python clang lld llvm zstd libimobiledevice usbmuxd sshpass 7zip libusb openssl zlib util-linux-libs json-c libplist" >&2
@@ -575,6 +603,7 @@ check_cli_tools() {
   local brew_missing=()
   local brew_pkgs=()
   local need_sshpass=0
+  local need_ipsw=0
   local need_libusb=0
 
   local bundled_mac="$ROOT_DIR/tools/host_bin/macos-universal"
@@ -582,6 +611,9 @@ check_cli_tools() {
   command -v iproxy >/dev/null 2>&1 || [[ -x "$bundled_mac/iproxy" ]] || [[ -x "/opt/homebrew/bin/iproxy" ]] || [[ -x "/usr/local/bin/iproxy" ]] || [[ -x "/opt/local/bin/iproxy" ]] || { brew_missing+=("iproxy"); brew_pkgs+=("libimobiledevice"); }
   command -v irecovery >/dev/null 2>&1 || [[ -x "$bundled_mac/irecovery" ]] || [[ -x "/opt/homebrew/bin/irecovery" ]] || [[ -x "/usr/local/bin/irecovery" ]] || [[ -x "/opt/local/bin/irecovery" ]] || { brew_missing+=("irecovery"); brew_pkgs+=("libirecovery"); }
   command -v sshpass >/dev/null 2>&1 || [[ -x "$bundled_mac/sshpass" ]] || [[ -x "/opt/homebrew/bin/sshpass" ]] || [[ -x "/usr/local/bin/sshpass" ]] || [[ -x "/opt/local/bin/sshpass" ]] || { brew_missing+=("sshpass"); need_sshpass=1; }
+  if [[ "${RESOLVED_TARGET:-}" == *_ios26 ]]; then
+    command -v ipsw >/dev/null 2>&1 || [[ -x "$bundled_mac/ipsw" ]] || [[ -x "/opt/homebrew/bin/ipsw" ]] || [[ -x "/usr/local/bin/ipsw" ]] || [[ -x "/opt/local/bin/ipsw" ]] || { brew_missing+=("ipsw"); need_ipsw=1; }
+  fi
 
   if [[ ! -f "$bundled_mac/libusb-1.0.dylib" && ! -f "/opt/homebrew/lib/libusb-1.0.dylib" && ! -f "/usr/local/lib/libusb-1.0.dylib" && ! -f "/opt/local/lib/libusb-1.0.dylib" ]]; then
     need_libusb=1
@@ -658,6 +690,9 @@ check_cli_tools() {
       if (( need_sshpass == 1 )); then
         echo "      brew install hudochenkov/sshpass/sshpass" >&2
       fi
+      if (( need_ipsw == 1 )); then
+        echo "      brew install blacktop/tap/ipsw" >&2
+      fi
       if declare -F telemetry_send >/dev/null 2>&1; then
         telemetry_send "install_fail" "${TELEMETRY_CMD:-${CMD:-unknown}}" "${TELEMETRY_STEP:-ENV_CHECK}" "00_check_env.sh" "$LINENO" 1 "missing_brew_tools" "Missing Homebrew tools under root: ${brew_missing[*]}"
         telemetry_mark_reported
@@ -673,6 +708,9 @@ check_cli_tools() {
     fi
     if (( install_rc == 0 && need_sshpass == 1 )); then
       "$brew_bin" install hudochenkov/sshpass/sshpass || install_rc=$?
+    fi
+    if (( install_rc == 0 && need_ipsw == 1 )); then
+      "$brew_bin" install blacktop/tap/ipsw || install_rc=$?
     fi
 
     for _p in /opt/homebrew/bin /usr/local/bin; do

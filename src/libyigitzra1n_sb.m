@@ -1,7 +1,18 @@
+#include "ygr_cc_geometry.h"
+#include "ygr_preferences.h"
+#include <notify.h>
+#include <stdatomic.h>
+#include <dispatch/dispatch.h>
+#import <Foundation/NSData.h>
+#import <Foundation/NSJSONSerialization.h>
 #import <Foundation/NSObject.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSBundle.h>
+#import <Foundation/NSCalendar.h>
 #import <Foundation/NSCharacterSet.h>
+#import <Foundation/NSDate.h>
+#import <Foundation/NSLocale.h>
+#import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSValue.h>
@@ -9,6 +20,7 @@
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <os/lock.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -191,7 +203,7 @@ static int yg_decode_adrp_ldr(const uint32_t *pc, uint64_t *out_addr, int *out_r
     int rd0 = i0 & 0x1f;
     int64_t imm = (((int64_t)((i0 >> 5) & 0x7ffff)) << 2) | ((i0 >> 29) & 3);
     if (imm & (1LL << 20)) imm -= (1LL << 21);
-    uint64_t page = ((uint64_t)(uintptr_t)pc & ~0xfffULL) + (uint64_t)(imm << 12);
+    uint64_t page = ((uint64_t)(uintptr_t)pc & ~0xfffULL) + ((uint64_t)imm << 12);
     uint32_t expect = is_fp ? 0xFD400000u : 0xF9400000u;
     if ((i1 & 0xFFC00000u) != expect) return 0;
     if (((i1 >> 5) & 0x1f) != rd0) return 0;
@@ -313,6 +325,8 @@ static Class g_ui_dynamic_split = Nil;
 static BOOL g_home_safe_area = NO;
 static BOOL g_compact_di = NO;
 static BOOL g_ios18 = NO;
+static BOOL g_a10_26 = NO;
+static YGRCCGeometry g_cc26;
 static BOOL g_d11_ios18 = NO;
 static BOOL g_tight_di;
 static NSInteger g_di_subtype = 0;
@@ -357,6 +371,366 @@ static BOOL is_ios18_or_newer(void) {
         if (maj >= 24) return YES;
     }
     return NO;
+}
+
+static BOOL is_ios26_or_newer(void) {
+    NSOperatingSystemVersion v = [[NSProcessInfo processInfo] operatingSystemVersion];
+    if (v.majorVersion >= 26) return YES;
+    NSDictionary *sv = [NSDictionary dictionaryWithContentsOfFile:@"/System/Library/CoreServices/SystemVersion.plist"];
+    if ([sv isKindOfClass:[NSDictionary class]]) {
+        NSString *pv = sv[@"ProductVersion"];
+        if ([pv isKindOfClass:[NSString class]] && [pv doubleValue] >= 26.0) return YES;
+    }
+    char rel[32] = {0};
+    size_t sz = sizeof(rel);
+    if (sysctlbyname("kern.osrelease", rel, &sz, NULL, 0) == 0) {
+        int maj = atoi(rel);
+        if (maj >= 25) return YES;
+    }
+    return NO;
+}
+
+static BOOL yg_is_springboard_process(void) {
+    const char *prog = getprogname();
+    return (prog != NULL && strcmp(prog, "SpringBoard") == 0);
+}
+
+typedef struct {
+    double width;
+    double height;
+    double scale;
+    double continuousCornerRadius;
+} YGSBIconImageInfo;
+
+@protocol YGSBIconCacheProto <NSObject>
+- (instancetype)initWithDate:(id)date calendar:(id)calendar format:(NSInteger)format;
+- (instancetype)initWithTypeIdentifier:(id)typeIdentifier layerGroups:(id)layerGroups;
+- (id)prepareImageForDescriptor:(id)descriptor;
+- (id)imageForDescriptor:(id)descriptor;
+- (id)digest;
+- (YGSize)size;
+- (double)scale;
+- (BOOL)placeholder;
+- (id)dateTimeController;
+- (id)currentDate;
+- (id)imageProvider;
+- (id)preparedISIcon;
+- (id)activeDataSource;
+- (id)iconTypeIdentifierForImageForIcon:(id)icon;
++ (id)sbh_iconImageAppearanceFromTraitCollection:(id)traits;
+- (BOOL)hasGlass;
+@end
+
+#import <Foundation/NSCache.h>
+
+@interface YGRIconImageMemo : NSObject {
+    NSCache<NSString *, id> *_images;
+    NSString *_scopeKey;
+    NSDate *_calendarDate;
+    NSCalendar *_calendar;
+    id _typeIdentifier;
+}
+@property (atomic, copy) NSString *lastCachedKey;
+- (instancetype)initWithScopeKey:(NSString *)scopeKey
+                    calendarDate:(NSDate *)date
+                        calendar:(NSCalendar *)calendar
+                  typeIdentifier:(id)typeId;
+- (BOOL)hasCachedImage;
+- (void)invalidateImages;
+@end
+
+@implementation YGRIconImageMemo
+
+- (instancetype)initWithScopeKey:(NSString *)scopeKey
+                    calendarDate:(NSDate *)date
+                        calendar:(NSCalendar *)calendar
+                  typeIdentifier:(id)typeId {
+    self = [super init];
+    if (self) {
+        _scopeKey = [scopeKey copy];
+        _calendarDate = date;
+        _calendar = calendar;
+        _typeIdentifier = typeId;
+        _images = [[NSCache alloc] init];
+        _images.countLimit = 8;
+        _images.name = [NSString stringWithFormat:@"com.yigitzra1n.iconmemo.%@", _scopeKey ?: @"default"];
+    }
+    return self;
+}
+
+- (NSString *)yg_compositeKeyForDescriptor:(id)descriptor {
+    if (!descriptor) return nil;
+    id<YGSBIconCacheProto> desc = (id<YGSBIconCacheProto>)descriptor;
+    id digest = [desc digest];
+    if (!digest) return nil;
+    YGSize sz = [desc size];
+    double sc = [desc scale];
+    NSString *digestDesc = [digest description] ?: @"";
+    return [NSString stringWithFormat:@"%@|%.2fx%.2f@%.2f|%lu|%@",
+            _scopeKey ?: @"", sz.width, sz.height, sc, (unsigned long)[digest hash], digestDesc];
+}
+
+- (id)yg_spawnUnderlyingIcon {
+    Class iconCls = objc_getClass("ISIcon");
+    if (!iconCls) return nil;
+    id raw = [iconCls alloc];
+    if (_calendar && _calendarDate) {
+        return [(id<YGSBIconCacheProto>)raw initWithDate:_calendarDate calendar:_calendar format:0];
+    }
+    if (_typeIdentifier) {
+        return [(id<YGSBIconCacheProto>)raw initWithTypeIdentifier:_typeIdentifier layerGroups:@[]];
+    }
+    return nil;
+}
+
+- (BOOL)hasCachedImage {
+    NSString *key = self.lastCachedKey;
+    return (key != nil && [_images objectForKey:key] != nil);
+}
+
+- (void)invalidateImages {
+    self.lastCachedKey = nil;
+    [_images removeAllObjects];
+}
+
+- (id)imageForDescriptor:(id)descriptor {
+    NSString *key = [self yg_compositeKeyForDescriptor:descriptor];
+    return key ? [_images objectForKey:key] : nil;
+}
+
+- (id)prepareImageForDescriptor:(id)descriptor {
+    NSString *key = [self yg_compositeKeyForDescriptor:descriptor];
+    if (!key) return nil;
+    id hit = [_images objectForKey:key];
+    if (hit) return hit;
+
+    id underlying = [self yg_spawnUnderlyingIcon];
+    if (!underlying) return nil;
+    id rendered = [(id<YGSBIconCacheProto>)underlying prepareImageForDescriptor:descriptor];
+    if (rendered && ![(id<YGSBIconCacheProto>)rendered placeholder]) {
+        [_images setObject:rendered forKey:key];
+        self.lastCachedKey = key;
+    }
+    return rendered;
+}
+
+- (id)forwardingTargetForSelector:(SEL)aSelector {
+    (void)aSelector;
+    return [self yg_spawnUnderlyingIcon];
+}
+
+- (BOOL)respondsToSelector:(SEL)aSelector {
+    if ([super respondsToSelector:aSelector]) return YES;
+    Class iconCls = objc_getClass("ISIcon");
+    return iconCls ? [iconCls instancesRespondToSelector:aSelector] : NO;
+}
+
+@end
+
+static NSCache<NSString *, YGRIconImageMemo *> *yg_cal_memo_cache(void) {
+    static NSCache<NSString *, YGRIconImageMemo *> *cache = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        cache = [[NSCache alloc] init];
+        cache.countLimit = 4;
+        cache.name = @"com.yigitzra1n.iconmemo.calendar";
+    });
+    return cache;
+}
+
+static NSCache<NSString *, YGRIconImageMemo *> *yg_clk_memo_cache(void) {
+    static NSCache<NSString *, YGRIconImageMemo *> *cache = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        cache = [[NSCache alloc] init];
+        cache.countLimit = 4;
+        cache.name = @"com.yigitzra1n.iconmemo.clock";
+    });
+    return cache;
+}
+
+static _Atomic NSUInteger g_yg_cal_epoch = 0;
+static Class g_yg_cal_app_cls = Nil;
+static Class g_yg_clk_ds_cls = Nil;
+static Class g_yg_trait_cls = Nil;
+static id (*g_orig_calPreparedISIcon)(id, SEL) = NULL;
+static void (*g_orig_calReloadIconImage)(id, SEL) = NULL;
+static id (*g_orig_sbLeafLoadingIcon)(id, SEL, YGSBIconImageInfo, id, NSUInteger) = NULL;
+
+static BOOL yg_cls_has_sel(Class cls, const char *selName, BOOL isClassMethod) {
+    if (!cls || !selName) return NO;
+    SEL sel = sel_registerName(selName);
+    return isClassMethod ? (class_getClassMethod(cls, sel) != NULL)
+                         : (class_getInstanceMethod(cls, sel) != NULL);
+}
+
+static BOOL yg_icon_services_ready(void) {
+    Class iconCls = objc_getClass("ISIcon");
+    Class descCls = objc_getClass("ISImageDescriptor");
+    return yg_cls_has_sel(iconCls, "prepareImageForDescriptor:", NO) &&
+           yg_cls_has_sel(iconCls, "initWithDate:calendar:format:", NO) &&
+           yg_cls_has_sel(descCls, "digest", NO) &&
+           yg_cls_has_sel(descCls, "size", NO) &&
+           yg_cls_has_sel(descCls, "scale", NO);
+}
+
+static BOOL yg_traits_have_glass(id traits) {
+    if (!g_yg_trait_cls || !traits) return NO;
+    id appearance = [(id<YGSBIconCacheProto>)g_yg_trait_cls sbh_iconImageAppearanceFromTraitCollection:traits];
+    if (!appearance || ![appearance respondsToSelector:sel_registerName("hasGlass")]) return NO;
+    return [(id<YGSBIconCacheProto>)appearance hasGlass];
+}
+
+static YGRIconImageMemo *yg_calendar_memo_for_date(NSDate *date, NSCalendar *cal) {
+    if (!date || !cal) return nil;
+    NSCalendarUnit units = NSCalendarUnitEra | NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay;
+    NSDateComponents *comps = [cal components:units fromDate:date];
+    if (!comps) return nil;
+    NSString *lang = [[NSLocale preferredLanguages] firstObject] ?: @"";
+    NSUInteger epoch = atomic_load(&g_yg_cal_epoch);
+    NSString *scope = [NSString stringWithFormat:@"%04ld-%02ld-%02ld|e%ld|%@|%@|v%lu",
+                       (long)comps.year, (long)comps.month, (long)comps.day,
+                       (long)comps.era, cal.calendarIdentifier ?: @"", lang, (unsigned long)epoch];
+    NSCache<NSString *, YGRIconImageMemo *> *pool = yg_cal_memo_cache();
+    YGRIconImageMemo *memo = [pool objectForKey:scope];
+    if (!memo) {
+        memo = [[YGRIconImageMemo alloc] initWithScopeKey:scope
+                                             calendarDate:date
+                                                 calendar:cal
+                                           typeIdentifier:nil];
+        [pool setObject:memo forKey:scope];
+    }
+    return memo;
+}
+
+static YGRIconImageMemo *yg_clock_memo_for_type(id typeId) {
+    if (!typeId) return nil;
+    long long minuteBucket = (long long)floor([[NSDate date] timeIntervalSince1970] / 60.0);
+    NSString *scope = [NSString stringWithFormat:@"clk:%@|m%lld", [typeId description] ?: @"", minuteBucket];
+    NSCache<NSString *, YGRIconImageMemo *> *pool = yg_clk_memo_cache();
+    YGRIconImageMemo *memo = [pool objectForKey:scope];
+    if (!memo) {
+        memo = [[YGRIconImageMemo alloc] initWithScopeKey:scope
+                                             calendarDate:nil
+                                                 calendar:nil
+                                           typeIdentifier:typeId];
+        [pool setObject:memo forKey:scope];
+    }
+    return memo;
+}
+
+static id yg_calPreparedISIcon(id self, SEL _cmd) {
+    if (!yg_icon_services_ready()) {
+        return g_orig_calPreparedISIcon ? g_orig_calPreparedISIcon(self, _cmd) : nil;
+    }
+    id dtc = [(id<YGSBIconCacheProto>)self dateTimeController];
+    NSDate *date = dtc ? [(id<YGSBIconCacheProto>)dtc currentDate] : nil;
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    YGRIconImageMemo *memo = yg_calendar_memo_for_date(date, cal);
+    if (memo) return memo;
+    return g_orig_calPreparedISIcon ? g_orig_calPreparedISIcon(self, _cmd) : nil;
+}
+
+static void yg_calReloadIconImage(id self, SEL _cmd) {
+    atomic_fetch_add(&g_yg_cal_epoch, 1);
+    [yg_cal_memo_cache() removeAllObjects];
+    if (g_orig_calReloadIconImage) g_orig_calReloadIconImage(self, _cmd);
+}
+
+static id yg_clockIconServicesIcon(id self, SEL _cmd, id icon) {
+    (void)_cmd;
+    id typeId = [(id<YGSBIconCacheProto>)self iconTypeIdentifierForImageForIcon:icon];
+    return yg_clock_memo_for_type(typeId);
+}
+
+static id yg_leafLoadingIconServicesIcon(id self, SEL _cmd, YGSBIconImageInfo info, id traits, NSUInteger options) {
+    YGRIconImageMemo *kept = nil;
+    if (g_yg_cal_app_cls && [self isKindOfClass:g_yg_cal_app_cls]) {
+        id prov = [(id<YGSBIconCacheProto>)self imageProvider];
+        id cand = prov ? [(id<YGSBIconCacheProto>)prov preparedISIcon] : nil;
+        if ([cand isKindOfClass:[YGRIconImageMemo class]]) {
+            kept = (YGRIconImageMemo *)cand;
+        }
+    } else if (g_yg_clk_ds_cls) {
+        id src = [(id<YGSBIconCacheProto>)self activeDataSource];
+        if (src && object_getClass(src) == g_yg_clk_ds_cls) {
+            kept = (YGRIconImageMemo *)yg_clockIconServicesIcon(src, _cmd, self);
+        }
+    }
+    if (kept && [kept hasCachedImage] && !yg_traits_have_glass(traits)) {
+        return kept;
+    }
+    return g_orig_sbLeafLoadingIcon ? g_orig_sbLeafLoadingIcon(self, _cmd, info, traits, options) : nil;
+}
+
+static BOOL yg_install_calendar_icon_hook(Class calApp, Class calProvCls) {
+    if (!yg_cls_has_sel(calApp, "imageProvider", NO) ||
+        !yg_cls_has_sel(calApp, "reloadIconImage", NO) ||
+        !yg_cls_has_sel(calProvCls, "preparedISIcon", NO) ||
+        !yg_cls_has_sel(calProvCls, "dateTimeController", NO)) {
+        return NO;
+    }
+    Method mPrep = class_getInstanceMethod(calProvCls, sel_registerName("preparedISIcon"));
+    SEL reloadSel = sel_registerName("reloadIconImage");
+    Method mReload = class_getInstanceMethod(calApp, reloadSel);
+    if (!mPrep || !mReload) return NO;
+
+    g_yg_cal_app_cls = calApp;
+    g_orig_calPreparedISIcon = (id (*)(id, SEL))method_setImplementation(mPrep, (IMP)yg_calPreparedISIcon);
+    g_orig_calReloadIconImage = (void (*)(id, SEL))method_getImplementation(mReload);
+    if (!class_addMethod(calApp, reloadSel, (IMP)yg_calReloadIconImage, "v@:")) {
+        method_setImplementation(mReload, (IMP)yg_calReloadIconImage);
+    }
+    return YES;
+}
+
+static BOOL yg_install_clock_icon_hook(Class clkDs) {
+    if (!yg_cls_has_sel(clkDs, "iconTypeIdentifierForImageForIcon:", NO) ||
+        yg_cls_has_sel(clkDs, "iconServicesIconForImageForIcon:", NO)) {
+        return NO;
+    }
+    return class_addMethod(clkDs, sel_registerName("iconServicesIconForImageForIcon:"),
+                           (IMP)yg_clockIconServicesIcon, "@@:@");
+}
+
+static void yg_install_ios26_icon_cache_hooks(void) {
+    static BOOL installed = NO;
+    if (installed) return;
+    if (!yg_is_springboard_process()) return;
+
+    dlopen("/System/Library/PrivateFrameworks/IconServices.framework/IconServices", RTLD_LAZY);
+    dlopen("/System/Library/PrivateFrameworks/SpringBoardHome.framework/SpringBoardHome", RTLD_LAZY);
+    dlopen("/System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore", RTLD_LAZY);
+
+    const char *loadingSelName = "iconServicesIconForLoadingIconImageWithInfo:traitCollection:options:";
+    Class sbLeafCls = objc_getClass("SBLeafIcon");
+    Class traitCls = objc_getClass("UITraitCollection");
+    Class appearanceCls = objc_getClass("SBHIconImageAppearance");
+    if (!yg_icon_services_ready() ||
+        !yg_cls_has_sel(sbLeafCls, loadingSelName, NO) ||
+        !yg_cls_has_sel(sbLeafCls, "activeDataSource", NO) ||
+        !yg_cls_has_sel(appearanceCls, "hasGlass", NO) ||
+        !yg_cls_has_sel(traitCls, "sbh_iconImageAppearanceFromTraitCollection:", YES)) {
+        write_log("skipped iOS 26 Calendar/Clock icon cache (runtime contract mismatch)");
+        return;
+    }
+
+    Method mLoad = class_getInstanceMethod(sbLeafCls, sel_registerName(loadingSelName));
+    if (!mLoad) return;
+
+    BOOL calOK = yg_install_calendar_icon_hook(objc_getClass("SBHCalendarApplicationIcon"),
+                                               objc_getClass("SBCalendarIconImageProvider"));
+    BOOL clkOK = yg_install_clock_icon_hook(objc_getClass("SBHClockBackgroundIconDataSource"));
+    if (!calOK && !clkOK) {
+        write_log("skipped iOS 26 Calendar/Clock icon cache (no target hook installed)");
+        return;
+    }
+
+    installed = YES;
+    g_yg_trait_cls = traitCls;
+    if (clkOK) g_yg_clk_ds_cls = objc_getClass("SBHClockBackgroundIconDataSource");
+    g_orig_sbLeafLoadingIcon = (id (*)(id, SEL, YGSBIconImageInfo, id, NSUInteger))method_setImplementation(mLoad, (IMP)yg_leafLoadingIconServicesIcon);
+    write_log("hooked iOS 26 Calendar/Clock home screen icon cache (NSCache, Glass-aware)");
 }
 
 static BOOL read_mg_has_dynamic_island(void) {
@@ -413,17 +787,25 @@ static void yg_qaLayoutSubviews(id self, SEL cmd) {
     if (leftBtn) {
         YGRect f = ((YGRect (*)(id, SEL))objc_msgSend)(leftBtn, frameSel);
         if (f.size.width > 10.0 && f.size.height > 10.0) {
-            f.origin.x = insetX;
-            f.origin.y = b.size.height - bottomGap - f.size.height;
-            ((void (*)(id, SEL, YGRect))objc_msgSend)(leftBtn, setFrameSel, f);
+            double nx = insetX;
+            double ny = b.size.height - bottomGap - f.size.height;
+            if (fabs(f.origin.x - nx) > 0.25 || fabs(f.origin.y - ny) > 0.25) {
+                f.origin.x = nx;
+                f.origin.y = ny;
+                ((void (*)(id, SEL, YGRect))objc_msgSend)(leftBtn, setFrameSel, f);
+            }
         }
     }
     if (rightBtn) {
         YGRect f = ((YGRect (*)(id, SEL))objc_msgSend)(rightBtn, frameSel);
         if (f.size.width > 10.0 && f.size.height > 10.0) {
-            f.origin.x = b.size.width - insetX - f.size.width;
-            f.origin.y = b.size.height - bottomGap - f.size.height;
-            ((void (*)(id, SEL, YGRect))objc_msgSend)(rightBtn, setFrameSel, f);
+            double nx = b.size.width - insetX - f.size.width;
+            double ny = b.size.height - bottomGap - f.size.height;
+            if (fabs(f.origin.x - nx) > 0.25 || fabs(f.origin.y - ny) > 0.25) {
+                f.origin.x = nx;
+                f.origin.y = ny;
+                ((void (*)(id, SEL, YGRect))objc_msgSend)(rightBtn, setFrameSel, f);
+            }
         }
     }
 }
@@ -675,26 +1057,35 @@ static void yg_hpLayoutSubviews(id self, SEL cmd) {
     SEL setFrameSel = sel_registerName("setFrame:");
     SEL hiddenSel = sel_registerName("isHidden");
     SEL frontSel = sel_registerName("bringSubviewToFront:");
+    SEL subsSel = sel_registerName("subviews");
+    NSArray *subs = ((NSArray *(*)(id, SEL))objc_msgSend)(self, subsSel);
     if ([self respondsToSelector:editSel]) {
         id btn = ((id (*)(id, SEL))objc_msgSend)(self, editSel);
         if (btn && !((BOOL (*)(id, SEL))objc_msgSend)(btn, hiddenSel)) {
             YGRect f = ((YGRect (*)(id, SEL))objc_msgSend)(btn, frameSel);
-            if (f.origin.y > 14.0) f.origin.y = 10.0;
-            if (f.origin.x < 12.0) f.origin.x = 14.0;
-            ((void (*)(id, SEL, YGRect))objc_msgSend)(btn, setFrameSel, f);
-            ((void (*)(id, SEL, id))objc_msgSend)(self, frontSel, btn);
+            double ny = (f.origin.y > 14.0) ? 10.0 : f.origin.y;
+            double nx = (f.origin.x < 12.0) ? 14.0 : f.origin.x;
+            if (fabs(f.origin.x - nx) > 0.25 || fabs(f.origin.y - ny) > 0.25) {
+                f.origin.x = nx;
+                f.origin.y = ny;
+                ((void (*)(id, SEL, YGRect))objc_msgSend)(btn, setFrameSel, f);
+            }
+            if (subs.lastObject != btn) ((void (*)(id, SEL, id))objc_msgSend)(self, frontSel, btn);
         }
     }
     if ([self respondsToSelector:pwrSel]) {
         id btn = ((id (*)(id, SEL))objc_msgSend)(self, pwrSel);
         if (btn && !((BOOL (*)(id, SEL))objc_msgSend)(btn, hiddenSel)) {
             YGRect f = ((YGRect (*)(id, SEL))objc_msgSend)(btn, frameSel);
-            if (f.origin.y > 14.0) f.origin.y = 10.0;
-            if (f.origin.x + f.size.width > b.size.width - 12.0) {
-                f.origin.x = b.size.width - 14.0 - f.size.width;
+            double ny = (f.origin.y > 14.0) ? 10.0 : f.origin.y;
+            double nx = (f.origin.x + f.size.width > b.size.width - 12.0)
+                ? (b.size.width - 14.0 - f.size.width) : f.origin.x;
+            if (fabs(f.origin.x - nx) > 0.25 || fabs(f.origin.y - ny) > 0.25) {
+                f.origin.x = nx;
+                f.origin.y = ny;
+                ((void (*)(id, SEL, YGRect))objc_msgSend)(btn, setFrameSel, f);
             }
-            ((void (*)(id, SEL, YGRect))objc_msgSend)(btn, setFrameSel, f);
-            ((void (*)(id, SEL, id))objc_msgSend)(self, frontSel, btn);
+            if (subs.lastObject != btn) ((void (*)(id, SEL, id))objc_msgSend)(self, frontSel, btn);
         }
     }
 }
@@ -894,6 +1285,202 @@ typedef struct { NSUInteger column, row, width, height; } YGCCLayoutRect;
 - (YGPoint)offsetForPartWithIdentifier:(NSString *)part;
 - (void)setOffset:(YGPoint)offset forPartWithIdentifier:(NSString *)part;
 @end
+
+@protocol YGCC26View <YGCCView>
+- (BOOL)isDescendantOfView:(id)view;
+- (BOOL)isHidden;
+- (id<YGCC26View>)compactStatusBar;
+- (YGPoint)center;
+- (void)setCenter:(YGPoint)point;
+- (id<YGCC26View>)superview;
+- (YGRect)convertRect:(YGRect)rect toView:(id)view;
+@end
+
+/* A gesture container can still translate a completed layout. Correct only an intact
+   four-column grid at rest, using one parent so module hit targets travel with it. */
+static void yg_align_cc26_grid(id<YGCC26View> bar, id<YGCC26View> window, double statusHeight) {
+    if (![bar respondsToSelector:@selector(delegate)]) return;
+    id<YGCCView> owner = [bar delegate];
+    if (![owner respondsToSelector:@selector(enumerateOverlayModuleViewsWithBlock:)]) return;
+    __block id<YGCC26View> grid = nil;
+    __block double left = INFINITY, right = -INFINITY, top = INFINITY;
+    __block BOOL mixed = NO;
+    [owner enumerateOverlayModuleViewsWithBlock:^(id<YGCCView> module, YGCCLayoutRect slot) {
+        if (slot.row != 0 || ![module respondsToSelector:@selector(c2AnimationContainerView)] ||
+            ![module respondsToSelector:@selector(superview)]) return;
+        id<YGCCView> tile = [module c2AnimationContainerView];
+        if (!tile || [tile window] != window) return;
+        YGRect rect = [window convertRect:[tile bounds] fromView:tile];
+        if (rect.size.width <= 0 || rect.size.height <= 0 ||
+            rect.origin.x >= g_cc26.width || rect.origin.x + rect.size.width <= 0) return;
+        id<YGCC26View> parent = [(id<YGCC26View>)module superview];
+        if (grid && parent != grid) mixed = YES;
+        grid = parent;
+        left = fmin(left, rect.origin.x);
+        right = fmax(right, rect.origin.x + rect.size.width);
+        top = fmin(top, rect.origin.y);
+    }];
+    if (!grid || mixed || ![grid superview] || [bar isDescendantOfView:grid] ||
+        [grid isKindOfClass:objc_getClass("UIScrollView")] ||
+        fabs((right - left) - (g_cc26.width - 2 * g_cc26.side)) > 1 ||
+        top < 0 || top > 165) return;
+    id<YGCC26View> parent = [grid superview];
+    YGRect src = [parent convertRect:YGRectMake(left, top, 1, 1) fromView:window];
+    double targetTop = g_cc26.gridTop + statusHeight - g_cc26.statusHeight;
+    YGRect dst = [parent convertRect:YGRectMake(g_cc26.side, targetTop, 1, 1) fromView:window];
+    double dx = dst.origin.x - src.origin.x, dy = dst.origin.y - src.origin.y;
+    if (!isfinite(dx) || !isfinite(dy) || fabs(dx) > 50 || fabs(dy) > 92) return;
+    if (fabs(dx) < 0.01 && fabs(dy) < 0.01) return;
+    YGPoint center = [grid center];
+    [grid setCenter:(YGPoint){center.x + dx, center.y + dy}];
+}
+
+static void yg_cc26Layout(id<YGCC26View> self, SEL cmd) {
+    g_orig_ccuiLayoutSubviews(self, cmd);
+    id<YGCC26View> window = [self window];
+    YGRect screen = [window bounds];
+    if (!window || !ygr_cc_portrait(g_cc26, screen.size.width, screen.size.height)) return;
+    if ([self respondsToSelector:@selector(orientation)] && [self orientation] != 1) return;
+
+    id<YGCC26View> bar = [self respondsToSelector:@selector(expandedStatusBar)]
+        ? (id<YGCC26View>)[self expandedStatusBar] : nil;
+    if ((!bar || [bar isHidden] || [bar window] != window) &&
+        [self respondsToSelector:@selector(compactStatusBar)]) bar = [self compactStatusBar];
+    if (!bar || [bar window] != window) bar = self;
+    id<YGCC26View> parent = [bar superview];
+    if (!parent) return;
+    YGRect box = [bar bounds];
+    if (!(box.size.width > 0 && box.size.height > 0)) return;
+    double height = g_cc26.statusHeight;
+    double top = box.origin.y + (box.size.height - height) / 2;
+    if ([bar respondsToSelector:@selector(frameForPartWithIdentifier:)]) {
+        YGRect l = [bar frameForPartWithIdentifier:@"fittingLeadingPartIdentifier"];
+        YGRect r = [bar frameForPartWithIdentifier:@"fittingTrailingPartIdentifier"];
+        if (l.size.height > 0 && r.size.height > 0) {
+            top = fmin(l.origin.y, r.origin.y);
+            double measured = fmax(l.origin.y + l.size.height, r.origin.y + r.size.height) - top;
+            if (measured >= 14 && measured <= 30) height = measured;
+        }
+    }
+    /* Keep Control Center status bar vertically pinned 2px below the real Dynamic Island pill,
+       without shifting horizontally or colliding with + / power buttons at y=10pt. */
+    YGRect from = [bar convertRect:YGRectMake(box.origin.x, top, box.size.width, 0) toView:parent];
+    YGRect to = [parent convertRect:YGRectMake(screen.origin.x, screen.origin.y + g_cc26.statusTop,
+                                              g_cc26.width, 0) fromView:window];
+    double dy = to.origin.y - from.origin.y;
+    if (!isfinite(dy) || fabs(dy) > 160) return;
+    if (fabs(dy) < 0.25) return;
+    YGPoint center = [bar center];
+    [bar setCenter:(YGPoint){center.x, center.y + dy}];
+}
+
+static void yg_install_cc26(BOOL plus, BOOL island, BOOL gestures) {
+    g_cc26 = ygr_cc_geometry(plus, island, gestures);
+    /* Override with real slim DI pill geometry + proven dead-center horizontal margins (side=20, 68/14). */
+    double pillTop = yg_di_top_y();
+    double pillH = g_compact_di ? yg_compactSize(nil, NULL).height : 36.67;
+    double twoPx = plus ? (2.0 / 3.0) : 1.0;
+    g_cc26.pillTop = pillTop;
+    g_cc26.pillHeight = pillH;
+    g_cc26.edge = plus ? 68.0 : 64.0;
+    g_cc26.spacing = plus ? 14.0 : 12.0;
+    g_cc26.side = 20.0;
+    g_cc26.statusTop = island ? (pillTop + pillH + twoPx) : 20.0;
+    g_cc26.gridTop = island ? (g_cc26.statusTop + 26.0) : 36.0;
+    void *lib = dlopen("/Applications/yigitzra1n.app/libygr_ccfix.dylib", RTLD_LOCAL | RTLD_LAZY);
+    YGRCCInstall install = lib ? (YGRCCInstall)dlsym(lib, "ygr_cc_install_26") : NULL;
+    if (!install) {
+        lib = dlopen("/usr/lib/libygr_ccfix.dylib", RTLD_LOCAL | RTLD_LAZY);
+        install = lib ? (YGRCCInstall)dlsym(lib, "ygr_cc_install_26") : NULL;
+    }
+    int hooks = install ? install(g_cc26) : 0;
+    BOOL bar = install_local_method(objc_getClass("CCUIStatusBar"), "layoutSubviews", "v", 2,
+                                    (IMP)yg_cc26Layout, (IMP *)&g_orig_ccuiLayoutSubviews);
+    (void)yg_align_cc26_grid;
+    char line[192];
+    snprintf(line, sizeof(line), "CC26 hooks=%d bar=%d DI=%d gestures=%d status=%.3f grid=%.3f side=%.1f",
+             hooks, bar, island, gestures, g_cc26.statusTop, g_cc26.gridTop, g_cc26.side);
+    write_log(line);
+}
+
+static atomic_bool yg_fastTransitions;
+static atomic_bool yg_reduceBlur;
+static void (*yg_originalDuration)(id, SEL, double);
+static void (*yg_originalScale)(id, SEL, double);
+static id (*yg_originalBackdropInit)(id, SEL);
+static Class yg_basicAnimation;
+static SEL yg_keyPathSel;
+static BOOL (*yg_reduceMotion)(void);
+
+static void yg_duration(id animation, SEL cmd, double duration) {
+    if (atomic_load_explicit(&yg_fastTransitions, memory_order_relaxed) &&
+        object_getClass(animation) == yg_basicAnimation && duration >= 0.2 && duration <= 0.6 &&
+        (!yg_reduceMotion || !yg_reduceMotion())) {
+        NSString *key = ((id (*)(id, SEL))objc_msgSend)(animation, yg_keyPathSel);
+        if ([key isEqualToString:@"position"] || [key isEqualToString:@"transform"] ||
+            [key isEqualToString:@"opacity"]) duration *= 0.85;
+    }
+    yg_originalDuration(animation, cmd, duration);
+}
+
+static void yg_backdropScale(id layer, SEL cmd, double scale) {
+    /* Preserve translucency/blur/tint while cutting 3x Liquid Glass fill-rate on PowerVR GT7600 (~88% fewer pixels). */
+    if (atomic_load_explicit(&yg_reduceBlur, memory_order_relaxed) && scale > 0.35 && scale <= 3.0) scale = 0.35;
+    yg_originalScale(layer, cmd, scale);
+}
+
+static id yg_backdropInit(id self, SEL cmd) {
+    id obj = yg_originalBackdropInit ? yg_originalBackdropInit(self, cmd) : nil;
+    if (obj && yg_originalScale && atomic_load_explicit(&yg_reduceBlur, memory_order_relaxed)) {
+        yg_originalScale(obj, sel_registerName("setScale:"), 0.35);
+    }
+    return obj;
+}
+
+static void yg_install_double_setter(Class cls, const char *name, IMP impl, IMP *original) {
+    Method method = cls ? class_getInstanceMethod(cls, sel_registerName(name)) : NULL;
+    if (!method || method_getNumberOfArguments(method) != 3) return;
+    char arg[16] = {0};
+    method_getArgumentType(method, 2, arg, sizeof(arg));
+    if (!strcmp(arg, "d")) install_local_method(cls, name, "v", 3, impl, original);
+}
+
+static void yg_reload_performance(void) {
+    NSData *data = [NSData dataWithContentsOfFile:@YG_PERF_PATH];
+    NSDictionary *state = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+    BOOL enabled = [state isKindOfClass:NSDictionary.class] &&
+        [@[@"balanced", @"ultra"] containsObject:state[@"profile"]];
+    BOOL wantBlur = enabled && (state[@"reduced_blur"] == nil || [state[@"reduced_blur"] boolValue]);
+    atomic_store_explicit(&yg_fastTransitions, enabled, memory_order_relaxed);
+    atomic_store_explicit(&yg_reduceBlur, wantBlur, memory_order_relaxed);
+    if (!enabled) return;
+    dlopen("/System/Library/Frameworks/QuartzCore.framework/QuartzCore", RTLD_LAZY);
+    yg_basicAnimation = objc_getClass("CABasicAnimation");
+    yg_keyPathSel = sel_registerName("keyPath");
+    yg_reduceMotion = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "UIAccessibilityIsReduceMotionEnabled");
+    if (!yg_originalDuration && yg_basicAnimation && class_getInstanceMethod(yg_basicAnimation, yg_keyPathSel))
+        yg_install_double_setter(yg_basicAnimation, "setDuration:", (IMP)yg_duration, (IMP *)&yg_originalDuration);
+    Class backdropCls = objc_getClass("CABackdropLayer");
+    if (!yg_originalScale && wantBlur && backdropCls) {
+        yg_install_double_setter(backdropCls, "setScale:",
+                                 (IMP)yg_backdropScale, (IMP *)&yg_originalScale);
+        if (!yg_originalBackdropInit) {
+            install_local_method(backdropCls, "init", "@", 2, (IMP)yg_backdropInit, (IMP *)&yg_originalBackdropInit);
+        }
+    }
+    write_log(yg_originalDuration ? "A10 animation adjustment active" : "A10 duration setter unavailable");
+    if (wantBlur)
+        write_log(yg_originalScale ? "A10 backdrop scale cap (0.35 + init) active" : "A10 backdrop scale setter unavailable");
+}
+
+static void yg_install_performance(void) {
+    yg_reload_performance();
+    static int token;
+    notify_register_dispatch(YG_PERF_NOTIFICATION, &token, dispatch_get_main_queue(), ^(int unused) {
+        (void)unused;
+        yg_reload_performance();
+    });
+}
 
 static void yg_ccuiLayoutSubviews(id<YGCCView> self, SEL cmd) {
     g_orig_ccuiLayoutSubviews(self, cmd);
@@ -1391,10 +1978,25 @@ static void yg_clickAddShortcut(id self, SEL _cmd, id arr) {
 __attribute__((constructor))
 static void yigitzra1n_sb_init(void) {
     @autoreleasepool {
+        if (!yg_is_springboard_process()) {
+            // Never hook or mutate globals outside SpringBoard (safe for dlopen probe/tools).
+            return;
+        }
+
         char hw[32];
         detect_hw_geometry(hw, sizeof(hw));
 
-        if (strncmp(hw, "D11", 3) == 0) {
+        BOOL ios26 = is_ios26_or_newer();
+        BOOL ios18 = ios26 || is_ios18_or_newer();
+        BOOL plus = !strcasecmp(hw, "D111AP") || !strcasecmp(hw, "D11AP");
+        g_a10_26 = ios26 && (plus || !strcasecmp(hw, "D101AP") || !strcasecmp(hw, "D10AP"));
+        g_ios18 = ios18;
+
+        if (ios26) {
+            write_log("init: SpringBoard on iOS 26+ (libyigitzra1n_sb v7.0.0)");
+        }
+
+        if (strncmp(hw, "D11", 3) == 0 && !ios26) {
             if (dlopen("/System/Library/PrivateFrameworks/ControlCenterUIKit.framework/ControlCenterUIKit", RTLD_NOW | RTLD_GLOBAL)) {
                 const double grid[2]   = { 65.0, 12.0 };
                 const double bounds[4] = { 0.0, 0.0, 389.0, 736.0 };
@@ -1406,23 +2008,42 @@ static void yigitzra1n_sb_init(void) {
                     ? "primed 4-col centered ControlCenterUIKit geometry (65/12, side=55)"
                     : "skipped 4-col ControlCenterUIKit geometry (symbol/pattern mismatch)");
             }
+        } else if (ios26 && (strncmp(hw, "D11", 3) == 0 || strncmp(hw, "D10", 3) == 0)) {
+            if (dlopen("/System/Library/PrivateFrameworks/ControlCenterUIKit.framework/ControlCenterUIKit", RTLD_NOW | RTLD_GLOBAL)) {
+                const BOOL is_d11 = (strncmp(hw, "D11", 3) == 0);
+                const double grid[2]   = { is_d11 ? 68.0 : 64.0, is_d11 ? 14.0 : 12.0 };
+                const double bounds[4] = { 0.0, 0.0, is_d11 ? 414.0 : 375.0, is_d11 ? 736.0 : 667.0 };
+                const double side[1]   = { is_d11 ? 24.0 : 20.0 };
+                BOOL ok1 = yg_prime_cc_doubles("CCUIPortraitMainListGridGeometryInfo", grid, 2);
+                BOOL ok2 = yg_prime_cc_doubles("CCUIReferenceScreenBounds", bounds, 4);
+                BOOL ok3 = yg_prime_cc_doubles("CCUIPortraitGridLayoutSideMargin", side, 1);
+                if (ok1 && ok2 && ok3) {
+                    write_log(is_d11 ? "primed 4-col centered ControlCenterUIKit geometry (68/14, side=24)" : "primed 4-col ControlCenterUIKit geometry (64/12, 375x667, side=20)");
+                } else if (ok1 && ok2) {
+                    write_log(is_d11 ? "primed 4-col ControlCenterUIKit grid+bounds (68/14, 414x736; sideMargin skipped)" : "primed 4-col ControlCenterUIKit grid+bounds (64/12, 375x667; sideMargin skipped)");
+                } else {
+                    write_log("skipped 4-col ControlCenterUIKit geometry (symbol/pattern mismatch)");
+                }
+            }
+        }
+
+        if (ios26) {
+            yg_install_ios26_icon_cache_hooks();
         }
 
         {
             dlopen("/System/Library/PrivateFrameworks/SystemStatus.framework/SystemStatus", RTLD_LAZY);
             Class simCls = objc_getClass("STTelephonyStatusDomainSIMInfo");
             if (simCls) {
-                Method m1 = class_getInstanceMethod(simCls, sel_registerName("serviceDescription"));
-                if (m1) {
-                    g_orig_serviceDesc = (NSString *(*)(id, SEL))method_getImplementation(m1);
-                    method_setImplementation(m1, (IMP)yg_serviceDescription);
+                BOOL h1 = install_local_method(simCls, "serviceDescription", "@", 2,
+                                               (IMP)yg_serviceDescription, (IMP *)&g_orig_serviceDesc);
+                BOOL h2 = install_local_method(simCls, "secondaryServiceDescription", "@", 2,
+                                               (IMP)yg_secServiceDescription, (IMP *)&g_orig_secServiceDesc);
+                if (h1 || h2) {
+                    write_log("hooked STTelephonyStatusDomainSIMInfo (SIM-aware yigitzra1n)");
+                } else {
+                    write_log("skipped STTelephonyStatusDomainSIMInfo (selector/signature mismatch)");
                 }
-                Method m2 = class_getInstanceMethod(simCls, sel_registerName("secondaryServiceDescription"));
-                if (m2) {
-                    g_orig_secServiceDesc = (NSString *(*)(id, SEL))method_getImplementation(m2);
-                    method_setImplementation(m2, (IMP)yg_secServiceDescription);
-                }
-                write_log("hooked STTelephonyStatusDomainSIMInfo (SIM-aware yigitzra1n)");
             }
             int initSim = yg_ct_sim_present_cached();
             if (initSim >= 0) {
@@ -1431,12 +2052,16 @@ static void yigitzra1n_sb_init(void) {
         }
 
         NSDictionary *prefs = [NSDictionary dictionaryWithContentsOfFile:@YG_SB_PREFS_PATH];
-        if (![prefs isKindOfClass:[NSDictionary class]]) {
-            return;
+        if (g_a10_26) {
+            NSMutableDictionary *merged = [prefs mutableCopy] ?: [NSMutableDictionary dictionary];
+            NSDictionary *app = [NSDictionary dictionaryWithContentsOfFile:@YG_APP_PREFS_PATH];
+            for (NSString *key in @[@"dynamic_island_enabled", @"x_gestures"]) {
+                if ([app[key] isKindOfClass:NSNumber.class]) merged[key] = app[key];
+            }
+            prefs = merged;
         }
+        if (![prefs isKindOfClass:NSDictionary.class]) return;
 
-        BOOL ios18 = is_ios18_or_newer();
-        g_ios18 = ios18;
         BOOL mgDi = read_mg_has_dynamic_island();
         BOOL diPref = (prefs[@"dynamic_island_enabled"] != nil) ? [prefs[@"dynamic_island_enabled"] boolValue] : mgDi;
         BOOL diActive = mgDi && diPref;
@@ -1454,6 +2079,13 @@ static void yigitzra1n_sb_init(void) {
         if (g_d11_ios18) g_screen_w = 360.0;
         BOOL a10 = ios18 && (g_d11_ios18 || strncmp(hw, "D10", 3) == 0);
         g_tight_di = compactDi && (n71 || a10);
+
+        if (g_a10_26) {
+            yg_install_cc26(plus, diActive, xGestures);
+        }
+        if (a10) {
+            yg_install_performance();
+        }
 
         BOOL n71Island = n71 && diActive && g_di_subtype == 2556;
         if (!fixCorners && !compactDi && !homeSafeArea && sbStyle.length == 0 && !aodLcdFix &&
@@ -1513,8 +2145,10 @@ static void yigitzra1n_sb_init(void) {
                     }
                     if (a10) {
                         dlopen("/System/Library/PrivateFrameworks/ControlCenterUI.framework/ControlCenterUI", RTLD_LAZY);
-                        install_local_method(objc_getClass("CCUIOverlayStatusBarPresentationProvider"), "_effectiveHeaderViewHeight", "d", 2,
-                                             (IMP)yg_ccHeaderHeight, (IMP *)&g_orig_ccHeaderHeight);
+                        if (!ios26) {
+                            install_local_method(objc_getClass("CCUIOverlayStatusBarPresentationProvider"), "_effectiveHeaderViewHeight", "d", 2,
+                                                 (IMP)yg_ccHeaderHeight, (IMP *)&g_orig_ccHeaderHeight);
+                        }
                         install_local_method(objc_getClass("CCUIHeaderPocketView"), "layoutSubviews", "v", 2,
                                              (IMP)yg_hpLayoutSubviews, (IMP *)&g_orig_hpLayoutSubviews);
                     }
@@ -1620,29 +2254,19 @@ static void yigitzra1n_sb_init(void) {
                     }
                 }
                 if (compactDi) {
-                    Method ms = class_getInstanceMethod(lm, sel_registerName("sensorRegionSize"));
-                    if (ms) {
-                        g_orig_sensorSize = (YGSize (*)(id, SEL))method_getImplementation(ms);
-                        method_setImplementation(ms, (IMP)yg_compactSize);
-                    }
-                    Method mi = class_getInstanceMethod(lm, sel_registerName("_inertSize"));
-                    if (mi) {
-                        g_orig_inertSize = (YGSize (*)(id, SEL))method_getImplementation(mi);
-                        method_setImplementation(mi, (IMP)yg_compactSize);
-                    }
-                    Method mc = class_getInstanceMethod(lm, sel_registerName("minimumCompactSize"));
-                    if (mc) {
-                        g_orig_minCompactSize = (YGSize (*)(id, SEL))method_getImplementation(mc);
-                        method_setImplementation(mc, (IMP)yg_compactSize);
-                    }
-                    Method mr = class_getInstanceMethod(lm, sel_registerName("minimumContinuousCornerRadius"));
-                    if (mr) {
-                        g_orig_minCornerRadius = (double (*)(id, SEL))method_getImplementation(mr);
-                        method_setImplementation(mr, (IMP)yg_minCornerRadius);
-                    }
+                    install_local_method(lm, "sensorRegionSize", "{CGSize=dd}", 2,
+                                         (IMP)yg_compactSize, (IMP *)&g_orig_sensorSize);
+                    install_local_method(lm, "_inertSize", "{CGSize=dd}", 2,
+                                         (IMP)yg_compactSize, (IMP *)&g_orig_inertSize);
+                    install_local_method(lm, "minimumCompactSize", "{CGSize=dd}", 2,
+                                         (IMP)yg_compactSize, (IMP *)&g_orig_minCompactSize);
+                    install_local_method(lm, "minimumContinuousCornerRadius", "d", 2,
+                                         (IMP)yg_minCornerRadius, (IMP *)&g_orig_minCornerRadius);
                     if (g_tight_di) {
                         install_local_method(lm, "minimumScreenEdgeInsets", "{NSDirectionalEdgeInsets=", 2,
                                              (IMP)yg_sensorEdges, (IMP *)&g_orig_edges);
+                    }
+                    if (g_tight_di) {
                         install_local_method(lm, "compactLegibleAreaInsets", "{NSDirectionalEdgeInsets=", 2,
                                              (IMP)yg_compactLegibleInsets, (IMP *)&g_orig_compactLegible);
                     }
@@ -1739,7 +2363,7 @@ static void yigitzra1n_sb_init(void) {
                         class_replaceMethod(object_getClass(g_ui_phone), vpSel, (IMP)yg_uiVpSubclass, method_getTypeEncoding(ucm));
                     }
                 }
-                if (wantSplit && (g_di_subtype == 2556 || g_di_subtype == 2796 || g_di_subtype == 2622 || g_di_subtype == 2868) &&
+                if (!ios26 && wantSplit && (g_di_subtype == 2556 || g_di_subtype == 2796 || g_di_subtype == 2622 || g_di_subtype == 2868) &&
                     (strncmp(hw, "D11", 3) == 0 || strncmp(hw, "D10", 3) == 0)) {
                     dlopen("/System/Library/PrivateFrameworks/ControlCenterUI.framework/ControlCenterUI", RTLD_LAZY);
                     Class cc = objc_getClass("CCUIStatusBar");

@@ -98,6 +98,18 @@ TELEMETRY_CLAIM_LINK_URL = os.environ.get("YIGITZRA1N_CLAIM_LINK_URL", "https://
 YIGITZRA1N_SITE_URL = os.environ.get("YIGITZRA1N_SITE_URL", "https://yigitzra1n.com/")
 YIGITZRA1N_GUIDE_URL = os.environ.get("YIGITZRA1N_GUIDE_URL", "https://yigitzra1n.com/guide.html")
 YIGITZRA1N_FORUM_HOME_URL = os.environ.get("YIGITZRA1N_FORUM_URL", "https://yigitzra1n.com/forum/")
+YIGITZRA1N_FORUM_TOPICS_URL = os.environ.get("YIGITZRA1N_FORUM_TOPICS_URL", "https://yigitzra1n.com/api/forum/topics/")
+YIGITZRA1N_TELEGRAM_URL = "https://t.me/ygtxzra1n"
+
+FORUM_ALLOWED_CATEGORIES = {"bug", "help", "guide", "chat"}
+FORUM_ALLOWED_DEVICES = {"", "iPhone 6s", "iPhone 6s Plus", "iPhone 7", "iPhone 7 Plus"}
+FORUM_ATTACH_EXTS = {
+    ".jpg", ".jpeg", ".png", ".webp",
+    ".ips", ".synced", ".crash", ".log", ".txt", ".json",
+    ".panic", ".zip", ".gz", ".plist", ".diag", ".analytics",
+}
+FORUM_MAX_ATTACHMENTS = 5
+FORUM_MAX_ATTACH_BYTES = 5 * 1024 * 1024
 
 IMAGE_ATTACH_EXTS = {
     ".png": "image/png",
@@ -138,6 +150,7 @@ ALLOWED_CMDS = {
     "doctor",
     "prepare",
     "install",
+    "upgrade",
     "boot",
     "patch",
     "install-app",
@@ -533,6 +546,225 @@ def request_forum_claim_link(cid: str, open_browser: bool = True) -> tuple[int, 
         "expires_in": int(body.get("expires_in") or 900),
     }
 
+
+def _read_app_version_str(root_dir: Path) -> str:
+    try:
+        v = (root_dir / "VERSION").read_text(encoding="utf-8").strip().lstrip("vV")
+        return v or "7.0.0"
+    except Exception:
+        return "7.0.0"
+
+
+def ensure_forum_device_token(cid: str) -> tuple[str, int, dict]:
+    cid_clean = (cid or "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{16,32}", cid_clean):
+        return "", 400, {"ok": False, "error": "invalid_client_id", "message": "Could not derive a valid support ID."}
+    tok = load_forum_device_token(cid_clean)
+    if tok:
+        return tok, 200, {"ok": True}
+    code, res = request_forum_claim_link(cid_clean, open_browser=False)
+    if code != 200 or not res.get("ok"):
+        return "", code, res
+    tok = load_forum_device_token(cid_clean)
+    if not tok:
+        return "", 403, {
+            "ok": False,
+            "error": "device_token_required",
+            "message": "Local device token is missing. Open the Forum tab to link this device.",
+        }
+    return tok, 200, {"ok": True}
+
+
+def _build_multipart_form(fields: list[tuple[str, str]], file_parts: list[tuple[str, str, str, bytes]]) -> tuple[bytes, str]:
+    boundary = f"----yigitzra1n{secrets.token_hex(12)}"
+    chunks: list[bytes] = []
+    for k, v in fields:
+        chunks.append(f"--{boundary}\r\n".encode("ascii"))
+        chunks.append(f'Content-Disposition: form-data; name="{k}"\r\n\r\n'.encode("utf-8"))
+        chunks.append(f"{v}\r\n".encode("utf-8"))
+    for field_name, fname, ctype, raw in file_parts:
+        safe_name = re.sub(r'["\\\r\n]', "_", fname)[:120] or "attachment.txt"
+        chunks.append(f"--{boundary}\r\n".encode("ascii"))
+        chunks.append(
+            f'Content-Disposition: form-data; name="{field_name}"; filename="{safe_name}"\r\n'
+            f"Content-Type: {ctype}\r\n\r\n".encode("utf-8")
+        )
+        chunks.append(raw)
+        chunks.append(b"\r\n")
+    chunks.append(f"--{boundary}--\r\n".encode("ascii"))
+    return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
+
+
+def _parse_forum_http_error(he: urllib.error.HTTPError) -> tuple[int, dict]:
+    err_raw = ""
+    try:
+        err_raw = he.read().decode("utf-8", errors="replace")
+    except Exception:
+        pass
+    try:
+        err_obj = json.loads(err_raw) if err_raw.strip() else {}
+    except Exception:
+        err_obj = {}
+    code_str = str(err_obj.get("error") or f"http_{he.code}")
+    srv_msg = str(err_obj.get("message") or "").strip()
+    if not srv_msg:
+        if he.code == 401:
+            srv_msg = "Device authentication failed. Open the Forum tab and refresh your account link."
+        elif he.code == 404:
+            srv_msg = "Forum topic API is not live on yigitzra1n.com yet. Use Open Forum or deploy the web update."
+        elif he.code == 429:
+            srv_msg = "Too many requests. Please wait a moment and try again."
+        else:
+            srv_msg = f"Forum server returned HTTP {he.code} ({code_str})."
+    out = {"ok": False, "error": code_str, "message": srv_msg}
+    if "retry_after" in err_obj:
+        out["retry_after"] = err_obj["retry_after"]
+    return (he.code if 400 <= he.code < 600 else 502), out
+
+
+def fetch_forum_topics(cid: str, visibility: str = "all", limit: int = 50) -> tuple[int, dict]:
+    cid_clean = (cid or "").strip().lower()
+    tok, tcode, tres = ensure_forum_device_token(cid_clean)
+    if not tok:
+        return tcode, tres
+    vis = visibility if visibility in ("all", "public", "private") else "all"
+    lim = max(1, min(100, int(limit or 50)))
+    qs = urllib.parse.urlencode({"visibility": vis, "limit": lim})
+    url = f"{YIGITZRA1N_FORUM_TOPICS_URL}?{qs}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "X-Client-Id": cid_clean,
+            "X-Device-Token": tok,
+            "Accept": "application/json",
+            "User-Agent": "yigitzra1n-gui/7.0",
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+        obj = json.loads(raw) if raw.strip() else {}
+        if not obj.get("ok"):
+            return 502, {"ok": False, "error": obj.get("error") or "bad_response", "message": obj.get("message") or "Invalid forum response."}
+        return 200, obj
+    except urllib.error.HTTPError as he:
+        return _parse_forum_http_error(he)
+    except Exception:
+        return 503, {"ok": False, "error": "network_error", "message": "Could not reach yigitzra1n.com/forum. Please try again."}
+
+
+def create_forum_topic(cid: str, data: dict, root_dir: Path, cache_dir: Path) -> tuple[int, dict]:
+    cid_clean = (cid or "").strip().lower()
+    title = str(data.get("title") or "").strip()
+    body = str(data.get("body") or "").strip()
+    if len(title) < 6 or len(title) > 130:
+        return 400, {"ok": False, "error": "invalid_title", "message": "Title must be between 6 and 130 characters."}
+    if len(body) < 10 or len(body) > 12000:
+        return 400, {"ok": False, "error": "invalid_body", "message": "Description must be between 10 and 12000 characters."}
+    category = str(data.get("category") or "bug").strip().lower()
+    if category not in FORUM_ALLOWED_CATEGORIES:
+        category = "bug"
+    device = str(data.get("device") or "").strip()
+    if device not in FORUM_ALLOWED_DEVICES:
+        device = ""
+    version = str(data.get("version") or _read_app_version_str(root_dir)).strip().lstrip("vV")[:32]
+    is_private = bool(data.get("private", False))
+
+    file_parts: list[tuple[str, str, str, bytes]] = []
+    for item in (data.get("files") or []):
+        if len(file_parts) >= FORUM_MAX_ATTACHMENTS:
+            break
+        if not isinstance(item, dict):
+            continue
+        fname = os.path.basename(str(item.get("name") or "file.txt")).strip()
+        ext = os.path.splitext(fname)[1].lower()
+        if ext not in FORUM_ATTACH_EXTS:
+            return 400, {"ok": False, "error": "invalid_attachment", "message": f"Unsupported file type: {fname}"}
+        b64 = str(item.get("data_b64") or "").strip()
+        if b64.startswith("data:") and "," in b64:
+            b64 = b64.split(",", 1)[1]
+        try:
+            raw = base64.b64decode(b64, validate=True)
+        except Exception:
+            return 400, {"ok": False, "error": "invalid_attachment", "message": f"Could not decode {fname}."}
+        if not raw or len(raw) > FORUM_MAX_ATTACH_BYTES:
+            return 400, {"ok": False, "error": "invalid_attachment", "message": f"{fname} must be between 1 B and 5 MiB."}
+        ctype = mimetypes.guess_type(fname)[0] or "application/octet-stream"
+        file_parts.append(("attachments", fname, ctype, raw))
+
+    log_text = str(data.get("log_text") or "")
+    if log_text.strip() and len(file_parts) < FORUM_MAX_ATTACHMENTS:
+        raw_log = log_text.encode("utf-8", errors="replace")
+        if len(raw_log) > FORUM_MAX_ATTACH_BYTES:
+            raw_log = raw_log[-FORUM_MAX_ATTACH_BYTES:]
+        file_parts.append(("attachments", "yigitzra1n-log.txt", "text/plain; charset=utf-8", raw_log))
+
+    for cl in (data.get("crash_logs") or []):
+        if len(file_parts) >= FORUM_MAX_ATTACHMENTS:
+            break
+        if not isinstance(cl, dict):
+            continue
+        try:
+            raw_cl, fname_cl = read_device_crash_log(str(cl.get("source") or ""), str(cl.get("path") or ""), cache_dir)
+        except Exception as exc:
+            return 400, {"ok": False, "error": "invalid_attachment", "message": f"Could not read crash log: {exc}"}
+        if not raw_cl or len(raw_cl) > FORUM_MAX_ATTACH_BYTES:
+            return 400, {"ok": False, "error": "invalid_attachment", "message": f"{fname_cl} exceeds the 5 MiB limit."}
+        ext_cl = os.path.splitext(fname_cl)[1].lower()
+        if ext_cl not in FORUM_ATTACH_EXTS:
+            fname_cl = f"{fname_cl}.txt"
+        file_parts.append(("attachments", fname_cl, "text/plain; charset=utf-8", raw_cl))
+
+    tok, tcode, tres = ensure_forum_device_token(cid_clean)
+    if not tok:
+        return tcode, tres
+
+    if file_parts:
+        fields = [
+            ("title", title),
+            ("body", body),
+            ("category", category),
+            ("device", device),
+            ("version", version),
+            ("private", "1" if is_private else "0"),
+        ]
+        payload_bytes, content_type = _build_multipart_form(fields, file_parts)
+    else:
+        payload_bytes = json.dumps({
+            "title": title,
+            "body": body,
+            "category": category,
+            "device": device,
+            "version": version,
+            "private": is_private,
+        }).encode("utf-8")
+        content_type = "application/json"
+
+    req = urllib.request.Request(
+        YIGITZRA1N_FORUM_TOPICS_URL,
+        data=payload_bytes,
+        headers={
+            "X-Client-Id": cid_clean,
+            "X-Device-Token": tok,
+            "Content-Type": content_type,
+            "Accept": "application/json",
+            "User-Agent": "yigitzra1n-gui/7.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+        obj = json.loads(raw) if raw.strip() else {}
+        if not obj.get("ok"):
+            return 502, {"ok": False, "error": obj.get("error") or "bad_response", "message": obj.get("message") or "Could not create topic."}
+        return 201, obj
+    except urllib.error.HTTPError as he:
+        return _parse_forum_http_error(he)
+    except Exception:
+        return 503, {"ok": False, "error": "network_error", "message": "Could not reach yigitzra1n.com/forum. Please try again."}
+
 def find_tool(root_dir: Path, name: str) -> str:
     extra_dirs: list[Path] = []
     if sys.platform == "darwin":
@@ -636,6 +868,70 @@ def _classify_passive_mode(pids: set[int]) -> str | None:
     return None
 
 
+def _norm_ecid_hex(raw: str) -> str:
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    if s.lower().startswith("0x"):
+        return s[2:].upper().lstrip("0")
+    if s.isdigit() and len(s) > 10:
+        try:
+            return format(int(s, 10), "X").lstrip("0")
+        except Exception:
+            pass
+    return s.upper().lstrip("0")
+
+
+def _resolve_a10_ios_variant(root_dir: Path, board: str, ecid: str = "", ios_version: str = "") -> str:
+    """Pick 'ios26' or 'ios18' for an A10 board under Auto (USB) using live OS, .install_done, .stage1_done, and build presence."""
+    ver = str(ios_version or "").strip()
+    if ver.startswith("26."):
+        return "ios26"
+    if ver.startswith("18."):
+        return "ios18"
+    want_ecid = _norm_ecid_hex(ecid)
+    want_board = board.strip().lower()
+
+    def _marker_mtime(build_name: str, marker_name: str) -> float:
+        broot = root_dir / "build" / build_name / "boot"
+        if not broot.is_dir():
+            return -1.0
+        best = -1.0
+        for sub in broot.iterdir():
+            if not sub.is_dir() or sub.name.startswith((".", "_")):
+                continue
+            if want_ecid and _norm_ecid_hex(sub.name) != want_ecid:
+                continue
+            mk = sub / marker_name
+            if not mk.is_file():
+                continue
+            bf = sub / ".board"
+            bval = bf.read_text(encoding="utf-8", errors="ignore").strip().lower() if bf.is_file() else ""
+            if bval and bval != want_board:
+                continue
+            if not bval and build_name == "d111_ios26":
+                continue
+            try:
+                best = max(best, mk.stat().st_mtime)
+            except OSError:
+                pass
+        return best
+
+    for mk in (".install_done", ".stage1_done"):
+        t26 = _marker_mtime("d111_ios26", mk)
+        t18 = _marker_mtime("d111_ios18", mk)
+        if t26 >= 0 and t18 < 0:
+            return "ios26"
+        if t18 >= 0 and t26 < 0:
+            return "ios18"
+        if t26 >= 0 and t18 >= 0:
+            return "ios26" if t26 >= t18 else "ios18"
+
+    if (root_dir / "build" / "d111_ios26").is_dir() and not (root_dir / "build" / "d111_ios18").is_dir():
+        return "ios26"
+    return "ios18"
+
+
 def probe_usb_device(root_dir: Path, passive_only: bool = False, prev: dict | None = None) -> dict:
     bus = _probe_passive_usb_bus()
     pids = bus["pids"] if bus["ok"] else set()
@@ -722,20 +1018,36 @@ def probe_usb_device(root_dir: Path, passive_only: bool = False, prev: dict | No
                     cpid_l = cpid.lower()
                     bdid_l = bdid.lower()
                     if cpid_l == "0x8010" and bdid_l == "0x0e":
-                        target_id = "d111_ios18"
-                        target_label = "iPhone 7 Plus (Intel) · iOS 18.7.12"
+                        if _resolve_a10_ios_variant(root_dir, "d111ap", ecid=ecid) == "ios26":
+                            target_id = "d111_ios26"
+                            target_label = "iPhone 7 Plus (Intel) · iOS 26.7.5 (Beta)"
+                        else:
+                            target_id = "d111_ios18"
+                            target_label = "iPhone 7 Plus (Intel) · iOS 18.7.12"
                         supported = True
                     elif cpid_l == "0x8010" and bdid_l == "0x0c":
-                        target_id = "d101_ios18"
-                        target_label = "iPhone 7 (Intel · Experimental) · iOS 18.7.12"
+                        if _resolve_a10_ios_variant(root_dir, "d101ap", ecid=ecid) == "ios26":
+                            target_id = "d101_ios26"
+                            target_label = "iPhone 7 (Intel · Experimental) · iOS 26.7.5 (Beta)"
+                        else:
+                            target_id = "d101_ios18"
+                            target_label = "iPhone 7 (Intel · Experimental) · iOS 18.7.12"
                         supported = True
                     elif cpid_l == "0x8010" and bdid_l == "0x0a":
-                        target_id = "d11_ios18"
-                        target_label = "iPhone 7 Plus (Qualcomm · Experimental) · iOS 18.7.12"
+                        if _resolve_a10_ios_variant(root_dir, "d11ap", ecid=ecid) == "ios26":
+                            target_id = "d11_ios26"
+                            target_label = "iPhone 7 Plus (Qualcomm · Experimental) · iOS 26.7.5 (Beta)"
+                        else:
+                            target_id = "d11_ios18"
+                            target_label = "iPhone 7 Plus (Qualcomm · Experimental) · iOS 18.7.12"
                         supported = True
                     elif cpid_l == "0x8010" and bdid_l == "0x08":
-                        target_id = "d10_ios18"
-                        target_label = "iPhone 7 (Qualcomm · Experimental) · iOS 18.7.12"
+                        if _resolve_a10_ios_variant(root_dir, "d10ap", ecid=ecid) == "ios26":
+                            target_id = "d10_ios26"
+                            target_label = "iPhone 7 (Qualcomm · Experimental) · iOS 26.7.5 (Beta)"
+                        else:
+                            target_id = "d10_ios18"
+                            target_label = "iPhone 7 (Qualcomm · Experimental) · iOS 18.7.12"
                         supported = True
                     elif cpid_l in ("0x8003", "0x8000") and bdid_l == "0x06":
                         target_id = "n66_ios16"
@@ -803,20 +1115,36 @@ def probe_usb_device(root_dir: Path, passive_only: bool = False, prev: dict | No
                 ecid = info.get("UniqueChipID", "")
                 name = info.get("DeviceName", "")
                 if prod == "iPhone9,4" or board.lower() == "d111ap":
-                    target_id = "d111_ios18"
-                    target_label = "iPhone 7 Plus (Intel) · iOS 18.7.12"
+                    if _resolve_a10_ios_variant(root_dir, "d111ap", ecid=ecid, ios_version=ios_v) == "ios26":
+                        target_id = "d111_ios26"
+                        target_label = "iPhone 7 Plus (Intel) · iOS 26.7.5 (Beta)"
+                    else:
+                        target_id = "d111_ios18"
+                        target_label = "iPhone 7 Plus (Intel) · iOS 18.7.12"
                     supported = True
                 elif prod == "iPhone9,3" or board.lower() == "d101ap":
-                    target_id = "d101_ios18"
-                    target_label = "iPhone 7 (Intel · Experimental) · iOS 18.7.12"
+                    if _resolve_a10_ios_variant(root_dir, "d101ap", ecid=ecid, ios_version=ios_v) == "ios26":
+                        target_id = "d101_ios26"
+                        target_label = "iPhone 7 (Intel · Experimental) · iOS 26.7.5 (Beta)"
+                    else:
+                        target_id = "d101_ios18"
+                        target_label = "iPhone 7 (Intel · Experimental) · iOS 18.7.12"
                     supported = True
                 elif prod == "iPhone9,2" or board.lower() == "d11ap":
-                    target_id = "d11_ios18"
-                    target_label = "iPhone 7 Plus (Qualcomm · Experimental) · iOS 18.7.12"
+                    if _resolve_a10_ios_variant(root_dir, "d11ap", ecid=ecid, ios_version=ios_v) == "ios26":
+                        target_id = "d11_ios26"
+                        target_label = "iPhone 7 Plus (Qualcomm · Experimental) · iOS 26.7.5 (Beta)"
+                    else:
+                        target_id = "d11_ios18"
+                        target_label = "iPhone 7 Plus (Qualcomm · Experimental) · iOS 18.7.12"
                     supported = True
                 elif prod == "iPhone9,1" or board.lower() == "d10ap":
-                    target_id = "d10_ios18"
-                    target_label = "iPhone 7 (Qualcomm · Experimental) · iOS 18.7.12"
+                    if _resolve_a10_ios_variant(root_dir, "d10ap", ecid=ecid, ios_version=ios_v) == "ios26":
+                        target_id = "d10_ios26"
+                        target_label = "iPhone 7 (Qualcomm · Experimental) · iOS 26.7.5 (Beta)"
+                    else:
+                        target_id = "d10_ios18"
+                        target_label = "iPhone 7 (Qualcomm · Experimental) · iOS 18.7.12"
                     supported = True
                 elif prod == "iPhone8,2" or board.lower().startswith("n66"):
                     target_id = "n66_ios16"
@@ -834,7 +1162,7 @@ def probe_usb_device(root_dir: Path, passive_only: bool = False, prev: dict | No
                     "connected": True,
                     "mode": "Normal",
                     "pwnd": "",
-                    "cpid": "0x8010" if target_id in ("d111_ios18", "d101_ios18", "d11_ios18", "d10_ios18") else "",
+                    "cpid": "0x8010" if target_id in ("d111_ios18", "d101_ios18", "d11_ios18", "d10_ios18", "d111_ios26", "d101_ios26", "d11_ios26", "d10_ios26") else "",
                     "ecid": ecid,
                     "product": prod or name or "iOS Device",
                     "board": board,
@@ -1037,8 +1365,8 @@ def read_device_crash_log(source: str, path: str, cache_dir: Path) -> tuple[byte
 def read_version(root_dir: Path) -> str:
     vf = root_dir / "VERSION"
     if vf.is_file():
-        return vf.read_text(encoding="utf-8", errors="ignore").strip() or "3.0"
-    return "3.0"
+        return vf.read_text(encoding="utf-8", errors="ignore").strip() or "7.0.0"
+    return "7.0.0"
 
 def _file_min_size(p: Path, min_bytes: int) -> bool:
     try:
@@ -1083,6 +1411,50 @@ def compute_workspace_status(root_dir: Path, dev_override: dict | None = None) -
     has_a10_d11 = has_a10_common and _file_min_size(a10_dir / "ygr_overlay_d11.tar", 50 * 1024 * 1024)
     has_a10_d10 = has_a10_common and _file_min_size(a10_dir / "ygr_overlay_d10.tar", 50 * 1024 * 1024)
     has_a10 = has_a10_d111 or has_a10_d101 or has_a10_d11 or has_a10_d10
+    a10_26_dir = build_dir / "d111_ios26"
+    has_a10_26_base = (
+        _file_min_size(a10_26_dir / "ygr_binpack.dmg", 1024 * 1024)
+        and (
+            _file_min_size(a10_26_dir / "ygr_a10_installer_rd.dmg", 20 * 1024 * 1024)
+            or _file_min_size(a10_26_dir / "rd_stage2_17.dmg", 20 * 1024 * 1024)
+        )
+        and _file_min_size(a10_26_dir / "26images/root.dmg", 1024 * 1024 * 1024)
+        and _file_min_size(a10_26_dir / "26images/os.dmg", 1024 * 1024 * 1024)
+        and all(
+            _file_min_size(a10_26_dir / "26images" / fn, 1) or _file_min_size(root_dir / "deps_ios26/26images" / fn, 1)
+            for fn in ("app.dmg.root_hash", "app.dmg.trustcache", "os.dmg.root_hash", "os.dmg.trustcache")
+        )
+    )
+    has_a10_26_rd1_d111 = (
+        _file_min_size(a10_26_dir / "ygr_a10_stage1_rd.dmg", 20 * 1024 * 1024)
+        or _file_min_size(a10_26_dir / "rd_stage1_15.dmg", 20 * 1024 * 1024)
+    )
+    has_a10_26_rd1_d101 = (
+        _file_min_size(a10_26_dir / "rd_stage1_15_d101.dmg", 20 * 1024 * 1024)
+        or has_a10_26_rd1_d111
+    )
+    has_a10_26_intel_kc = _file_min_size(a10_26_dir / "deps/built/kernelcache_d111_26.7.5.im4p", 5 * 1024 * 1024)
+    has_a10_26_qc_kc = (
+        _file_min_size(a10_26_dir / "deps/built/kernelcache_d11_qc_26.7.5.im4p", 5 * 1024 * 1024)
+        and (a10_26_dir / "deps/built/.qc_relink_v3").is_file()
+    )
+    has_a10_d111_ios26 = has_a10_26_base and has_a10_26_rd1_d111 and has_a10_26_intel_kc and (
+        _file_min_size(a10_26_dir / "ygr_overlay_d111.tar", 50 * 1024 * 1024)
+        or _file_min_size(a10_26_dir / "ygr_overlay_d111ap.tar", 50 * 1024 * 1024)
+    )
+    has_a10_d101_ios26 = has_a10_26_base and has_a10_26_rd1_d101 and has_a10_26_intel_kc and (
+        _file_min_size(a10_26_dir / "ygr_overlay_d101.tar", 50 * 1024 * 1024)
+        or _file_min_size(a10_26_dir / "ygr_overlay_d101ap.tar", 50 * 1024 * 1024)
+    )
+    has_a10_d11_ios26 = has_a10_26_base and has_a10_26_rd1_d111 and has_a10_26_qc_kc and (
+        _file_min_size(a10_26_dir / "ygr_overlay_d11.tar", 50 * 1024 * 1024)
+        or _file_min_size(a10_26_dir / "ygr_overlay_d11ap.tar", 50 * 1024 * 1024)
+    )
+    has_a10_d10_ios26 = has_a10_26_base and has_a10_26_rd1_d101 and has_a10_26_qc_kc and (
+        _file_min_size(a10_26_dir / "ygr_overlay_d10.tar", 50 * 1024 * 1024)
+        or _file_min_size(a10_26_dir / "ygr_overlay_d10ap.tar", 50 * 1024 * 1024)
+    )
+    has_a10_26 = has_a10_d111_ios26 or has_a10_d101_ios26 or has_a10_d11_ios26 or has_a10_d10_ios26
     block_dir = build_dir / "engine/block"
     blocks = sorted([p.name for p in block_dir.glob("*.bin")]) if block_dir.is_dir() else []
     state_file = build_dir / ".install_state"
@@ -1121,6 +1493,39 @@ def compute_workspace_status(root_dir: Path, dev_override: dict | None = None) -
             if mark.is_file():
                 install_state_a10 = "STEP 1/2 done (Next: STEP 2/2)"
                 break
+    a10_26_boot_dir = a10_26_dir / "boot"
+    install_state_a10_ios26 = ""
+    has_a10_bundle_d111_ios26 = False
+    has_a10_bundle_d101_ios26 = False
+    has_a10_bundle_d11_ios26 = False
+    has_a10_bundle_d10_ios26 = False
+    if a10_26_boot_dir.is_dir():
+        dev_ecid = str(dev.get("ecid") or "").upper().removeprefix("0X").lstrip("0")
+        for bsub in a10_26_boot_dir.iterdir():
+            if not bsub.is_dir() or bsub.name.startswith((".", "_")):
+                continue
+            if dev_ecid and bsub.name.upper().lstrip("0") != dev_ecid:
+                continue
+            if _file_min_size(bsub / "llb.img4", 100 * 1024) and (bsub / ".install_done").is_file():
+                bf = bsub / ".board"
+                bval = bf.read_text(encoding="utf-8", errors="ignore").strip().lower() if bf.is_file() else ""
+                if bval == "d101ap":
+                    has_a10_bundle_d101_ios26 = True
+                elif bval == "d11ap":
+                    has_a10_bundle_d11_ios26 = True
+                elif bval == "d10ap":
+                    has_a10_bundle_d10_ios26 = True
+                elif bval == "d111ap":
+                    has_a10_bundle_d111_ios26 = True
+        marks_26 = (
+            [a10_26_boot_dir / dev_ecid / ".stage1_done"]
+            if dev_ecid and (a10_26_boot_dir / dev_ecid).is_dir()
+            else list(a10_26_boot_dir.glob("*/.stage1_done"))
+        )
+        for mark in marks_26:
+            if mark.is_file():
+                install_state_a10_ios26 = "STEP 1/2 done (Next: STEP 2/2)"
+                break
     if dev.get("target_id") == "d111_ios18":
         prep_ready = has_a10_d111
     elif dev.get("target_id") == "d101_ios18":
@@ -1129,12 +1534,20 @@ def compute_workspace_status(root_dir: Path, dev_override: dict | None = None) -
         prep_ready = has_a10_d11
     elif dev.get("target_id") == "d10_ios18":
         prep_ready = has_a10_d10
+    elif dev.get("target_id") == "d111_ios26":
+        prep_ready = has_a10_d111_ios26
+    elif dev.get("target_id") == "d101_ios26":
+        prep_ready = has_a10_d101_ios26
+    elif dev.get("target_id") == "d11_ios26":
+        prep_ready = has_a10_d11_ios26
+    elif dev.get("target_id") == "d10_ios26":
+        prep_ready = has_a10_d10_ios26
     elif dev.get("target_id") == "n66_ios16":
         prep_ready = has_a9_n66
     elif dev.get("target_id") == "n71_ios16":
         prep_ready = has_a9
     else:
-        prep_ready = has_a9 or has_a9_n66 or has_a10
+        prep_ready = has_a9 or has_a9_n66 or has_a10 or has_a10_26
     return {
         "version": read_version(root_dir),
         "platform": "macOS" if sys.platform == "darwin" else "Linux",
@@ -1154,19 +1567,28 @@ def compute_workspace_status(root_dir: Path, dev_override: dict | None = None) -
         "prepare_ready_a10_d101": has_a10_d101,
         "prepare_ready_a10_d11": has_a10_d11,
         "prepare_ready_a10_d10": has_a10_d10,
+        "prepare_ready_a10_d111_ios26": has_a10_d111_ios26,
+        "prepare_ready_a10_d101_ios26": has_a10_d101_ios26,
+        "prepare_ready_a10_d11_ios26": has_a10_d11_ios26,
+        "prepare_ready_a10_d10_ios26": has_a10_d10_ios26,
         "has_a10_bundle_d111": has_a10_bundle_d111,
         "has_a10_bundle_d101": has_a10_bundle_d101,
         "has_a10_bundle_d11": has_a10_bundle_d11,
         "has_a10_bundle_d10": has_a10_bundle_d10,
+        "has_a10_bundle_d111_ios26": has_a10_bundle_d111_ios26,
+        "has_a10_bundle_d101_ios26": has_a10_bundle_d101_ios26,
+        "has_a10_bundle_d11_ios26": has_a10_bundle_d11_ios26,
+        "has_a10_bundle_d10_ios26": has_a10_bundle_d10_ios26,
         "active_target": dev.get("target_id", ""),
         "boot_blocks": blocks,
         "has_boot_block": len(blocks) > 0,
         "install_state": install_state,
         "install_state_a10": install_state_a10,
+        "install_state_a10_ios26": install_state_a10_ios26,
     }
 
 USB_EXCLUSIVE_CMDS = {
-    "install", "boot", "ssh-ramdisk", "uninstall", "fetch-preboot",
+    "install", "upgrade", "boot", "ssh-ramdisk", "uninstall", "fetch-preboot",
     "patch", "install-app", "sideload", "panic-check", "panic-send",
 }
 
@@ -1187,6 +1609,7 @@ class BridgeState:
         self._dev_stop = threading.Event()
         self._dev_wake = threading.Event()
         self.log_lines: list[dict] = []
+        self.dl_progress: dict | None = None
         self.live_line: dict | None = None
         self.sse_clients: list[queue.Queue] = []
         self.askpass_event = threading.Event()
@@ -1309,6 +1732,9 @@ class BridgeState:
                         self.log_lines = self.log_lines[-1000:]
             elif event_type in ("started", "finished"):
                 self.live_line = None
+                self.dl_progress = None
+            elif event_type == "progress":
+                self.dl_progress = dict(payload) if payload.get("active") else None
             dead = []
             for q in self.sse_clients:
                 try:
@@ -1410,10 +1836,68 @@ class BridgeState:
         last_live: str | None = None
         in_err_marker = False
         in_raw_tb = False
+        skip_hdiutil_cont = False
+        dl_label_hint = "Downloading..."
+        last_prog_ts = 0.0
+        dl_re = re.compile(r"^\[DL\]\s+(.+?)\s*\|\s*([0-9]+(?:\.[0-9]+)?)%\s*\|\s*(.+?)\s*\|\s*(.+?)\s*$")
+        curl_bar_re = re.compile(r"^[#O=\-\s]*([0-9]{1,3}(?:\.[0-9]+)?)%\s*$")
+        hint_re = re.compile(r"^(?:\[\*\]\s*Downloading\s+|GET\s+|\[GET\]\s+)(.+?)(?:\.\.\.|$)")
+
+        def maybe_emit_progress(line_txt: str) -> None:
+            nonlocal dl_label_hint, last_prog_ts
+            s = line_txt.strip()
+            if not s:
+                return
+            mh = hint_re.match(s)
+            if mh:
+                dl_label_hint = mh.group(1).strip().rstrip(".")
+                return
+            m = dl_re.match(s)
+            if m:
+                lbl, pct_s, detail, speed = m.group(1).strip(), m.group(2), m.group(3).strip(), m.group(4).strip()
+                pct = max(0.0, min(100.0, float(pct_s)))
+                is_done = speed.lower() == "done" or pct >= 100.0
+                now = time.monotonic()
+                if not is_done and (now - last_prog_ts) < 0.25:
+                    return
+                last_prog_ts = now
+                self.broadcast("progress", {
+                    "run_id": run_id,
+                    "active": not is_done,
+                    "label": lbl,
+                    "percent": round(pct, 1),
+                    "detail": detail,
+                    "speed": "" if is_done else speed,
+                })
+                return
+            mc = curl_bar_re.match(s)
+            if mc:
+                pct = max(0.0, min(100.0, float(mc.group(1))))
+                is_done = pct >= 100.0
+                now = time.monotonic()
+                if not is_done and (now - last_prog_ts) < 0.25:
+                    return
+                last_prog_ts = now
+                self.broadcast("progress", {
+                    "run_id": run_id,
+                    "active": not is_done,
+                    "label": dl_label_hint,
+                    "percent": round(pct, 1),
+                    "detail": "",
+                    "speed": "",
+                })
 
         def emit_committed_line(line_txt: str) -> None:
-            nonlocal in_err_marker, in_raw_tb
+            nonlocal in_err_marker, in_raw_tb, skip_hdiutil_cont
             s = line_txt.strip()
+            if s.startswith("hdiutil: WARNING:") and "is deprecated" in s:
+                skip_hdiutil_cont = not s.endswith("instead.")
+                return
+            if skip_hdiutil_cont:
+                if s.endswith("instead.") or not s or s.startswith(("[", "OK ", "===")):
+                    skip_hdiutil_cont = False
+                if "instead." in s or "--mountOptions" in s or "mountPoint" in s or "diskutil" in s:
+                    return
             if s == "__YGR_ERR_BEGIN__":
                 in_err_marker = True
                 return
@@ -1433,6 +1917,8 @@ class BridgeState:
                     is_err = True
             if self.stopped_by_user and is_err:
                 return
+            if not is_err:
+                maybe_emit_progress(line_txt)
             self.broadcast("log", {"run_id": run_id, "line": line_txt, "partial": False, "is_err": is_err})
 
         def emit_live() -> None:
@@ -1441,6 +1927,7 @@ class BridgeState:
                 return
             if cur_line.strip() and cur_line != last_live:
                 last_live = cur_line
+                maybe_emit_progress(cur_line)
                 self.broadcast("log", {"run_id": run_id, "line": cur_line, "partial": True, "is_err": False})
 
         def process_text(raw_txt: str) -> None:
@@ -1658,6 +2145,17 @@ def make_handler(state: BridgeState, ui_dir: Path):
                 self._send_json(200, state.probe_device_safe())
                 return
 
+            if path == "/api/forum_topics":
+                cid = derive_client_id()
+                vis = str((qs.get("visibility") or ["all"])[0] or "all")
+                try:
+                    lim = int((qs.get("limit") or ["50"])[0] or 50)
+                except ValueError:
+                    lim = 50
+                code, resp_obj = fetch_forum_topics(cid, visibility=vis, limit=lim)
+                self._send_json(code, resp_obj)
+                return
+
             if path == "/api/crash_logs":
                 res = list_device_crash_logs(state.root_dir, state.crash_cache_dir)
                 self._send_json(200, res)
@@ -1725,6 +2223,7 @@ def make_handler(state: BridgeState, ui_dir: Path):
                     hist = list(state.log_lines[-200:])
                     live = dict(state.live_line) if state.live_line else None
                     cur_run_id = state.run_id
+                    cur_prog = dict(state.dl_progress) if state.dl_progress else None
                     state.sse_clients.append(q)
                 try:
                     sync_payload = {
@@ -1734,6 +2233,7 @@ def make_handler(state: BridgeState, ui_dir: Path):
                         "lines": [str(h.get("line", "")) for h in hist],
                         "entries": [{"line": str(h.get("line", "")), "is_err": bool(h.get("is_err", False))} for h in hist],
                         "live": str(live.get("line", "")) if live is not None else None,
+                        "progress": cur_prog,
                     }
                     self.wfile.write(f"data: {json.dumps(sync_payload)}\n\n".encode("utf-8"))
                     self.wfile.flush()
@@ -1897,6 +2397,12 @@ def make_handler(state: BridgeState, ui_dir: Path):
                     str(data.get("password1") or ""),
                     str(data.get("password2") or ""),
                 )
+                self._send_json(code, resp_obj)
+                return
+
+            if path == "/api/forum_topic_create":
+                cid = derive_client_id()
+                code, resp_obj = create_forum_topic(cid, data, state.root_dir, state.cache_dir)
                 self._send_json(code, resp_obj)
                 return
 

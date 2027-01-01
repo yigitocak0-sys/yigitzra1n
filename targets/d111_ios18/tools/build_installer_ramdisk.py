@@ -1033,25 +1033,25 @@ def build_hfsx(stage_dir: str, out_dmg: str, size_mb: int) -> int:
         os.remove(out_dmg)
     subprocess.check_call(["dd", "if=/dev/zero", f"of={out_dmg}", "bs=1m", f"count={size_mb}"], stderr=subprocess.DEVNULL)
     dev = subprocess.check_output(
-        ["hdiutil", "attach", "-nomount", "-imagekey", "diskimage-class=CRawDiskImage", out_dmg], text=True
+        ["hdiutil", "attach", "-nomount", "-imagekey", "diskimage-class=CRawDiskImage", out_dmg], text=True, stderr=subprocess.DEVNULL
     ).splitlines()[0].split()[0]
     try:
         rdev = dev.replace("/dev/disk", "/dev/rdisk", 1)
         subprocess.check_call(["newfs_hfs", "-s", "-v", "ygrinst18", rdev], stdout=subprocess.DEVNULL)
     finally:
-        subprocess.check_call(["hdiutil", "detach", dev], stdout=subprocess.DEVNULL)
+        subprocess.check_call(["hdiutil", "detach", dev], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     mnt = out_dmg + ".mnt"
     os.makedirs(mnt, exist_ok=True)
     dev = subprocess.check_output(
-        ["hdiutil", "attach", "-nobrowse", "-imagekey", "diskimage-class=CRawDiskImage", "-mountpoint", mnt, out_dmg], text=True
+        ["hdiutil", "attach", "-nobrowse", "-imagekey", "diskimage-class=CRawDiskImage", "-mountpoint", mnt, out_dmg], text=True, stderr=subprocess.DEVNULL
     ).splitlines()[0].split()[0]
     try:
         subprocess.check_call(["ditto", "--hfsCompression", "--noextattr", "--noqtn", "--noacl", stage_dir, mnt])
         used_kb = int(subprocess.check_output(["df", "-k", mnt], text=True).splitlines()[1].split()[2])
         subprocess.check_call(["sync"])
     finally:
-        subprocess.check_call(["hdiutil", "detach", dev], stdout=subprocess.DEVNULL)
+        subprocess.check_call(["hdiutil", "detach", dev], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         os.rmdir(mnt)
     return used_kb
 
@@ -1084,7 +1084,7 @@ def build_installer_ramdisk(rd_im4p: str, img4_bin: str, hfsplus_bin: str, out_d
 
         dev = subprocess.check_output(
             ["hdiutil", "attach", "-readonly", "-nobrowse", "-owners", "on",
-             "-imagekey", "diskimage-class=CRawDiskImage", "-mountpoint", mnt, apple_dmg], text=True
+             "-imagekey", "diskimage-class=CRawDiskImage", "-mountpoint", mnt, apple_dmg], text=True, stderr=subprocess.DEVNULL
         ).splitlines()[0].split()[0]
         try:
             rd_tar = os.path.join(td, "rd.tar")
@@ -1099,17 +1099,17 @@ def build_installer_ramdisk(rd_im4p: str, img4_bin: str, hfsplus_bin: str, out_d
                 ".",
             ])
         finally:
-            subprocess.check_call(["hdiutil", "detach", dev, "-force"], stdout=subprocess.DEVNULL)
+            subprocess.check_call(["hdiutil", "detach", dev, "-force"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         dev2 = subprocess.check_output(
             ["hdiutil", "attach", "-readonly", "-nobrowse",
-             "-imagekey", "diskimage-class=CRawDiskImage", "-mountpoint", mnt, apple_dmg], text=True
+             "-imagekey", "diskimage-class=CRawDiskImage", "-mountpoint", mnt, apple_dmg], text=True, stderr=subprocess.DEVNULL
         ).splitlines()[0].split()[0]
         master_passwd = os.path.join(td, "master.passwd")
         try:
             shutil.copyfile(os.path.join(mnt, "private", "etc", "master.passwd"), master_passwd)
         finally:
-            subprocess.check_call(["hdiutil", "detach", dev2, "-force"], stdout=subprocess.DEVNULL)
+            subprocess.check_call(["hdiutil", "detach", dev2, "-force"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         subprocess.check_call(["tar", "-xf", rd_tar, "-C", stage])
         mp_dst = os.path.join(stage, "private", "etc", "master.passwd")

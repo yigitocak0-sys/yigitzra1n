@@ -1,20 +1,34 @@
-# yigitzra1n v6.2.3
+# yigitzra1n v7.0.0
 
-**iOS 16.7.16 for iPhone 6s & iPhone 6s Plus, and iOS 18.7.12 for iPhone 7 & iPhone 7 Plus — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
+**iOS 16.7.16 for iPhone 6s & iPhone 6s Plus, iOS 18.7.12 and iOS 26.7.5 for iPhone 7 & iPhone 7 Plus — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
 > **Website, Install Guide & Forum:** [yigitzra1n.com](https://yigitzra1n.com) — for step-by-step guidance, community forum, and more about the project.
 >
-> [English](#whats-new-in-v60) · [Türkçe](#türkçe)
+> [English](#whats-new-in-v700) · [Türkçe](#türkçe)
 
 <img src="docs/devices.jpg" alt="iPhone 6s running iOS 16.7.16 and iPhone 7 Plus running iOS 18.7.12 with yigitzra1n" width="480" />
 
 Hi, I'm Yiğit Ocak. I built yigitzra1n to install and tethered-boot newer iOS releases on devices Apple dropped after iOS 15:
 - **iPhone 6s (`N71` Samsung & `N71m` TSMC · A9):** iOS **16.7.16** (`20H392`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
 - **iPhone 6s Plus (`N66` Samsung & `N66m` TSMC · A9):** iOS **16.7.16** (`20H392`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
-- **iPhone 7 Plus Intel (`D111AP` · `iPhone9,4` · A10) & iPhone 7 Intel (`D101AP` · `iPhone9,3` · A10):** iOS **18.7.12** (`22H390`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
-- **iPhone 7 Plus Qualcomm (`D11AP` · `iPhone9,2` · A10) & iPhone 7 Qualcomm (`D10AP` · `iPhone9,1` · A10) *(Experimental)*:** iOS **18.7.12** (`22H390`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
+- **iPhone 7 Plus Intel (`D111AP` · `iPhone9,4` · A10) & iPhone 7 Intel (`D101AP` · `iPhone9,3` · A10):** iOS **18.7.12** (`22H390`, *recommended for daily use*) and iOS **26.7.5** (`23H250`, **Beta**) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
+- **iPhone 7 Plus Qualcomm (`D11AP` · `iPhone9,2` · A10) & iPhone 7 Qualcomm (`D10AP` · `iPhone9,1` · A10) *(Experimental)*:** iOS **18.7.12** (`22H390`) and iOS **26.7.5** (`23H250`, **Beta**) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
+
+> **iOS 26 Beta notice:** iOS 26.7.5 support is currently **Beta** and has not finished full end-to-end clean Linux/Qualcomm install testing yet. **I recommend iOS 18.7.12** for daily use on iPhone 7 and 7 Plus.
 
 All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n.app` are built into the image during `prepare`.
+
+## What's new in v7.0.0
+
+- **iOS 18.7.12 optimization pack:** Fresh installs ship with `balanced` enabled; switch between `stock`, `balanced`, and `ultra` in `yigitzra1n.app`. Fixed `disabled.plist` sync, `helper timed out`, and SpringBoard respring.
+- **Redesigned `yigitzra1n.app`.**
+- **iOS 26.7.5 (`23H250`, Beta) and direct upgrade:** Added isolated `*_ios26` targets (I still recommend iOS 18.7.12 for daily use) and `yigitzra1n upgrade` to move from iOS 18 without erasing `Data`.
+- **Faster Linux `prepare`:** Cut the Linux iOS 26 build from `58m 45s` to `26m 18s` and added download percentages. Kept all v6.2.x fixes plus `.aea`/SFTP retries, macOS 11 CLT fix, and `boot --force`.
+- **v6.2.3 users:** Run `Update` or `install-app`. No reinstall needed.
+
+## Major updates
+
+See [UPDATES.md](UPDATES.md) for the short list of major updates from **v1.0 (iPhone 6s TSMC only)** to **v7.0.0**. Detailed `v6.2.3`–`v6.0.6` notes are in [Previous releases](#previous-releases).
 
 ## What's new in v6.0
 
@@ -23,6 +37,133 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 - **Desktop App redesign & USB fix:** Cleaner UI, faster background USB/DFU detection that doesn't conflict with `irecovery`, and fixed Manual DFU timing.
 - **SSH & Security:** Fresh installs keep `sshd` on USB localhost by default; added Wi-Fi SSH toggle and root password settings inside `yigitzra1n.app`.
 - **Stability fixes:** Auto-recovery for stale A10 LLB bundles, PosterBoard dylib check on `patch`, and macOS `fetch_deps` mount fix.
+
+## Supported devices
+
+| Device | Model / Board | Target ID | Target iOS | Host OS | SEP & Baseband | Touch ID | Status |
+|---|---|---|---|---|---|---|---|
+| **iPhone 6s** (4.7", A9 · Samsung & TSMC) | `iPhone8,1` · `N71` / `N71m` | `n71_ios16` | iOS 16.7.16 (`20H392`) | macOS 11+ & Linux `x86_64` | Yes | No | Tested |
+| **iPhone 6s Plus** (5.5", A9 · Samsung & TSMC) | `iPhone8,2` · `N66` / `N66m` | `n66_ios16` | iOS 16.7.16 (`20H392`) | macOS 11+ & Linux `x86_64` | Yes | No | Supported |
+| **iPhone 7 Plus** (5.5", A10 Intel) | `iPhone9,4` · `D111AP` | `d111_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Yes | Yes | Tested |
+| **iPhone 7** (4.7", A10 Intel) | `iPhone9,3` · `D101AP` | `d101_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Yes | Yes | Tested |
+| **iPhone 7 Plus** (5.5", A10 Qualcomm) | `iPhone9,2` · `D11AP` | `d11_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Yes | Yes | Experimental |
+| **iPhone 7** (4.7", A10 Qualcomm) | `iPhone9,1` · `D10AP` | `d10_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Yes | Yes | Experimental |
+| **iPhone 7 Plus** (5.5", A10 Intel) | `iPhone9,4` · `D111AP` | `d111_ios26` | iOS 26.7.5 (`23H250`) | macOS 11+ & Linux `x86_64` | Yes | Yes | Beta |
+| **iPhone 7** (4.7", A10 Intel) | `iPhone9,3` · `D101AP` | `d101_ios26` | iOS 26.7.5 (`23H250`) | macOS 11+ & Linux `x86_64` | Yes | Yes | Beta (Experimental) |
+| **iPhone 7 Plus** (5.5", A10 Qualcomm) | `iPhone9,2` · `D11AP` | `d11_ios26` | iOS 26.7.5 (`23H250`) | macOS 11+ & Linux `x86_64` | Yes | Yes | Beta (Experimental) |
+| **iPhone 7** (4.7", A10 Qualcomm) | `iPhone9,1` · `D10AP` | `d10_ios26` | iOS 26.7.5 (`23H250`) | macOS 11+ & Linux `x86_64` | Yes | Yes | Beta (Experimental) |
+
+> Qualcomm iPhone 7 / 7 Plus targets (`iPhone9,1` / `iPhone9,2`, BDID `0x08` / `0x0a`) are **Experimental** — image, kernel, and overlay builds are verified, but live hardware testing on a physical Qualcomm device is still pending.
+
+## What works
+
+- **Real Secure Enclave:** Passcode, Keychain, iCloud, App Store, and official Apple activation (plus Touch ID on iPhone 7 / 7 Plus).
+- **Cellular & connectivity:** Voice calls, SMS, 4G/LTE mobile data, Personal Hotspot, Wi-Fi, Bluetooth, and Location Services.
+- **Audio, sensors & power:** Speakers, microphones, Siri/Dictation, Taptic Engine, camera & flash, battery percentage/charging, clean shutdown, and thermal management.
+- **On-device `yigitzra1n.app`:** Dynamic Island & Dynamic Split status bar, Always On Display (iOS 16), SSH & Security controls (Wi-Fi SSH toggle & root password), live battery/device stats, OTA updates, and built-in chat with me.
+
+## What doesn't work
+
+- No untethered boot. Whenever the phone powers off completely, you must tethered-boot it from a computer via DFU.
+- Touch ID does not work on iPhone 6s / 6s Plus (`n71_ios16` / `n66_ios16`).
+- Qualcomm iPhone 7 / 7 Plus (`d10_*` / `d11_*`) support is experimental and untested on physical hardware.
+- iOS 26.7.5 (`*_ios26`) is **Beta** (unstable; some features might not work). Clean Linux-built iOS 26 install and in-place 18 → 26 upgrade are still awaiting full end-to-end hardware verification; use **iOS 18.7.12** for daily use.
+- iPhone SE (1st gen) is not supported.
+
+## Before you start
+
+- **macOS:** macOS 11+ (Apple Silicon or Intel) with Xcode Command Line Tools (`xcode-select --install`). For iPhone 7 / 7 Plus, also install `brew install blacktop/tap/ipsw`.
+- **Linux (`x86_64`):** Ubuntu 24.04+ / 26.04 (or Debian/Arch/Fedora with `glibc >= 2.38`). Supports all targets; `doctor` and `install` offer to configure `usbmuxd` and `udev` rules automatically if missing.
+- **Cable:** Use a **USB-A to Lightning** cable. Direct USB-C to Lightning cables often stall in A9/A10 DFU.
+- **Base iOS:** Your device must be on clean stock **iOS 15.8.8** (`19H422`) before running `install`.
+- **Storage & Backup:** At least 30 GB of free disk space on your computer. Installing erases user data — back up first.
+
+## How to install
+
+### 1. Download and check dependencies
+
+Download **`yigitzra1n-v7.0.0.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+
+**macOS:**
+```bash
+git clone https://github.com/yigitocak0-sys/yigitzra1n.git
+cd yigitzra1n
+xattr -dr com.apple.quarantine .
+./yigitzra1n.sh doctor
+```
+For the desktop app, open **`yigitzra1n.app`**. On first launch it syncs itself to `~/Library/Application Support/yigitzra1n` and creates a shortcut in `/Applications`.
+
+**Linux (`x86_64`):**
+Run **`./yigitzra1n-gui`** for the desktop app, or use the CLI:
+```bash
+git clone https://github.com/yigitocak0-sys/yigitzra1n.git
+cd yigitzra1n
+./yigitzra1n.sh doctor
+```
+
+> On first run, `./yigitzra1n.sh` installs a global `yigitzra1n` command so you can run `yigitzra1n boot` from anywhere. Pass `--target n71_ios16`, `--target n66_ios16`, `--target d111_ios18`, `--target d101_ios18`, `--target d11_ios18`, or `--target d10_ios18` to override automatic USB detection.
+
+### 2. Prepare the image
+
+Click **Prepare** in the desktop app, or run:
+
+```bash
+./yigitzra1n.sh prepare
+```
+
+- **iPhone 6s / 6s Plus:** Downloads the required stock Apple IPSWs and builds the patched iOS 16.7.16 RootFS, kernel, DeviceTree, and RamDisk.
+- **iPhone 7 Plus / iPhone 7 (Intel & Qualcomm):** Fetches the required Apple firmware files, builds the A10 iOS 18.7.12 kernelcache, SEP, DeviceTree, LLB, dylibs, `yigitzra1n.app`, Procursus/Sileo/ElleKit overlay, and installer ramdisks.
+
+### 3. Install to your iPhone
+
+Make sure your phone is on clean stock **iOS 15.8.8**, connect it via USB-A, and click **Install** or run:
+
+```bash
+./yigitzra1n.sh install
+```
+
+- **iPhone 6s / 6s Plus (`POWER + HOME`):** Follow the 3 Guided DFU prompts to capture your A9 boot block and install iOS 16.7.16.
+- **iPhone 7 Plus / iPhone 7 (`POWER + VOLUME DOWN`):** Follows 2 Guided DFU steps:
+  1. **Step 1/2 (Preboot Bootstrap):** Captures the device's 15.8.8 `apticket.der`, signs the A10 boot bundle, and stages Preboot.
+  2. **Step 2/2 (Install & APFS Split):** Streams iOS 18.7.12 + overlay over USB, links baseband/FactoryData, runs the APFS Data+User split, and reboots. (If interrupted after Step 1, re-running `install` resumes directly at Step 2.)
+
+> If DFU stalls on the Apple logo or stage handoff for more than 5 seconds, unplug the Lightning cable for 1 second and plug it back in.
+
+### 4. Booting after a shutdown
+
+Whenever the phone powers off completely, enter DFU mode and click **Boot** in the desktop app, or run:
+
+```bash
+./yigitzra1n.sh boot
+```
+
+- Clean `yigitzra1n` boot logo is the default.
+- Verbose boot console: `./yigitzra1n.sh boot --verbose`
+- Sealed SSV snapshot (iPhone 6s): `./yigitzra1n.sh boot --sealed-ssv`
+
+## Other commands
+
+- `./yigitzra1n.sh upgrade --target d111_ios26` — Upgrade an existing yigitzra1n A10 iOS 18.7.12 install to iOS 26.7.5 (Beta) while keeping `Data` and `User` volumes.
+- `./yigitzra1n.sh patch` — Apply or update iPhone 6s system patches over USB (`--force`, `--rebuild`, `--restore`).
+- `./yigitzra1n.sh install-app` — Install or update `yigitzra1n.app` over USB SSH.
+- `./yigitzra1n.sh export-block` / `import-block <file.bin>` — Back up or restore your iPhone 6s A9 boot block.
+- `./yigitzra1n.sh sideload <app.ipa>` — Sideload `.ipa` files over USB (`--list`, `--uninstall <id>`).
+- `./yigitzra1n.sh panic-check` / `panic-send` — Pull panic logs or send them to me.
+- `./yigitzra1n.sh ssh-ramdisk` — Boot the maintenance SSH RamDisk (iPhone 6s).
+- `./yigitzra1n.sh uninstall` — Reset the APFS container so stock iOS 15.8.8 restores without Error 9.
+- `./yigitzra1n.sh message "your message" [--name handle]` — Send a message or bug report (`messages` shows replies).
+- `./yigitzra1n.sh clean [--target n71_ios16|n66_ios16|d111_ios18|d101_ios18|d11_ios18|d10_ios18]` — Clean local `build/` artifacts (keeps downloaded IPSWs and saved boot blocks/bundles).
+
+## Note & Contact
+
+Use this at your own risk and always back up your data first. Reach me via the in-app **Messages** tab or:
+
+- **Instagram:** `@ygtxzra1n`
+- **X (Twitter):** `@springboard_app`
+
+## Previous releases
+
+For the short list of major updates since v1.0, see [UPDATES.md](UPDATES.md).
 
 ### v6.2.3
 
@@ -91,125 +232,6 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 - Fixed A10 (`iPhone 7` / `7 Plus`) Stage 1 install boot (`a10_boot.py`) where detecting PongoOS USB was conflated with KPF/ramdisk preload (`pongo_present` vs `pongo_preloaded_stage1`), which could run `bootx` into stock iOS 15.8.8 instead of the Stage 1 ramdisk.
 - Stage 1 now boots clean PongoOS (`palera1n -l -p`) and always uploads `checkra1n-kpf-pongo`, `palera1n_flags`, and the Stage 1 ramdisk deterministically before `bootx`.
-
-## Supported devices
-
-| Device | Model / Board | Target ID | Target iOS | Host OS | SEP & Baseband | Touch ID | Status |
-|---|---|---|---|---|---|---|---|
-| **iPhone 6s** (4.7", A9 · Samsung & TSMC) | `iPhone8,1` · `N71` / `N71m` | `n71_ios16` | iOS 16.7.16 (`20H392`) | macOS 11+ & Linux `x86_64` | Yes | No | Tested |
-| **iPhone 6s Plus** (5.5", A9 · Samsung & TSMC) | `iPhone8,2` · `N66` / `N66m` | `n66_ios16` | iOS 16.7.16 (`20H392`) | macOS 11+ & Linux `x86_64` | Yes | No | Supported |
-| **iPhone 7 Plus** (5.5", A10 Intel) | `iPhone9,4` · `D111AP` | `d111_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Yes | Yes | Tested |
-| **iPhone 7** (4.7", A10 Intel) | `iPhone9,3` · `D101AP` | `d101_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Yes | Yes | Tested |
-| **iPhone 7 Plus** (5.5", A10 Qualcomm) | `iPhone9,2` · `D11AP` | `d11_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Yes | Yes | Experimental |
-| **iPhone 7** (4.7", A10 Qualcomm) | `iPhone9,1` · `D10AP` | `d10_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Yes | Yes | Experimental |
-
-> Qualcomm iPhone 7 / 7 Plus targets (`iPhone9,1` / `iPhone9,2`, BDID `0x08` / `0x0a`) are **Experimental** — image, kernel, and overlay builds are verified, but live hardware testing on a physical Qualcomm device is still pending.
-
-## What works
-
-- **Real Secure Enclave:** Passcode, Keychain, iCloud, App Store, and official Apple activation (plus Touch ID on iPhone 7 / 7 Plus).
-- **Cellular & connectivity:** Voice calls, SMS, 4G/LTE mobile data, Personal Hotspot, Wi-Fi, Bluetooth, and Location Services.
-- **Audio, sensors & power:** Speakers, microphones, Siri/Dictation, Taptic Engine, camera & flash, battery percentage/charging, clean shutdown, and thermal management.
-- **On-device `yigitzra1n.app`:** Dynamic Island & Dynamic Split status bar, Always On Display (iOS 16), SSH & Security controls (Wi-Fi SSH toggle & root password), live battery/device stats, OTA updates, and built-in chat with me.
-
-## What doesn't work
-
-- No untethered boot. Whenever the phone powers off completely, you must tethered-boot it from a computer via DFU.
-- Touch ID does not work on iPhone 6s / 6s Plus (`n71_ios16` / `n66_ios16`).
-- Qualcomm iPhone 7 / 7 Plus (`d10_ios18` / `d11_ios18`) support is experimental and untested on physical hardware.
-- iPhone SE (1st gen) is not supported.
-
-## Before you start
-
-- **macOS:** macOS 11+ (Apple Silicon or Intel) with Xcode Command Line Tools (`xcode-select --install`). For iPhone 7 / 7 Plus, also install `brew install blacktop/tap/ipsw`.
-- **Linux (`x86_64`):** Ubuntu 24.04+ / 26.04 (or Debian/Arch/Fedora with `glibc >= 2.38`). Supports all targets; `doctor` and `install` offer to configure `usbmuxd` and `udev` rules automatically if missing.
-- **Cable:** Use a **USB-A to Lightning** cable. Direct USB-C to Lightning cables often stall in A9/A10 DFU.
-- **Base iOS:** Your device must be on clean stock **iOS 15.8.8** (`19H422`) before running `install`.
-- **Storage & Backup:** At least 30 GB of free disk space on your computer. Installing erases user data — back up first.
-
-## How to install
-
-### 1. Download and check dependencies
-
-Download **`yigitzra1n-v6.2.3.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
-
-**macOS:**
-```bash
-git clone https://github.com/yigitocak0-sys/yigitzra1n.git
-cd yigitzra1n
-xattr -dr com.apple.quarantine .
-./yigitzra1n.sh doctor
-```
-For the desktop app, open **`yigitzra1n.app`**. On first launch it syncs itself to `~/Library/Application Support/yigitzra1n` and creates a shortcut in `/Applications`.
-
-**Linux (`x86_64`):**
-Run **`./yigitzra1n-gui`** for the desktop app, or use the CLI:
-```bash
-git clone https://github.com/yigitocak0-sys/yigitzra1n.git
-cd yigitzra1n
-./yigitzra1n.sh doctor
-```
-
-> On first run, `./yigitzra1n.sh` installs a global `yigitzra1n` command so you can run `yigitzra1n boot` from anywhere. Pass `--target n71_ios16`, `--target n66_ios16`, `--target d111_ios18`, `--target d101_ios18`, `--target d11_ios18`, or `--target d10_ios18` to override automatic USB detection.
-
-### 2. Prepare the image
-
-Click **Prepare** in the desktop app, or run:
-
-```bash
-./yigitzra1n.sh prepare
-```
-
-- **iPhone 6s / 6s Plus:** Downloads the required stock Apple IPSWs and builds the patched iOS 16.7.16 RootFS, kernel, DeviceTree, and RamDisk.
-- **iPhone 7 Plus / iPhone 7 (Intel & Qualcomm):** Fetches the required Apple firmware files, builds the A10 iOS 18.7.12 kernelcache, SEP, DeviceTree, LLB, dylibs, `yigitzra1n.app`, Procursus/Sileo/ElleKit overlay, and installer ramdisks.
-
-### 3. Install to your iPhone
-
-Make sure your phone is on clean stock **iOS 15.8.8**, connect it via USB-A, and click **Install** or run:
-
-```bash
-./yigitzra1n.sh install
-```
-
-- **iPhone 6s / 6s Plus (`POWER + HOME`):** Follow the 3 Guided DFU prompts to capture your A9 boot block and install iOS 16.7.16.
-- **iPhone 7 Plus / iPhone 7 (`POWER + VOLUME DOWN`):** Follows 2 Guided DFU steps:
-  1. **Step 1/2 (Preboot Bootstrap):** Captures the device's 15.8.8 `apticket.der`, signs the A10 boot bundle, and stages Preboot.
-  2. **Step 2/2 (Install & APFS Split):** Streams iOS 18.7.12 + overlay over USB, links baseband/FactoryData, runs the APFS Data+User split, and reboots. (If interrupted after Step 1, re-running `install` resumes directly at Step 2.)
-
-> If DFU stalls on the Apple logo or stage handoff for more than 5 seconds, unplug the Lightning cable for 1 second and plug it back in.
-
-### 4. Booting after a shutdown
-
-Whenever the phone powers off completely, enter DFU mode and click **Boot** in the desktop app, or run:
-
-```bash
-./yigitzra1n.sh boot
-```
-
-- Clean `yigitzra1n` boot logo is the default.
-- Verbose boot console: `./yigitzra1n.sh boot --verbose`
-- Sealed SSV snapshot (iPhone 6s): `./yigitzra1n.sh boot --sealed-ssv`
-
-## Other commands
-
-- `./yigitzra1n.sh patch` — Apply or update iPhone 6s system patches over USB (`--force`, `--rebuild`, `--restore`).
-- `./yigitzra1n.sh install-app` — Install or update `yigitzra1n.app` over USB SSH.
-- `./yigitzra1n.sh export-block` / `import-block <file.bin>` — Back up or restore your iPhone 6s A9 boot block.
-- `./yigitzra1n.sh sideload <app.ipa>` — Sideload `.ipa` files over USB (`--list`, `--uninstall <id>`).
-- `./yigitzra1n.sh panic-check` / `panic-send` — Pull panic logs or send them to me.
-- `./yigitzra1n.sh ssh-ramdisk` — Boot the maintenance SSH RamDisk (iPhone 6s).
-- `./yigitzra1n.sh uninstall` — Reset the APFS container so stock iOS 15.8.8 restores without Error 9.
-- `./yigitzra1n.sh message "your message" [--name handle]` — Send a message or bug report (`messages` shows replies).
-- `./yigitzra1n.sh clean [--target n71_ios16|n66_ios16|d111_ios18|d101_ios18|d11_ios18|d10_ios18]` — Clean local `build/` artifacts (keeps downloaded IPSWs and saved boot blocks/bundles).
-
-## Note & Contact
-
-Use this at your own risk and always back up your data first. Reach me via the in-app **Messages** tab or:
-
-- **Instagram:** `@ygtxzra1n`
-- **X (Twitter):** `@springboard_app`
-
-## Previous releases
 
 ### Earlier in v6.0.5
 
@@ -335,6 +357,7 @@ Use this at your own risk and always back up your data first. Reach me via the i
 - **gmdz666** ([GitHub: gmdz666/yigitzra1n-n66ap](https://github.com/gmdz666/yigitzra1n-n66ap)) for iPhone 6s Plus (`n66ap`) port work and contributions.
 - **drift0x / plusra1n** ([GitHub: drift0x/plusra1n](https://github.com/drift0x/plusra1n)) for the PMU transplant reference.
 - **A10 iOS 18 Port Research References:** [amy-and-nicole/iphone-7-7p-ios-18](https://github.com/amy-and-nicole/iphone-7-7p-ios-18), [asdfugil](https://github.com/asdfugil) (`openra1n`, `iBootpatch2`), [crystall1nedev](https://github.com/crystall1nedev) (SSV/SEP research), and [khanhduytran0](https://github.com/khanhduytran0).
+- **A10 / iOS 26 Research Inspiration:** I appreciate the prior community A10/iOS 26 research that inspired this direction; yigitzra1n implements its own dynamic clean-room pipeline, patches, and userspace components.
 - **checkm8:** [axi0mX](https://github.com/axi0mX)
 - **blackbird:** Pangu Team & [littlelailo](https://github.com/littlelailo)
 - **PongoOS & checkra1n:** checkra1n team
@@ -347,17 +370,31 @@ Use this at your own risk and always back up your data first. Reach me via the i
 <a id="türkçe"></a>
 # Türkçe
 
-**iPhone 6s ve iPhone 6s Plus için iOS 16.7.16, iPhone 7 ve iPhone 7 Plus için iOS 18.7.12 — Masaüstü Uygulaması + CLI, Gerçek SEP, Baseband, Sileo ve `yigitzra1n.app`.**
+**iPhone 6s ve iPhone 6s Plus için iOS 16.7.16, iPhone 7 ve iPhone 7 Plus için iOS 18.7.12 ve iOS 26.7.5 — Masaüstü Uygulaması + CLI, Gerçek SEP, Baseband, Sileo ve `yigitzra1n.app`.**
 
 > **Web sitesi, Kurulum Rehberi ve Forum:** [yigitzra1n.com](https://yigitzra1n.com) — adım adım kurulum rehberi, topluluk forumu ve proje hakkında daha fazla bilgi için.
 
 Selamlar, ben Yiğit Ocak. Apple'ın iOS 15'ten sonra desteğini kestiği cihazlara güncel iOS sürümlerini kurup tethered şekilde açabilmek için yigitzra1n'i yazdım:
 - **iPhone 6s (`N71` Samsung ve `N71m` TSMC · A9):** macOS (Apple Silicon ve Intel) ile Linux (`x86_64`) üzerinde **iOS 16.7.16** (`20H392`).
 - **iPhone 6s Plus (`N66` Samsung ve `N66m` TSMC · A9):** macOS (Apple Silicon ve Intel) ile Linux (`x86_64`) üzerinde **iOS 16.7.16** (`20H392`).
-- **iPhone 7 Plus Intel (`D111AP` · `iPhone9,4` · A10) ve iPhone 7 Intel (`D101AP` · `iPhone9,3` · A10):** macOS (Apple Silicon ve Intel) ile Linux (`x86_64`) üzerinde **iOS 18.7.12** (`22H390`).
-- **iPhone 7 Plus Qualcomm (`D11AP` · `iPhone9,2` · A10) ve iPhone 7 Qualcomm (`D10AP` · `iPhone9,1` · A10) *(Deneysel)*:** macOS (Apple Silicon ve Intel) ile Linux (`x86_64`) üzerinde **iOS 18.7.12** (`22H390`).
+- **iPhone 7 Plus Intel (`D111AP` · `iPhone9,4` · A10) ve iPhone 7 Intel (`D101AP` · `iPhone9,3` · A10):** macOS (Apple Silicon ve Intel) ile Linux (`x86_64`) üzerinde **iOS 18.7.12** (`22H390`, *günlük kullanım için tavsiyemdir*) ve **iOS 26.7.5** (`23H250`, **Beta**).
+- **iPhone 7 Plus Qualcomm (`D11AP` · `iPhone9,2` · A10) ve iPhone 7 Qualcomm (`D10AP` · `iPhone9,1` · A10) *(Deneysel)*:** macOS (Apple Silicon ve Intel) ile Linux (`x86_64`) üzerinde **iOS 18.7.12** (`22H390`) ve **iOS 26.7.5** (`23H250`, **Beta**).
+
+> **iOS 26 Beta uyarısı:** iOS 26.7.5 desteği şu an **Beta** aşamasındadır ve Linux/Qualcomm üzerinde uçtan uca temiz kurulum testi henüz tamamlanmadı. **Günlük kullanım için iPhone 7 ve 7 Plus'ta iOS 18.7.12 tavsiyemdir.**
 
 Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yigitzra1n.app` `prepare` aşamasında imaja gömülür.
+
+## v7.0.0 ile neler yeni?
+
+- **iOS 18.7.12 optimizasyon paketi:** Yeni kurulumlar `balanced` açık gelir; `yigitzra1n.app` içinden `stock`, `balanced` ve `ultra` seçilebilir. `disabled.plist` eşitlemesi, `helper timed out` ve SpringBoard respring düzeltildi.
+- **Yeniden tasarlanan `yigitzra1n.app`.**
+- **iOS 26.7.5 (`23H250`, Beta) ve doğrudan yükseltme:** İzole `*_ios26` hedefleri (günlük kullanım için iOS 18.7.12 önerimdir) ve `Data` bölümünü silmeden iOS 18'den geçiş için `yigitzra1n upgrade` eklendi.
+- **Daha hızlı Linux `prepare`:** Linux iOS 26 derleme süresi `58m 45s` yerine `26m 18s` sürüyor; indirme yüzdesi eklendi. Tüm v6.2.x düzeltmeleri, `.aea`/SFTP yeniden denemesi, macOS 11 CLT düzeltmesi ve `boot --force` eklendi.
+- **v6.2.3 kullanıcıları:** Yeniden kurmadan `Update` veya `install-app` çalıştırman yeterli.
+
+## Ana güncellemeler
+
+**v1.0 (yalnızca iPhone 6s TSMC)** sürümünden **v7.0.0** sürümüne kadar ana güncellemeler için [UPDATES.md](UPDATES.md#türkçe) dosyasına bakabilirsin. Ayrıntılı `v6.2.3`–`v6.0.6` notları [Önceki sürümler](#önceki-sürümler) bölümündedir.
 
 ## v6.0 ile neler yeni?
 
@@ -366,6 +403,133 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 - **Yeni masaüstü arayüzü ve USB düzeltmesi:** Daha sade arayüz, arka planda `irecovery` ile çakışmayan hızlı USB/DFU algılama ve Manual DFU zamanlama düzeltmesi.
 - **SSH ve Güvenlik:** Yeni kurulumlarda `sshd` varsayılan olarak USB üzerinden çalışır; `yigitzra1n.app` içine Wi-Fi SSH ve root parolası ayarları eklendi.
 - **Kararlılık düzeltmeleri:** Eskiyen A10 LLB için otomatik yenileme, `patch` sırasında PosterBoard dylib kontrolü ve macOS `fetch_deps` mount düzeltmesi.
+
+## Desteklenen cihazlar
+
+| Cihaz | Model / Board | Hedef ID | Hedef iOS | Bilgisayar | SEP & Baseband | Touch ID | Durum |
+|---|---|---|---|---|---|---|---|
+| **iPhone 6s** (4.7", A9 · Samsung & TSMC) | `iPhone8,1` · `N71` / `N71m` | `n71_ios16` | iOS 16.7.16 (`20H392`) | macOS 11+ & Linux `x86_64` | Evet | Hayır | Test edildi |
+| **iPhone 6s Plus** (5.5", A9 · Samsung & TSMC) | `iPhone8,2` · `N66` / `N66m` | `n66_ios16` | iOS 16.7.16 (`20H392`) | macOS 11+ & Linux `x86_64` | Evet | Hayır | Destekleniyor |
+| **iPhone 7 Plus** (5.5", A10 Intel) | `iPhone9,4` · `D111AP` | `d111_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Evet | Evet | Test edildi |
+| **iPhone 7** (4.7", A10 Intel) | `iPhone9,3` · `D101AP` | `d101_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Evet | Evet | Test edildi |
+| **iPhone 7 Plus** (5.5", A10 Qualcomm) | `iPhone9,2` · `D11AP` | `d11_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Evet | Evet | Deneysel |
+| **iPhone 7** (4.7", A10 Qualcomm) | `iPhone9,1` · `D10AP` | `d10_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Evet | Evet | Deneysel |
+| **iPhone 7 Plus** (5.5", A10 Intel) | `iPhone9,4` · `D111AP` | `d111_ios26` | iOS 26.7.5 (`23H250`) | macOS 11+ & Linux `x86_64` | Evet | Evet | Beta |
+| **iPhone 7** (4.7", A10 Intel) | `iPhone9,3` · `D101AP` | `d101_ios26` | iOS 26.7.5 (`23H250`) | macOS 11+ & Linux `x86_64` | Evet | Evet | Beta (Deneysel) |
+| **iPhone 7 Plus** (5.5", A10 Qualcomm) | `iPhone9,2` · `D11AP` | `d11_ios26` | iOS 26.7.5 (`23H250`) | macOS 11+ & Linux `x86_64` | Evet | Evet | Beta (Deneysel) |
+| **iPhone 7** (4.7", A10 Qualcomm) | `iPhone9,1` · `D10AP` | `d10_ios26` | iOS 26.7.5 (`23H250`) | macOS 11+ & Linux `x86_64` | Evet | Evet | Beta (Deneysel) |
+
+> Qualcomm iPhone 7 / 7 Plus hedefleri (`iPhone9,1` / `iPhone9,2`, BDID `0x08` / `0x0a`) **Deneysel** durumdadır — imaj, kernel ve overlay derlemeleri doğrulandı ancak fiziksel Qualcomm donanımında canlı test henüz yapılmadı.
+
+## Ne çalışıyor?
+
+- **Gerçek Secure Enclave:** Parola, Keychain, iCloud, App Store ve resmi Apple aktivasyonu (iPhone 7 / 7 Plus'ta Touch ID dahil).
+- **Hücresel ve bağlantı:** Sesli arama, SMS, 4G/LTE mobil veri, Kişisel Erişim Noktası, Wi-Fi, Bluetooth ve Konum Servisleri.
+- **Ses, sensörler ve güç:** Hoparlörler, mikrofonlar, Siri/Dikte, Taptic Engine, kamera ve flaş, pil yüzdesi/şarj, temiz kapanma ve termal yönetim.
+- **Cihaz içi `yigitzra1n.app`:** Dinamik Ada ve Dynamic Split durum çubuğu, Hep Açık Ekran (iOS 16), SSH & Güvenlik ayarları (Wi-Fi SSH ve root parolası), canlı pil/donanım bilgileri, OTA güncellemeler ve benimle doğrudan sohbet.
+
+## Ne çalışmıyor?
+
+- Bilgisayarsız boot yok. Telefon tamamen kapandığında bilgisayardan DFU + `Boot` ile açman gerekir.
+- iPhone 6s / 6s Plus (`n71_ios16` / `n66_ios16`) üzerinde Touch ID çalışmıyor.
+- Qualcomm iPhone 7 / 7 Plus (`d10_*` / `d11_*`) desteği deneyseldir ve fiziksel cihazda henüz test edilmedi.
+- iOS 26.7.5 (`*_ios26`) **Beta** aşamasındadır (kararsız olabilir; bazı özellikler çalışmayabilir). Linux'ta üretilen iOS 26 imajlarıyla temiz kurulum ve 18 → 26 yükseltme canlı donanımda henüz uçtan uca doğrulanmadı; günlük kullanım için **iOS 18.7.12** tavsiyemdir.
+- iPhone SE (1. nesil) desteklenmiyor.
+
+## Başlamadan önce
+
+- **macOS:** macOS 11+ (Apple Silicon veya Intel) ve Xcode Command Line Tools (`xcode-select --install`). iPhone 7 / 7 Plus için ek olarak `brew install blacktop/tap/ipsw`.
+- **Linux (`x86_64`):** Ubuntu 24.04+ / 26.04 (veya `glibc >= 2.38` dağıtımları). Tüm hedefler desteklenir; `usbmuxd` ve `udev` kuralları eksikse `doctor` ve `install` sırasında otomatik kurulum sorulur.
+- **Kablo:** **USB-A -> Lightning** kablo kullan. Doğrudan USB-C -> Lightning kablolar A9/A10 DFU aşamasında sık takılıyor.
+- **Başlangıç iOS sürümü:** Kurulumdan önce telefon mutlaka temiz stok **iOS 15.8.8** (`19H422`) sürümünde olmalı.
+- **Boş alan ve yedek:** Bilgisayarda en az 30 GB boş alan olsun. Kurulum kullanıcı verilerini siler — önce yedeğini al.
+
+## Kurulum
+
+### 1. İndir ve ortamı kontrol et
+
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v7.0.0.zip`** dosyasını indir veya repoyu klonla:
+
+**macOS:**
+```bash
+git clone https://github.com/yigitocak0-sys/yigitzra1n.git
+cd yigitzra1n
+xattr -dr com.apple.quarantine .
+./yigitzra1n.sh doctor
+```
+Masaüstü uygulaması için **`yigitzra1n.app`** uygulamasına çift tıkla; ilk açılışta kendini `~/Library/Application Support/yigitzra1n` içine eşitleyip `/Applications` altına kısayol oluşturur.
+
+**Linux (`x86_64`):**
+Masaüstü uygulaması için **`./yigitzra1n-gui`** çalıştır veya terminalden devam et:
+```bash
+git clone https://github.com/yigitocak0-sys/yigitzra1n.git
+cd yigitzra1n
+./yigitzra1n.sh doctor
+```
+
+> `./yigitzra1n.sh` ilk çalıştırmada global `yigitzra1n` komutunu ekler; sonra istediğin yerden `yigitzra1n boot` yazabilirsin. Otomatik USB algılamayı geçersiz kılmak istersen `--target n71_ios16`, `--target n66_ios16`, `--target d111_ios18`, `--target d101_ios18`, `--target d11_ios18` veya `--target d10_ios18` kullanabilirsin.
+
+### 2. Sistem imajını hazırla
+
+Masaüstü uygulamasında **Prepare** butonuna bas veya terminalden çalıştır:
+
+```bash
+./yigitzra1n.sh prepare
+```
+
+- **iPhone 6s / 6s Plus:** Gerekli stok Apple IPSW'lerini indirip yamalı iOS 16.7.16 RootFS, kernel, DeviceTree ve RamDisk imajlarını üretir.
+- **iPhone 7 Plus / iPhone 7 (Intel ve Qualcomm):** Gerekli Apple firmware parçalarını indirir; A10 iOS 18.7.12 kernelcache, SEP, DeviceTree, LLB, dylib'ler, `yigitzra1n.app`, Procursus/Sileo/ElleKit overlay ve kurulum ramdisk'lerini derler.
+
+### 3. Cihaza kur
+
+Telefon temiz stok **iOS 15.8.8** sürümündeyken USB-A ile bağla ve **Install** butonuna bas ya da çalıştır:
+
+```bash
+./yigitzra1n.sh install
+```
+
+- **iPhone 6s / 6s Plus (`POWER + HOME`):** Ekrandaki 3 Guided DFU adımıyla A9 boot bloğunu alıp iOS 16.7.16'yı kurar.
+- **iPhone 7 Plus / iPhone 7 (`POWER + VOLUME DOWN`):** 2 Guided DFU adımıyla ilerler:
+  1. **Adım 1/2 (Preboot Bootstrap):** Cihazın 15.8.8 `apticket.der` biletini alır, A10 boot paketini imzalayıp Preboot'a yazar.
+  2. **Adım 2/2 (Kurulum ve APFS Split):** USB üzerinden iOS 18.7.12 + overlay'i yükler, baseband/FactoryData bağlantılarını kurar, APFS Data+User bölümünü ayırıp yeniden başlatır. (Adım 1'den sonra kesilirse tekrar `install` çalıştırmak doğrudan Adım 2'den devam eder.)
+
+> DFU aşamasında Apple logosunda veya geçişte 5 saniyeden fazla takılırsa Lightning kablosunu 1 saniyeliğine çıkarıp geri tak.
+
+### 4. Telefon kapanınca tekrar açma
+
+Telefon tamamen kapandığında DFU moduna alıp **Boot** butonuna bas veya şunu çalıştır:
+
+```bash
+./yigitzra1n.sh boot
+```
+
+- Varsayılan açılış temiz `yigitzra1n` logolu moddadır.
+- Açılış yazılarını görmek için: `./yigitzra1n.sh boot --verbose`
+- Salt-okunur mühürlü SSV ile açmak için (iPhone 6s): `./yigitzra1n.sh boot --sealed-ssv`
+
+## Diğer komutlar
+
+- `./yigitzra1n.sh upgrade --target d111_ios26` — Mevcut yigitzra1n A10 iOS 18.7.12 kurulumunu `Data` ve `User` bölümlerini koruyarak iOS 26.7.5 (Beta) sürümüne yükseltir.
+- `./yigitzra1n.sh patch` — iPhone 6s sistem yamalarını USB üzerinden uygular veya günceller (`--force`, `--rebuild`, `--restore`).
+- `./yigitzra1n.sh install-app` — `yigitzra1n.app` uygulamasını USB SSH üzerinden kurar veya günceller.
+- `./yigitzra1n.sh export-block` / `import-block <dosya.bin>` — iPhone 6s boot bloğunu yedekler veya geri yükler.
+- `./yigitzra1n.sh sideload <uygulama.ipa>` — USB üzerinden doğrudan `.ipa` kurar (`--list`, `--uninstall <id>`).
+- `./yigitzra1n.sh panic-check` / `panic-send` — Panic loglarını bilgisayarına çeker veya bana gönderir.
+- `./yigitzra1n.sh ssh-ramdisk` — Kurtarma amaçlı SSH RamDisk açar (iPhone 6s).
+- `./yigitzra1n.sh uninstall` — Stok iOS 15.8.8'in Error 9 olmadan kurulması için APFS bölümünü sıfırlar.
+- `./yigitzra1n.sh message "mesajın" [--name ad]` — Doğrudan bana mesaj veya hata bildirimi yollar (`messages` yanıtları gösterir).
+- `./yigitzra1n.sh clean [--target n71_ios16|n66_ios16|d111_ios18|d101_ios18|d11_ios18|d10_ios18]` — Yerel `build/` çıktılarını temizler (IPSW'lere ve kayıtlı boot bloklarına/paketlerine dokunmaz).
+
+## Not & İletişim
+
+Tüm sorumluluk sana ait; başlamadan önce mutlaka yedeğini al. Uygulamadaki **Messages** sekmesinden veya buradan bana ulaşabilirsin:
+
+- **Instagram:** `@ygtxzra1n`
+- **X (Twitter):** `@springboard_app`
+
+## Önceki sürümler
+
+v1.0 sürümünden bu yana tüm ana güncellemeler için [UPDATES.md](UPDATES.md#türkçe) dosyasına bakabilirsin.
 
 ### v6.2.3
 
@@ -434,125 +598,6 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 - A10 (`iPhone 7` / `7 Plus`) Stage 1 kurulum boot'unda (`a10_boot.py`) PongoOS USB algılanmasını KPF/ramdisk önceden yüklenmiş gibi yorumlayan hatayı düzelttim (`pongo_present` ve `pongo_preloaded_stage1` ayrıldı).
 - Stage 1 artık temiz PongoOS (`palera1n -l -p`) ile açılıp `checkra1n-kpf-pongo`, `palera1n_flags` ve Stage 1 ramdisk'ini `bootx` öncesinde her zaman deterministik olarak yüklüyor.
-
-## Desteklenen cihazlar
-
-| Cihaz | Model / Board | Hedef ID | Hedef iOS | Bilgisayar | SEP & Baseband | Touch ID | Durum |
-|---|---|---|---|---|---|---|---|
-| **iPhone 6s** (4.7", A9 · Samsung & TSMC) | `iPhone8,1` · `N71` / `N71m` | `n71_ios16` | iOS 16.7.16 (`20H392`) | macOS 11+ & Linux `x86_64` | Evet | Hayır | Test edildi |
-| **iPhone 6s Plus** (5.5", A9 · Samsung & TSMC) | `iPhone8,2` · `N66` / `N66m` | `n66_ios16` | iOS 16.7.16 (`20H392`) | macOS 11+ & Linux `x86_64` | Evet | Hayır | Destekleniyor |
-| **iPhone 7 Plus** (5.5", A10 Intel) | `iPhone9,4` · `D111AP` | `d111_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Evet | Evet | Test edildi |
-| **iPhone 7** (4.7", A10 Intel) | `iPhone9,3` · `D101AP` | `d101_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Evet | Evet | Test edildi |
-| **iPhone 7 Plus** (5.5", A10 Qualcomm) | `iPhone9,2` · `D11AP` | `d11_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Evet | Evet | Deneysel |
-| **iPhone 7** (4.7", A10 Qualcomm) | `iPhone9,1` · `D10AP` | `d10_ios18` | iOS 18.7.12 (`22H390`) | macOS 11+ & Linux `x86_64` | Evet | Evet | Deneysel |
-
-> Qualcomm iPhone 7 / 7 Plus hedefleri (`iPhone9,1` / `iPhone9,2`, BDID `0x08` / `0x0a`) **Deneysel** durumdadır — imaj, kernel ve overlay derlemeleri doğrulandı ancak fiziksel Qualcomm donanımında canlı test henüz yapılmadı.
-
-## Ne çalışıyor?
-
-- **Gerçek Secure Enclave:** Parola, Keychain, iCloud, App Store ve resmi Apple aktivasyonu (iPhone 7 / 7 Plus'ta Touch ID dahil).
-- **Hücresel ve bağlantı:** Sesli arama, SMS, 4G/LTE mobil veri, Kişisel Erişim Noktası, Wi-Fi, Bluetooth ve Konum Servisleri.
-- **Ses, sensörler ve güç:** Hoparlörler, mikrofonlar, Siri/Dikte, Taptic Engine, kamera ve flaş, pil yüzdesi/şarj, temiz kapanma ve termal yönetim.
-- **Cihaz içi `yigitzra1n.app`:** Dinamik Ada ve Dynamic Split durum çubuğu, Hep Açık Ekran (iOS 16), SSH & Güvenlik ayarları (Wi-Fi SSH ve root parolası), canlı pil/donanım bilgileri, OTA güncellemeler ve benimle doğrudan sohbet.
-
-## Ne çalışmıyor?
-
-- Bilgisayarsız boot yok. Telefon tamamen kapandığında bilgisayardan DFU + `Boot` ile açman gerekir.
-- iPhone 6s / 6s Plus (`n71_ios16` / `n66_ios16`) üzerinde Touch ID çalışmıyor.
-- Qualcomm iPhone 7 / 7 Plus (`d10_ios18` / `d11_ios18`) desteği deneyseldir ve fiziksel cihazda henüz test edilmedi.
-- iPhone SE (1. nesil) desteklenmiyor.
-
-## Başlamadan önce
-
-- **macOS:** macOS 11+ (Apple Silicon veya Intel) ve Xcode Command Line Tools (`xcode-select --install`). iPhone 7 / 7 Plus için ek olarak `brew install blacktop/tap/ipsw`.
-- **Linux (`x86_64`):** Ubuntu 24.04+ / 26.04 (veya `glibc >= 2.38` dağıtımları). Tüm hedefler desteklenir; `usbmuxd` ve `udev` kuralları eksikse `doctor` ve `install` sırasında otomatik kurulum sorulur.
-- **Kablo:** **USB-A -> Lightning** kablo kullan. Doğrudan USB-C -> Lightning kablolar A9/A10 DFU aşamasında sık takılıyor.
-- **Başlangıç iOS sürümü:** Kurulumdan önce telefon mutlaka temiz stok **iOS 15.8.8** (`19H422`) sürümünde olmalı.
-- **Boş alan ve yedek:** Bilgisayarda en az 30 GB boş alan olsun. Kurulum kullanıcı verilerini siler — önce yedeğini al.
-
-## Kurulum
-
-### 1. İndir ve ortamı kontrol et
-
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v6.2.3.zip`** dosyasını indir veya repoyu klonla:
-
-**macOS:**
-```bash
-git clone https://github.com/yigitocak0-sys/yigitzra1n.git
-cd yigitzra1n
-xattr -dr com.apple.quarantine .
-./yigitzra1n.sh doctor
-```
-Masaüstü uygulaması için **`yigitzra1n.app`** uygulamasına çift tıkla; ilk açılışta kendini `~/Library/Application Support/yigitzra1n` içine eşitleyip `/Applications` altına kısayol oluşturur.
-
-**Linux (`x86_64`):**
-Masaüstü uygulaması için **`./yigitzra1n-gui`** çalıştır veya terminalden devam et:
-```bash
-git clone https://github.com/yigitocak0-sys/yigitzra1n.git
-cd yigitzra1n
-./yigitzra1n.sh doctor
-```
-
-> `./yigitzra1n.sh` ilk çalıştırmada global `yigitzra1n` komutunu ekler; sonra istediğin yerden `yigitzra1n boot` yazabilirsin. Otomatik USB algılamayı geçersiz kılmak istersen `--target n71_ios16`, `--target n66_ios16`, `--target d111_ios18`, `--target d101_ios18`, `--target d11_ios18` veya `--target d10_ios18` kullanabilirsin.
-
-### 2. Sistem imajını hazırla
-
-Masaüstü uygulamasında **Prepare** butonuna bas veya terminalden çalıştır:
-
-```bash
-./yigitzra1n.sh prepare
-```
-
-- **iPhone 6s / 6s Plus:** Gerekli stok Apple IPSW'lerini indirip yamalı iOS 16.7.16 RootFS, kernel, DeviceTree ve RamDisk imajlarını üretir.
-- **iPhone 7 Plus / iPhone 7 (Intel ve Qualcomm):** Gerekli Apple firmware parçalarını indirir; A10 iOS 18.7.12 kernelcache, SEP, DeviceTree, LLB, dylib'ler, `yigitzra1n.app`, Procursus/Sileo/ElleKit overlay ve kurulum ramdisk'lerini derler.
-
-### 3. Cihaza kur
-
-Telefon temiz stok **iOS 15.8.8** sürümündeyken USB-A ile bağla ve **Install** butonuna bas ya da çalıştır:
-
-```bash
-./yigitzra1n.sh install
-```
-
-- **iPhone 6s / 6s Plus (`POWER + HOME`):** Ekrandaki 3 Guided DFU adımıyla A9 boot bloğunu alıp iOS 16.7.16'yı kurar.
-- **iPhone 7 Plus / iPhone 7 (`POWER + VOLUME DOWN`):** 2 Guided DFU adımıyla ilerler:
-  1. **Adım 1/2 (Preboot Bootstrap):** Cihazın 15.8.8 `apticket.der` biletini alır, A10 boot paketini imzalayıp Preboot'a yazar.
-  2. **Adım 2/2 (Kurulum ve APFS Split):** USB üzerinden iOS 18.7.12 + overlay'i yükler, baseband/FactoryData bağlantılarını kurar, APFS Data+User bölümünü ayırıp yeniden başlatır. (Adım 1'den sonra kesilirse tekrar `install` çalıştırmak doğrudan Adım 2'den devam eder.)
-
-> DFU aşamasında Apple logosunda veya geçişte 5 saniyeden fazla takılırsa Lightning kablosunu 1 saniyeliğine çıkarıp geri tak.
-
-### 4. Telefon kapanınca tekrar açma
-
-Telefon tamamen kapandığında DFU moduna alıp **Boot** butonuna bas veya şunu çalıştır:
-
-```bash
-./yigitzra1n.sh boot
-```
-
-- Varsayılan açılış temiz `yigitzra1n` logolu moddadır.
-- Açılış yazılarını görmek için: `./yigitzra1n.sh boot --verbose`
-- Salt-okunur mühürlü SSV ile açmak için (iPhone 6s): `./yigitzra1n.sh boot --sealed-ssv`
-
-## Diğer komutlar
-
-- `./yigitzra1n.sh patch` — iPhone 6s sistem yamalarını USB üzerinden uygular veya günceller (`--force`, `--rebuild`, `--restore`).
-- `./yigitzra1n.sh install-app` — `yigitzra1n.app` uygulamasını USB SSH üzerinden kurar veya günceller.
-- `./yigitzra1n.sh export-block` / `import-block <dosya.bin>` — iPhone 6s boot bloğunu yedekler veya geri yükler.
-- `./yigitzra1n.sh sideload <uygulama.ipa>` — USB üzerinden doğrudan `.ipa` kurar (`--list`, `--uninstall <id>`).
-- `./yigitzra1n.sh panic-check` / `panic-send` — Panic loglarını bilgisayarına çeker veya bana gönderir.
-- `./yigitzra1n.sh ssh-ramdisk` — Kurtarma amaçlı SSH RamDisk açar (iPhone 6s).
-- `./yigitzra1n.sh uninstall` — Stok iOS 15.8.8'in Error 9 olmadan kurulması için APFS bölümünü sıfırlar.
-- `./yigitzra1n.sh message "mesajın" [--name ad]` — Doğrudan bana mesaj veya hata bildirimi yollar (`messages` yanıtları gösterir).
-- `./yigitzra1n.sh clean [--target n71_ios16|n66_ios16|d111_ios18|d101_ios18|d11_ios18|d10_ios18]` — Yerel `build/` çıktılarını temizler (IPSW'lere ve kayıtlı boot bloklarına/paketlerine dokunmaz).
-
-## Not & İletişim
-
-Tüm sorumluluk sana ait; başlamadan önce mutlaka yedeğini al. Uygulamadaki **Messages** sekmesinden veya buradan bana ulaşabilirsin:
-
-- **Instagram:** `@ygtxzra1n`
-- **X (Twitter):** `@springboard_app`
-
-## Önceki sürümler
 
 ### v6.0.5 ile gelenler
 
@@ -678,6 +723,7 @@ Tüm sorumluluk sana ait; başlamadan önce mutlaka yedeğini al. Uygulamadaki *
 - **gmdz666** ([GitHub: gmdz666/yigitzra1n-n66ap](https://github.com/gmdz666/yigitzra1n-n66ap)) — iPhone 6s Plus (`n66ap`) port çalışması ve katkıları için.
 - **drift0x / plusra1n** ([GitHub: drift0x/plusra1n](https://github.com/drift0x/plusra1n)) — PMU nakli referansı için.
 - **A10 iOS 18 Port Araştırma Referansları:** [amy-and-nicole/iphone-7-7p-ios-18](https://github.com/amy-and-nicole/iphone-7-7p-ios-18), [asdfugil](https://github.com/asdfugil) (`openra1n`, `iBootpatch2`), [crystall1nedev](https://github.com/crystall1nedev) (SSV/SEP araştırması) ve [khanhduytran0](https://github.com/khanhduytran0).
+- **A10 / iOS 26 Araştırma İlhamı:** Bu yöne ilham veren önceki topluluk A10/iOS 26 araştırmalarına teşekkür ederim; yigitzra1n kendi dinamik clean-room pipeline, yama ve kullanıcı alanı bileşenlerini kullanır.
 - **checkm8:** [axi0mX](https://github.com/axi0mX)
 - **blackbird:** Pangu Team & [littlelailo](https://github.com/littlelailo)
 - **PongoOS & checkra1n:** checkra1n ekibi

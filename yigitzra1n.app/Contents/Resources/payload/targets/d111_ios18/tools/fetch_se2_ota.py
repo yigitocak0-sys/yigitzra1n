@@ -7,6 +7,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 V5_ROOT = os.path.dirname(os.path.dirname(BASE))
@@ -265,22 +266,34 @@ class YaaStreamExtractor:
 
 def feed_pbzx(pbzx_path: str, sink) -> int:
     written = 0
+    workers = min(8, max(2, os.cpu_count() or 4))
     with open(pbzx_path, "rb") as f:
         magic = f.read(4)
         if magic != b"pbzx":
             raise RuntimeError(f"Not pbzx: {magic!r}")
         _flags0 = struct.unpack(">Q", f.read(8))[0]
-        while True:
-            hdr = f.read(16)
-            if len(hdr) < 16:
-                break
-            _cf, c_len = struct.unpack(">QQ", hdr)
-            cdata = f.read(c_len)
-            if len(cdata) != c_len:
-                break
-            raw = lzma.decompress(cdata) if cdata[:6] == b"\xfd7zXZ\x00" else cdata
-            sink.write(raw)
-            written += len(raw)
+        pending = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+            def _dec(blob: bytes) -> bytes:
+                return lzma.decompress(blob) if blob[:6] == b"\xfd7zXZ\x00" else blob
+
+            while True:
+                hdr = f.read(16)
+                if len(hdr) < 16:
+                    break
+                _cf, c_len = struct.unpack(">QQ", hdr)
+                cdata = f.read(c_len)
+                if len(cdata) != c_len:
+                    break
+                pending.append(ex.submit(_dec, cdata))
+                if len(pending) >= workers * 2:
+                    raw = pending.pop(0).result()
+                    sink.write(raw)
+                    written += len(raw)
+            for fut in pending:
+                raw = fut.result()
+                sink.write(raw)
+                written += len(raw)
     return written
 
 def main():
@@ -326,6 +339,15 @@ def main():
         for j in range(min(2, len(shards))):
             futs[j] = ex.submit(fetch_one, shards[j])
 
+        _scripts_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))), "scripts")
+        if _scripts_dir not in sys.path:
+            sys.path.insert(0, _scripts_dir)
+        try:
+            import ygr_dl as _ygr_dl  # type: ignore
+        except Exception:
+            _ygr_dl = None
+        _ota_t0 = time.monotonic()
+
         for i in range(len(shards)):
             if i + 2 < len(shards):
                 futs[i + 2] = ex.submit(fetch_one, shards[i + 2])
@@ -333,6 +355,11 @@ def main():
             try:
                 nb = feed_pbzx(path, sink)
                 print(f"  [{i+1:2d}/{len(shards)}] streamed {os.path.basename(path)} ({nb/1048576:.1f} MB raw)", flush=True)
+                if _ygr_dl is not None:
+                    _ygr_dl.emit_dl_progress(
+                        "SE 2 18.7.8 OTA", i + 1, len(shards), _ota_t0,
+                        unit_label="shards", done=(i + 1 == len(shards)), force=(i + 1 == len(shards))
+                    )
             finally:
                 if os.path.exists(path):
                     os.remove(path)

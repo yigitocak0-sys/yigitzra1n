@@ -74,7 +74,8 @@ enum {
     OP_RENAME   = 9,
     OP_READFILE = 10,
     OP_MKDIR    = 11,
-    OP_REBOOT   = 12
+    OP_REBOOT   = 12,
+    OP_APFS_DELETE = 13
 };
 
 struct __attribute__((packed)) ygr_hdr {
@@ -961,6 +962,79 @@ static int extract_tar_native(const char *tar_path, const char *dest_dir, char *
     return 0;
 }
 
+static int is_valid_apfs_slice_name(const char *slice) {
+    if (!slice || strncmp(slice, "disk", 4) != 0) return 0;
+    const char *p = slice + 4;
+    if (strncmp(slice, "disk0s1s", 8) == 0) {
+        p = slice + 8;
+        if (*p < '0' || *p > '9') return 0;
+        while (*p >= '0' && *p <= '9') p++;
+        return *p == '\0';
+    }
+    if (strncmp(slice, "disk0", 5) == 0) return 0;
+    if (*p < '0' || *p > '9') return 0;
+    while (*p >= '0' && *p <= '9') p++;
+    if (*p++ != 's') return 0;
+    if (*p < '0' || *p > '9') return 0;
+    while (*p >= '0' && *p <= '9') p++;
+    return *p == '\0';
+}
+
+static int delete_ygr_apfs_volume(const char *arg, char *out, size_t out_cap) {
+    if (!arg || !arg[0]) {
+        snprintf(out, out_cap, "missing device path");
+        return -EINVAL;
+    }
+    const char *slice = arg;
+    if (strncmp(slice, "/dev/", 5) == 0) slice += 5;
+    if (!is_valid_apfs_slice_name(slice)) {
+        snprintf(out, out_cap, "invalid APFS slice path: %s", arg);
+        return -EINVAL;
+    }
+    char full_dev[64];
+    snprintf(full_dev, sizeof(full_dev), "/dev/%s", slice);
+
+    char probe_out[512];
+    probe_out[0] = '\0';
+    char *probe_av[] = { "/System/Library/Filesystems/apfs.fs/apfs.util", "-p", full_dev, NULL };
+    int prc = run_execv_capture(probe_av, probe_out, sizeof(probe_out));
+    char *nl = strpbrk(probe_out, "\r\n");
+    if (nl) *nl = '\0';
+    if ((prc != 0 && prc != 255) || !probe_out[0]) {
+        snprintf(out, out_cap, "apfs.util -p %s failed (rc=%d): %s", full_dev, prc, probe_out);
+        return -ENOENT;
+    }
+    /* Hard safety whitelist: NEVER allow deleting Data, User, Preboot, System, Hardware, or xART. */
+    if (strcmp(probe_out, "YGRoot18") != 0 && strcmp(probe_out, "YGRoot26") != 0) {
+        snprintf(out, out_cap, "refusing to delete protected volume '%s' (%s)", probe_out, full_dev);
+        return -EPERM;
+    }
+
+    void *apfs_h = dlopen("/System/Library/PrivateFrameworks/APFS.framework/APFS", RTLD_LAZY);
+    if (!apfs_h) {
+        snprintf(out, out_cap, "dlopen APFS.framework failed: %s", dlerror() ? dlerror() : "unknown");
+        return -ENOSYS;
+    }
+    typedef int (*apfs_vol_del_fn)(const char *);
+    apfs_vol_del_fn fn = (apfs_vol_del_fn)dlsym(apfs_h, "APFSVolumeDelete");
+    if (!fn) {
+        snprintf(out, out_cap, "APFSVolumeDelete symbol not found");
+        return -ENOSYS;
+    }
+    int kr = fn(full_dev);
+    if (kr != 0) {
+        int kr2 = fn(slice);
+        if (kr2 == 0) kr = 0;
+        else {
+            snprintf(out, out_cap, "APFSVolumeDelete(%s) failed: kr=0x%x (retry=%s kr2=0x%x)", full_dev, kr, slice, kr2);
+            return -EIO;
+        }
+    }
+    sync();
+    snprintf(out, out_cap, "deleted %s (%s)", probe_out, full_dev);
+    return 0;
+}
+
 static void handle_client(int cfd) {
     char argbuf[8192];
     char outbuf[32768];
@@ -1116,6 +1190,9 @@ static void handle_client(int cfd) {
         } else if (h.op == OP_MKDIR) {
             int mrc = mkdir_p(argbuf, 0755);
             send_reply(cfd, mrc, mrc == 0 ? "ok" : strerror(-mrc));
+        } else if (h.op == OP_APFS_DELETE) {
+            int drc = delete_ygr_apfs_volume(argbuf, outbuf, sizeof(outbuf));
+            send_reply(cfd, drc, outbuf);
         } else if (h.op == OP_REBOOT) {
             send_reply(cfd, 0, "rebooting");
             close(cfd);

@@ -13,6 +13,7 @@ final class AppState: ObservableObject {
     @Published var savedTweaks: TweaksConfig = TweaksConfig()
     @Published var isLoading: Bool = false
     @Published var isApplying: Bool = false
+    @Published private(set) var savingPerformance = false
     @Published var isRunningJbAction: Bool = false
     @Published var needsUserspaceReboot: Bool = false
     @Published var errorMessage: String?
@@ -192,7 +193,7 @@ final class AppState: ObservableObject {
     }
 
     func refreshStatus(attempt: Int = 0, force: Bool = true) {
-        if isLoading && attempt == 0 { return }
+        if savingPerformance || (isLoading && attempt == 0) { return }
         if !force && attempt == 0 && status != nil && Date().timeIntervalSince(lastStatusRefreshDate) < 8.0 {
             return
         }
@@ -256,8 +257,35 @@ final class AppState: ObservableObject {
         )
     }
 
+    func setPerformance(_ profile: A10Profile, reducedBlur: Bool) {
+        guard status?.a10Supported == true, !savingPerformance, !isApplying, !isLoading else { return }
+        let blur = profile != .stock && reducedBlur
+        savingPerformance = true
+        errorMessage = nil
+        infoBanner = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = HelperBridge.shared.run(["performance", profile.rawValue, blur ? "1" : "0"],
+                                                 timeoutSeconds: 45)
+            let response = try? JSONDecoder().decode(HelperResult.self, from: result.stdout)
+            DispatchQueue.main.async {
+                self.savingPerformance = false
+                guard result.code == 0, response?.ok == true else {
+                    self.errorMessage = response?.error ?? (result.stderr.isEmpty
+                        ? "I couldn't save the performance settings." : result.stderr)
+                    return
+                }
+                self.status?.a10Profile = profile
+                self.status?.a10ReducedBlur = blur
+                if let status = self.status, let data = try? JSONEncoder().encode(status) {
+                    UserDefaults.standard.set(data, forKey: Self.cachedStatusKey)
+                }
+                self.infoBanner = "Performance settings saved. Restart the phone to apply all changes."
+            }
+        }
+    }
+
     func applyChanges(respringAfter: Bool) {
-        guard !isApplying else { return }
+        guard !savingPerformance, !isApplying else { return }
         let cfg = tweaks
         let a10 = isA10Ios18
         let needsFullBoot = a10 && needsBackboardRestart
@@ -297,6 +325,7 @@ final class AppState: ObservableObject {
     }
 
     func resetAllAndRespring() {
+        guard !savingPerformance, !isApplying else { return }
         isApplying = true
         errorMessage = nil
         infoBanner = nil

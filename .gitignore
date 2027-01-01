@@ -8,6 +8,9 @@ __pycache__/
 .cache*/
 build/
 build*/
+deps_ios26/
+targets/*/build/
+yigitzra1n-gui
 out/
 work/
 ipsw/*.ipsw
@@ -21,6 +24,8 @@ ipsw/*.part
 *.dylib
 !tools/host_bin/macos-universal/*.dylib
 !yigitzra1n.app/Contents/Resources/payload/tools/host_bin/macos-universal/*.dylib
+!targets/d111_ios26/compiled/*.dylib
+!yigitzra1n.app/Contents/Resources/payload/targets/d111_ios26/compiled/*.dylib
 *.o
 *.tar
 *.tar.gz

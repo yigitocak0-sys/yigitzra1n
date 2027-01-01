@@ -2293,7 +2293,11 @@ def main() -> None:
     if args.check_device_needs_kernel:
         sys.exit(check_device_needs_kernel(args))
 
-    apply_pmu_patch(args)
+    try:
+        apply_pmu_patch(args)
+    except usb_ssh.UsbSshConnectionError as exc:
+        print(f"[!] {exc}", file=sys.stderr)
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()

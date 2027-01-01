@@ -1,9 +1,68 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 import argparse
+import ctypes
 import os
+import shutil
 import struct
+import subprocess
+import sys
+import tempfile
 from dataclasses import dataclass
+
+_SCAN18_FN = False
+
+
+def _load_c_scan18():
+    global _SCAN18_FN
+    if _SCAN18_FN is not False:
+        return _SCAN18_FN
+    if os.environ.get("YGR_DISABLE_C_SCAN") == "1":
+        _SCAN18_FN = None
+        return None
+    try:
+        repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        c_src = os.path.join(repo_root, "targets", "d111_ios26", "tools", "ygr_arm64_fast.c")
+        h_src = os.path.join(repo_root, "targets", "d111_ios26", "tools", "ygr_neon_fp16_lower.h")
+        if not os.path.isfile(c_src):
+            _SCAN18_FN = None
+            return None
+        ht_dir = os.path.join(repo_root, "build", "d111_ios26", "host_tools")
+        os.makedirs(ht_dir, exist_ok=True)
+        ext = ".dylib" if sys.platform == "darwin" else ".so"
+        so_path = os.path.join(ht_dir, f"libygr_arm64_scan{ext}")
+        need = not os.path.isfile(so_path)
+        if not need:
+            mt = os.path.getmtime(so_path)
+            if os.path.getmtime(c_src) > mt or (os.path.isfile(h_src) and os.path.getmtime(h_src) > mt):
+                need = True
+        if need:
+            cc = "/usr/bin/clang" if os.path.isfile("/usr/bin/clang") else (shutil.which("clang") or shutil.which("gcc") or shutil.which("cc"))
+            if cc:
+                fd, tmp_so = tempfile.mkstemp(prefix=".ygr_scan18_", suffix=ext, dir=ht_dir)
+                os.close(fd)
+                try:
+                    subprocess.check_call(
+                        [cc, "-O3", "-shared", "-fPIC", "-DYGR_ARM64_SHARED_LIB", "-Wall", "-Wextra", c_src, "-o", tmp_so],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    os.replace(tmp_so, so_path)
+                    tmp_so = ""
+                finally:
+                    if tmp_so and os.path.exists(tmp_so):
+                        os.unlink(tmp_so)
+        if os.path.isfile(so_path):
+            lib = ctypes.CDLL(so_path)
+            fn = lib.ygr_scan_unsupported_offsets_18
+            fn.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint32), ctypes.c_size_t]
+            fn.restype = ctypes.c_size_t
+            _SCAN18_FN = fn
+            return fn
+    except Exception:
+        pass
+    _SCAN18_FN = None
+    return None
 
 MH_MAGIC_64 = 0xFEEDFACF
 CPU_TYPE_ARM64 = 0x0100000C
@@ -195,7 +254,19 @@ class Arm64Translator:
 
     def rewrite_section(self, span: SectionSpan) -> None:
         end = span.file_off + span.size - 3
-        for off in range(span.file_off, end, 4):
+        fn = _load_c_scan18()
+        if fn is not None and span.size >= 4:
+            src_arr = (ctypes.c_uint8 * span.size).from_buffer(self.buf, span.file_off)
+            cap = max(256, span.size // 64)
+            out = (ctypes.c_uint32 * cap)()
+            got = int(fn(ctypes.addressof(src_arr), span.size, out, cap))
+            if got > cap:
+                out = (ctypes.c_uint32 * got)()
+                got = int(fn(ctypes.addressof(src_arr), span.size, out, got))
+            iter_offsets = (span.file_off + int(out[i]) for i in range(got))
+        else:
+            iter_offsets = range(span.file_off, end, 4)
+        for off in iter_offsets:
             w = struct.unpack_from("<I", self.buf, off)[0]
 
             if w in (0xD65F0BFF, 0xD65F0FFF):

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import os
+import plistlib
 import sys
 import zipfile
 
@@ -27,12 +28,32 @@ def _describe_path(path: Path) -> str:
 
 
 def main() -> int:
-    if len(sys.argv) < 2:
+    args = sys.argv[1:]
+    expect_ver = None
+    expect_build = None
+    expect_prod = None
+    pos = []
+    i = 0
+    while i < len(args):
+        if args[i] == "--expect-version" and i + 1 < len(args):
+            expect_ver = args[i + 1]
+            i += 2
+        elif args[i] == "--expect-build" and i + 1 < len(args):
+            expect_build = args[i + 1]
+            i += 2
+        elif args[i] == "--expect-product" and i + 1 < len(args):
+            expect_prod = args[i + 1]
+            i += 2
+        else:
+            pos.append(args[i])
+            i += 1
+
+    if not pos:
         print("[ERROR] Missing IPSW path argument.", file=sys.stderr)
         return 2
 
-    path = Path(sys.argv[1])
-    label = sys.argv[2] if len(sys.argv) > 2 else "IPSW"
+    path = Path(pos[0])
+    label = pos[1] if len(pos) > 1 else "IPSW"
 
     if not path.is_file():
         if path.is_symlink():
@@ -64,9 +85,43 @@ def main() -> int:
 
     try:
         with zipfile.ZipFile(path, "r") as zf:
-            if not zf.infolist():
+            names = zf.namelist()
+            if not names:
                 raise zipfile.BadZipFile("ZIP archive has 0 entries")
-    except (zipfile.BadZipFile, OSError) as exc:
+            if expect_ver or expect_build or expect_prod:
+                bm_name = "BuildManifest.plist" if "BuildManifest.plist" in names else next(
+                    (n for n in names if n.endswith("/BuildManifest.plist") or n.endswith("AssetData/boot/BuildManifest.plist")),
+                    None,
+                )
+                if not bm_name:
+                    print(
+                        f"[ERROR] {label} is missing BuildManifest.plist: {_describe_path(path)}",
+                        file=sys.stderr,
+                    )
+                    return 23
+                bm = plistlib.loads(zf.read(bm_name))
+                got_ver = str(bm.get("ProductVersion", ""))
+                got_build = str(bm.get("ProductBuildVersion", ""))
+                got_prods = [str(p) for p in (bm.get("SupportedProductTypes") or [])]
+                if expect_ver and got_ver != expect_ver:
+                    print(
+                        f"[ERROR] {label} version mismatch: expected {expect_ver}, got {got_ver or '<missing>'} ({_describe_path(path)})",
+                        file=sys.stderr,
+                    )
+                    return 24
+                if expect_build and got_build != expect_build:
+                    print(
+                        f"[ERROR] {label} build mismatch: expected {expect_build}, got {got_build or '<missing>'} ({_describe_path(path)})",
+                        file=sys.stderr,
+                    )
+                    return 24
+                if expect_prod and expect_prod not in got_prods:
+                    print(
+                        f"[ERROR] {label} product mismatch: expected {expect_prod}, got {got_prods} ({_describe_path(path)})",
+                        file=sys.stderr,
+                    )
+                    return 24
+    except (zipfile.BadZipFile, OSError, plistlib.InvalidFileException) as exc:
         magic_hex = magic.hex() if magic else "<empty>"
         print(
             f"[ERROR] {label} is corrupted or not a valid ZIP archive: {_describe_path(path)}",

@@ -166,7 +166,7 @@ final class HelperBridge {
     }
 
     func fetchStatus() throws -> DeviceStatus {
-        let r = run(["status"])
+        let r = run(["status"], timeoutSeconds: 25.0)
         guard r.code == 0 else {
             throw NSError(domain: "yigitzra1n", code: Int(r.code), userInfo: [NSLocalizedDescriptionKey: r.stderr.isEmpty ? "Helper exit \(r.code)" : r.stderr])
         }
@@ -177,7 +177,7 @@ final class HelperBridge {
         let tmpUrl = URL(fileURLWithPath: "/tmp/yg_apply_\(UUID().uuidString).json")
         let data = try JSONEncoder().encode(cfg)
         try data.write(to: tmpUrl)
-        let r = run(["apply", tmpUrl.path], timeoutSeconds: 30.0)
+        let r = run(["apply", tmpUrl.path], timeoutSeconds: 45.0)
         if r.code != 124 {
             try? FileManager.default.removeItem(at: tmpUrl)
         }
@@ -220,7 +220,23 @@ final class HelperBridge {
     }
 
     func respring(withBackboard: Bool) {
-        _ = run(withBackboard ? ["respring", "backboard"] : ["respring"])
+        _ = run(withBackboard ? ["respring", "backboard"] : ["respring"], timeoutSeconds: 30.0)
+    }
+
+    func runUICache() -> HelperResult {
+        let r = run(["uicache"], timeoutSeconds: 45.0)
+        if let hr = try? JSONDecoder().decode(HelperResult.self, from: r.stdout) {
+            return hr
+        }
+        return HelperResult(ok: r.code == 0, error: r.stderr.isEmpty ? "Helper error (\(r.code))" : r.stderr)
+    }
+
+    func rebootDevice() -> HelperResult {
+        let r = run(["reboot"], timeoutSeconds: 10.0)
+        if let hr = try? JSONDecoder().decode(HelperResult.self, from: r.stdout) {
+            return hr
+        }
+        return HelperResult(ok: r.code == 0, error: r.stderr.isEmpty ? "Helper error (\(r.code))" : r.stderr)
     }
 
     func selfUpdate(zipPath: String, expectedSha: String = "", autoRelaunch: Bool = false) -> HelperResult {

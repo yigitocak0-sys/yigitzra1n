@@ -13,7 +13,7 @@ struct WallpapersView: View {
     @State private var pendingResetMode = "collections"
 
     var body: some View {
-        NavigationStack {
+        Group {
             List {
                 Section {
                     Button {
@@ -37,7 +37,9 @@ struct WallpapersView: View {
                     .foregroundColor(.black)
                     .listRowBackground(YGTheme.primary)
                 } header: {
-                    Text("PosterBoard (iOS 16 · v59)")
+                    let osLabel = state.status?.iosMajorLabel ?? "iOS \(DevicePlatform.iosMajor)"
+                    let storeVer = state.status?.posterboard.storeVersionLabel ?? ""
+                    Text(storeVer.isEmpty ? "PosterBoard (\(osLabel))" : "PosterBoard (\(osLabel) · \(storeVer))")
                 } footer: {
                     Text("Select a .tendies or .zip wallpaper pack from Files. Installed wallpapers appear under Collections or Featured Photos in Lock Screen customization.")
                 }
@@ -75,7 +77,7 @@ struct WallpapersView: View {
                                 .font(.subheadline)
                                 .foregroundColor(YGTheme.secondary)
                             Spacer()
-                            Text(pb.found ? "Ready (v59)" : "Not Found")
+                            Text(pb.found ? "Ready (\(pb.storeVersionLabel))" : "Not Found")
                                 .font(.system(.subheadline, design: .monospaced))
                                 .foregroundColor(pb.found ? YGTheme.primary : YGTheme.warn)
                         }
@@ -150,7 +152,10 @@ struct WallpapersView: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(YGTheme.bg)
+            .background(Color.clear)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Color.clear.frame(height: YGLayoutMetrics.floatingTabBarClearance)
+            }
             .navigationTitle("Wallpapers")
             .navigationBarTitleDisplayMode(.inline)
             .refreshable {

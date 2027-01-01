@@ -125,6 +125,16 @@ def fetch_member(url: str, entries: dict, name: str, dst: str) -> None:
     data_off = lhoff + 30 + nlen + xlen
     tmp = dst + ".part"
     print(f"GET  {os.path.relpath(dst, BASE)} ({csize/1048576:.1f} MB, method={method})...", flush=True)
+    _dl_label = os.path.basename(dst)
+    _dl_t0 = time.monotonic()
+    _scripts_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))), "scripts")
+    if _scripts_dir not in sys.path:
+        sys.path.insert(0, _scripts_dir)
+    try:
+        import ygr_dl as _ygr_dl  # type: ignore
+    except Exception:
+        _ygr_dl = None
+
     if csize > 32 * 1024 * 1024:
         chunk_sz = 32 * 1024 * 1024
         n_chunks = (csize + chunk_sz - 1) // chunk_sz
@@ -141,9 +151,31 @@ def fetch_member(url: str, entries: dict, name: str, dst: str) -> None:
             if os.path.exists(done_log):
                 os.remove(done_log)
         done = [len(completed)]
+        done_bytes = [sum(min(chunk_sz, csize - idx * chunk_sz) for idx in completed if 0 <= idx < n_chunks)]
+        active_parts: dict[int, str] = {}
         lock = threading.Lock()
+        stop_mon = threading.Event()
         if done[0] > 0:
             print(f"  [resume] {done[0]}/{n_chunks} chunks already saved in {os.path.basename(tmp)}", flush=True)
+        if _ygr_dl is not None:
+            _ygr_dl.emit_dl_progress(_dl_label, done_bytes[0], csize, _dl_t0, force=True)
+
+        def _mon_chunks():
+            if _ygr_dl is None:
+                return
+            while not stop_mon.wait(0.6):
+                with lock:
+                    inflight = 0
+                    for pp in active_parts.values():
+                        try:
+                            inflight += os.path.getsize(pp)
+                        except OSError:
+                            pass
+                    cur_b = min(csize, done_bytes[0] + inflight)
+                _ygr_dl.emit_dl_progress(_dl_label, cur_b, csize, _dl_t0)
+
+        mon_thr = threading.Thread(target=_mon_chunks, daemon=True)
+        mon_thr.start()
 
         def dl_chunk(idx: int):
             if idx in completed:
@@ -152,50 +184,67 @@ def fetch_member(url: str, entries: dict, name: str, dst: str) -> None:
             rel_e = min(rel_s + chunk_sz - 1, csize - 1)
             part_file = f"{tmp}.c{idx:04d}"
             expected = rel_e - rel_s + 1
-            if not (os.path.exists(part_file) and os.path.getsize(part_file) == expected):
-                for attempt in range(12):
-                    cmd = [
-                        "curl", "-fsSL", "--speed-limit", "4096", "--speed-time", "45",
-                        "--connect-timeout", "25", "--retry", "2", "--retry-delay", "2",
-                        "--retry-connrefused",
-                        "-r", f"{data_off + rel_s}-{data_off + rel_e}",
-                        "-o", part_file, url,
-                    ]
-                    if attempt % 2 == 1:
-                        cmd.insert(1, "--http1.1")
-                    if attempt >= 2:
-                        cmd.insert(1, "-4")
-                    rc = subprocess.call(cmd, stderr=subprocess.DEVNULL)
-                    if rc == 0 and os.path.exists(part_file) and os.path.getsize(part_file) == expected:
-                        break
-                    time.sleep(min(12, 2 + attempt))
-                else:
-                    raise RuntimeError(f"Chunk {idx} failed after retries")
             with lock:
-                try:
-                    with open(part_file, "rb") as pf, open(tmp, "r+b") as out:
-                        out.seek(rel_s)
-                        while True:
-                            b = pf.read(4 * 1024 * 1024)
-                            if not b:
-                                break
-                            out.write(b)
-                        out.flush()
-                except OSError as exc:
-                    raise RuntimeError(
-                        f"Local disk I/O error writing {tmp} (errno={exc.errno}: {exc.strerror}). "
-                        "Check free space and avoid NTFS/FAT or unstable external drives."
-                    ) from exc
-                os.remove(part_file)
-                with open(done_log, "a") as df:
-                    df.write(f"{idx}\n")
-                done[0] += 1
-                if done[0] % 8 == 0 or done[0] == n_chunks:
-                    print(f"  [{done[0]}/{n_chunks}] {min(done[0]*chunk_sz, csize)/1048576:.0f}/{csize/1048576:.0f} MB", flush=True)
-        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
-            futs = [ex.submit(dl_chunk, i) for i in range(n_chunks)]
-            for f in futs:
-                f.result()
+                active_parts[idx] = part_file
+            try:
+                if not (os.path.exists(part_file) and os.path.getsize(part_file) == expected):
+                    for attempt in range(12):
+                        cmd = [
+                            "curl", "-fsSL", "--speed-limit", "4096", "--speed-time", "45",
+                            "--connect-timeout", "25", "--retry", "2", "--retry-delay", "2",
+                            "--retry-connrefused",
+                            "-r", f"{data_off + rel_s}-{data_off + rel_e}",
+                            "-o", part_file, url,
+                        ]
+                        if attempt % 2 == 1:
+                            cmd.insert(1, "--http1.1")
+                        if attempt >= 2:
+                            cmd.insert(1, "-4")
+                        rc = subprocess.call(cmd, stderr=subprocess.DEVNULL)
+                        if rc == 0 and os.path.exists(part_file) and os.path.getsize(part_file) == expected:
+                            break
+                        time.sleep(min(12, 2 + attempt))
+                    else:
+                        raise RuntimeError(f"Chunk {idx} failed after retries")
+                with lock:
+                    try:
+                        with open(part_file, "rb") as pf, open(tmp, "r+b") as out:
+                            out.seek(rel_s)
+                            while True:
+                                b = pf.read(4 * 1024 * 1024)
+                                if not b:
+                                    break
+                                out.write(b)
+                            out.flush()
+                    except OSError as exc:
+                        raise RuntimeError(
+                            f"Local disk I/O error writing {tmp} (errno={exc.errno}: {exc.strerror}). "
+                            "Check free space and avoid NTFS/FAT or unstable external drives."
+                        ) from exc
+                    os.remove(part_file)
+                    active_parts.pop(idx, None)
+                    with open(done_log, "a") as df:
+                        df.write(f"{idx}\n")
+                    done[0] += 1
+                    done_bytes[0] = min(csize, done_bytes[0] + expected)
+                    if _ygr_dl is not None:
+                        _ygr_dl.emit_dl_progress(_dl_label, done_bytes[0], csize, _dl_t0)
+                    elif done[0] % 8 == 0 or done[0] == n_chunks:
+                        print(f"  [{done[0]}/{n_chunks}] {min(done[0]*chunk_sz, csize)/1048576:.0f}/{csize/1048576:.0f} MB", flush=True)
+            finally:
+                with lock:
+                    active_parts.pop(idx, None)
+
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+                futs = [ex.submit(dl_chunk, i) for i in range(n_chunks)]
+                for f in futs:
+                    f.result()
+        finally:
+            stop_mon.set()
+            mon_thr.join(timeout=1.5)
+        if _ygr_dl is not None:
+            _ygr_dl.emit_dl_progress(_dl_label, csize, csize, _dl_t0, done=True, force=True)
         if os.path.exists(done_log):
             os.remove(done_log)
     else:
@@ -285,13 +334,15 @@ def cmd_small(board: str = "d111ap"):
     want_tags = ["ipad7_18.7.12", "ipad7_17.7", "iphone7p_15.8.8", "ipadpro2_17.7", "iphone8_16.6", "ipadpro2_17.7.11"]
     if board in ("d101ap", "d10ap"):
         want_tags.append("iphone7_15.8.8")
-    entries = {tag: parse_zip_cd(URLS[tag]) for tag in want_tags}
-    bm18 = load_manifest("ipad7_18.7.12", entries["ipad7_18.7.12"])
-    bm17 = load_manifest("ipad7_17.7", entries["ipad7_17.7"])
-    bm15 = load_manifest("iphone7p_15.8.8", entries["iphone7p_15.8.8"])
-    bmipp = load_manifest("ipadpro2_17.7", entries["ipadpro2_17.7"])
-    bm8 = load_manifest("iphone8_16.6", entries["iphone8_16.6"])
-    bmipp11 = load_manifest("ipadpro2_17.7.11", entries["ipadpro2_17.7.11"])
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(want_tags)) as _ex:
+        entries = dict(_ex.map(lambda t: (t, parse_zip_cd(URLS[t])), want_tags))
+        manifests = dict(_ex.map(lambda t: (t, load_manifest(t, entries[t])), want_tags))
+    bm18 = manifests["ipad7_18.7.12"]
+    bm17 = manifests["ipad7_17.7"]
+    bm15 = manifests["iphone7p_15.8.8"]
+    bmipp = manifests["ipadpro2_17.7"]
+    bm8 = manifests["iphone8_16.6"]
+    bmipp11 = manifests["ipadpro2_17.7.11"]
 
     jobs = [
         ("ipad7_18.7.12", manifest_path(bm18, "j171ap", "Erase", "KernelCache"), os.path.join(RAW, "kernelcache_ipad7_18.7.12.im4p")),
@@ -330,6 +381,63 @@ def cmd_small(board: str = "d111ap"):
         for f in futs:
             f.result()
 
+def _remove_aea_cache(aea_path: str) -> None:
+    for p_rm in (aea_path, aea_path + ".part", aea_path + ".part.done"):
+        try:
+            if os.path.exists(p_rm):
+                os.remove(p_rm)
+        except OSError:
+            pass
+
+
+def _decrypt_aea_once(ipsw_bin: str, aea: str, out_dir: str, dst: str) -> None:
+    shutil.rmtree(out_dir, ignore_errors=True)
+    os.makedirs(out_dir, exist_ok=True)
+    try:
+        subprocess.check_call([ipsw_bin, "fw", "aea", "-o", out_dir, aea], env=a10_host.tool_env())
+        found = []
+        for root_d, _, fnames in os.walk(out_dir):
+            for fn in fnames:
+                if fn.startswith("."):
+                    continue
+                fp = os.path.join(root_d, fn)
+                try:
+                    sz = os.path.getsize(fp)
+                except OSError:
+                    continue
+                if sz > 0:
+                    found.append((sz, fp))
+        if not found:
+            raise RuntimeError(f"Unexpected AEA outputs: [] in {out_dir}")
+        found.sort(reverse=True)
+        os.replace(found[0][1], dst)
+    finally:
+        shutil.rmtree(out_dir, ignore_errors=True)
+
+
+def _decrypt_aea_with_retry(ipsw_bin: str, aea: str, out_dir: str, dst: str, redownload_fn) -> None:
+    for attempt in range(2):
+        print(f"DEC  {os.path.basename(aea)} via ipsw fw aea...", flush=True)
+        try:
+            _decrypt_aea_once(ipsw_bin, aea, out_dir, dst)
+            _remove_aea_cache(aea)
+            return
+        except (subprocess.CalledProcessError, RuntimeError, OSError) as exc:
+            _remove_aea_cache(aea)
+            if attempt == 0:
+                print(
+                    f"[!] AEA decryption failed for {os.path.basename(aea)} ({exc}). "
+                    "Deleted corrupt cache and re-downloading once...",
+                    flush=True,
+                )
+                redownload_fn()
+            else:
+                raise RuntimeError(
+                    f"AEA decryption failed for {os.path.basename(aea)} even after fresh re-download ({exc}). "
+                    "Corrupt .aea cache was removed; check network stability, RAM, and free disk space, then retry prepare."
+                ) from exc
+
+
 def cmd_18images():
     entries = parse_zip_cd(URLS["ipad7_18.7.12"])
     bm18 = load_manifest("ipad7_18.7.12", entries)
@@ -342,31 +450,14 @@ def cmd_18images():
         aea = dst + ".aea"
         fetch_member(URLS["ipad7_18.7.12"], entries, p, aea)
         out_dir = os.path.join(IMG18, "_aea_tmp")
-        shutil.rmtree(out_dir, ignore_errors=True)
-        os.makedirs(out_dir, exist_ok=True)
         ipsw_bin = a10_host.find_host_bin("ipsw") or "ipsw"
-        print(f"DEC  {os.path.basename(aea)} via ipsw fw aea...", flush=True)
-        try:
-            subprocess.check_call([ipsw_bin, "fw", "aea", "-o", out_dir, aea], env=a10_host.tool_env())
-            found = []
-            for root_d, _, fnames in os.walk(out_dir):
-                for fn in fnames:
-                    if fn.startswith("."):
-                        continue
-                    fp = os.path.join(root_d, fn)
-                    try:
-                        sz = os.path.getsize(fp)
-                    except OSError:
-                        continue
-                    if sz > 0:
-                        found.append((sz, fp))
-            if not found:
-                raise RuntimeError(f"Unexpected AEA outputs: [] in {out_dir}")
-            found.sort(reverse=True)
-            os.replace(found[0][1], dst)
-        finally:
-            shutil.rmtree(out_dir, ignore_errors=True)
-        os.remove(aea)
+        _decrypt_aea_with_retry(
+            ipsw_bin,
+            aea,
+            out_dir,
+            dst,
+            lambda _p=p, _aea=aea: fetch_member(URLS["ipad7_18.7.12"], entries, _p, _aea),
+        )
         with open(dst, "rb") as f:
             f.seek(32)
             magic = f.read(4)

@@ -81,18 +81,18 @@ struct MessagesView: View {
                                 HStack(spacing: 6) {
                                     Image(systemName: "person.2")
                                         .font(.caption.weight(.semibold))
-                                    Text("Forum & My Data")
+                                    Text(YGText.t("Forum ve Verilerim", "Forum & My Data"))
                                         .font(.caption.weight(.semibold))
                                     Spacer()
                                     Image(systemName: "chevron.right")
                                         .font(.caption2.weight(.semibold))
-                                        .foregroundColor(YGTheme.secondary)
+                                        .foregroundColor(.secondary)
                                 }
-                                .foregroundColor(YGTheme.primary)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .background(YGTheme.bg)
-                                .cornerRadius(8)
+                                .foregroundColor(.primary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 9)
+                                .background(Color(uiColor: .tertiarySystemFill))
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
                             .buttonStyle(.plain)
 
@@ -103,40 +103,37 @@ struct MessagesView: View {
                                 HStack(spacing: 4) {
                                     Image(systemName: "book")
                                         .font(.caption.weight(.semibold))
-                                    Text("Guide")
+                                    Text(YGText.t("Rehber", "Guide"))
                                         .font(.caption.weight(.semibold))
                                 }
-                                .foregroundColor(YGTheme.primary)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .background(YGTheme.bg)
-                                .cornerRadius(8)
+                                .foregroundColor(.primary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 9)
+                                .background(Color(uiColor: .tertiarySystemFill))
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
                             .buttonStyle(.plain)
                         }
 
                         if isEditingName {
                             HStack(spacing: 8) {
-                                TextField("Optional handle (e.g. GitHub name)", text: $nameDraft)
+                                TextField(YGText.t("İsteğe bağlı takma ad", "Optional handle (e.g. GitHub name)"), text: $nameDraft)
                                     .font(.caption)
                                     .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(YGTheme.bg)
-                                    .cornerRadius(8)
-                                    .foregroundColor(YGTheme.primary)
+                                    .padding(.vertical, 8)
+                                    .background(Color(uiColor: .tertiarySystemFill))
+                                    .cornerRadius(10)
+                                    .foregroundColor(.primary)
                                     .textInputAutocapitalization(.never)
                                     .disableAutocorrection(true)
-                                Button("Save") {
+                                Button(YGText.t("Kaydet", "Save")) {
                                     state.updateSenderName(nameDraft)
                                     isEditingName = false
                                     dismissKeyboard()
                                 }
-                                .font(.caption.weight(.semibold))
-                                .foregroundColor(.black)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(YGTheme.primary)
-                                .cornerRadius(8)
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .tint(YGTheme.accent)
                             }
                         }
                     }
@@ -211,7 +208,7 @@ struct MessagesView: View {
                                                 VStack(alignment: .trailing, spacing: 6) {
                                                     Text(item.text)
                                                         .font(.subheadline)
-                                                        .foregroundColor(.black)
+                                                        .foregroundColor(Color(uiColor: .systemBackground))
                                                         .textSelection(.enabled)
                                                     if let att = item.attachment {
                                                         HStack(spacing: 6) {
@@ -222,17 +219,17 @@ struct MessagesView: View {
                                                                 .lineLimit(1)
                                                                 .truncationMode(.middle)
                                                         }
-                                                        .foregroundColor(.black.opacity(0.8))
+                                                        .foregroundColor(Color(uiColor: .systemBackground).opacity(0.9))
                                                         .padding(.horizontal, 8)
                                                         .padding(.vertical, 4)
-                                                        .background(Color.black.opacity(0.1))
+                                                        .background(Color(uiColor: .systemBackground).opacity(0.16))
                                                         .cornerRadius(8)
                                                     }
                                                 }
                                                 .padding(.horizontal, 12)
                                                 .padding(.vertical, 9)
-                                                .background(YGTheme.primary)
-                                                .cornerRadius(14)
+                                                .background(Color(uiColor: .label))
+                                                .cornerRadius(16)
                                                 Text(formatTs(item.ts))
                                                     .font(.caption2.monospaced())
                                                     .foregroundColor(YGTheme.secondary)
@@ -329,13 +326,17 @@ struct MessagesView: View {
                     }
                     .accessibilityLabel("Attach yigitzra1n Log")
 
-                    TextField("Write a message...", text: $draft, axis: .vertical)
+                    TextField(YGText.t("Mesaj yaz...", "Write a message..."), text: $draft, axis: .vertical)
                         .lineLimit(1...5)
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(YGTheme.card)
+                        .padding(.vertical, 9)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(Color(uiColor: .separator), lineWidth: 0.5)
+                        )
                         .cornerRadius(12)
-                        .foregroundColor(YGTheme.primary)
+                        .foregroundColor(.primary)
 
                     let isBusy = state.isSendingMessage || state.isSendingAttachment
                     let canSend = pendingPhotoData != nil || pendingLogAttach || draft.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2
@@ -367,15 +368,16 @@ struct MessagesView: View {
                                 .frame(width: 36, height: 36)
                         } else {
                             Image(systemName: "arrow.up.circle.fill")
-                                .font(.system(size: 30))
-                                .foregroundColor(canSend ? YGTheme.primary : YGTheme.secondary)
+                                .font(.system(size: 32))
+                                .foregroundColor(canSend ? YGTheme.accent : Color(uiColor: .tertiaryLabel))
                         }
                     }
                     .disabled(isBusy || !canSend)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
-                .background(YGTheme.bg)
+                .background(Color.clear)
+                .padding(.bottom, YGLayoutMetrics.floatingTabBarClearance)
             }
             .onChange(of: selectedPhotoItem) { newItem in
                 guard let item = newItem else { return }
@@ -389,7 +391,8 @@ struct MessagesView: View {
                 }
             }
             .background(YGTheme.bg)
-            .navigationTitle("Messages")
+            .navigationTitle(YGText.t("Mesajlar", "Messages"))
+            .navigationBarTitleDisplayMode(.inline)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
@@ -723,7 +726,7 @@ private struct CrashLogsSheet: View {
                 .scrollContentBackground(.hidden)
                 .searchable(text: $query, prompt: "Filter crash reports")
             }
-            .background(YGTheme.bg)
+            .background(YGLiquidGlassBackground())
             .navigationTitle("Device Crash Logs")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
