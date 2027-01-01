@@ -1,4 +1,4 @@
-# yigitzra1n v7.0.0
+# yigitzra1n v7.0.1
 
 **iOS 16.7.16 for iPhone 6s & iPhone 6s Plus, iOS 18.7.12 and iOS 26.7.5 for iPhone 7 & iPhone 7 Plus — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
@@ -6,7 +6,10 @@
 >
 > [English](#whats-new-in-v700) · [Türkçe](#türkçe)
 
-<img src="docs/devices.jpg" alt="iPhone 6s running iOS 16.7.16 and iPhone 7 Plus running iOS 18.7.12 with yigitzra1n" width="480" />
+<p>
+  <img src="docs/devices.jpg" alt="iPhone 6s running iOS 16.7.16 and iPhone 7 Plus running iOS 18.7.12 with yigitzra1n" height="330" />
+  <img src="docs/ios26.jpg" alt="iPhone 7 Plus running iOS 26.7.5 (Beta) with yigitzra1n" height="330" />
+</p>
 
 Hi, I'm Yiğit Ocak. I built yigitzra1n to install and tethered-boot newer iOS releases on devices Apple dropped after iOS 15:
 - **iPhone 6s (`N71` Samsung & `N71m` TSMC · A9):** iOS **16.7.16** (`20H392`) on macOS (Apple Silicon & Intel) and Linux (`x86_64`).
@@ -18,6 +21,11 @@ Hi, I'm Yiğit Ocak. I built yigitzra1n to install and tethered-boot newer iOS r
 
 All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n.app` are built into the image during `prepare`.
 
+## What's new in v7.0.1
+
+- Added direct forum topic posting inside `yigitzra1n.app` (`Messages` tab: public or private topics, photo and crash log attachments, topic list, and Telegram `@ygtxzra1n`).
+- Added the iOS 26.7.5 (Beta) lock screen photo to `README.md`.
+
 ## What's new in v7.0.0
 
 - **iOS 18.7.12 optimization pack:** Fresh installs ship with `balanced` enabled; switch between `stock`, `balanced`, and `ultra` in `yigitzra1n.app`. Fixed `disabled.plist` sync, `helper timed out`, and SpringBoard respring.
@@ -28,7 +36,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ## Major updates
 
-See [UPDATES.md](UPDATES.md) for the short list of major updates from **v1.0 (iPhone 6s TSMC only)** to **v7.0.0**. Detailed `v6.2.3`–`v6.0.6` notes are in [Previous releases](#previous-releases).
+See [UPDATES.md](UPDATES.md) for the short list of major updates from **v1.0 (iPhone 6s TSMC only)** to **v7.0.1**. Detailed `v6.2.3`–`v6.0.6` notes are in [Previous releases](#previous-releases).
 
 ## What's new in v6.0
 
@@ -82,7 +90,7 @@ See [UPDATES.md](UPDATES.md) for the short list of major updates from **v1.0 (iP
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v7.0.0.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v7.0.1.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -384,6 +392,11 @@ Selamlar, ben Yiğit Ocak. Apple'ın iOS 15'ten sonra desteğini kestiği cihazl
 
 Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yigitzra1n.app` `prepare` aşamasında imaja gömülür.
 
+## v7.0.1 ile neler yeni?
+
+- `yigitzra1n.app` içindeki `Mesajlar` sekmesine doğrudan forum konu açma eklendi (açık veya `Private`, fotoğraf ve crash log eki, konularım listesi ve Telegram `@ygtxzra1n`).
+- `README.md` başına iOS 26.7.5 (Beta) kilit ekranı fotoğrafı eklendi.
+
 ## v7.0.0 ile neler yeni?
 
 - **iOS 18.7.12 optimizasyon paketi:** Yeni kurulumlar `balanced` açık gelir; `yigitzra1n.app` içinden `stock`, `balanced` ve `ultra` seçilebilir. `disabled.plist` eşitlemesi, `helper timed out` ve SpringBoard respring düzeltildi.
@@ -394,7 +407,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ## Ana güncellemeler
 
-**v1.0 (yalnızca iPhone 6s TSMC)** sürümünden **v7.0.0** sürümüne kadar ana güncellemeler için [UPDATES.md](UPDATES.md#türkçe) dosyasına bakabilirsin. Ayrıntılı `v6.2.3`–`v6.0.6` notları [Önceki sürümler](#önceki-sürümler) bölümündedir.
+**v1.0 (yalnızca iPhone 6s TSMC)** sürümünden **v7.0.1** sürümüne kadar ana güncellemeler için [UPDATES.md](UPDATES.md#türkçe) dosyasına bakabilirsin. Ayrıntılı `v6.2.3`–`v6.0.6` notları [Önceki sürümler](#önceki-sürümler) bölümündedir.
 
 ## v6.0 ile neler yeni?
 
@@ -448,7 +461,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v7.0.0.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v7.0.1.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash

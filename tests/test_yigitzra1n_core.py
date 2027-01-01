@@ -1310,7 +1310,7 @@ class TestV622Fixes(unittest.TestCase):
         sh_src = (ROOT / "yigitzra1n.sh").read_text(encoding="utf-8")
         self.assertIn('"$CMD" == "prepare" || "$CMD" == "upgrade" || "$CMD" == "boot"', sh_src)
         self.assertIn('id="whats-new-dialog"', html)
-        self.assertIn("ygr_whats_new_seen_v7.0.0_r2", js)
+        self.assertIn("ygr_whats_new_seen_v7.0.1", js)
         self.assertIn('id="ios26-beta-close"', html)
         self.assertIn("Experimental iOS 26 support for iPhone 7 series", html)
         self.assertNotIn("activeTarget(", js)
