@@ -111,6 +111,7 @@ final class NetworkService {
     private let messageFileURL = URL(string: "https://telemetry.yigitz.com/v1/message_file")!
     private let notificationsURL = URL(string: "https://telemetry.yigitz.com/v1/notifications")!
     private let claimLinkURL = URL(string: "https://telemetry.yigitz.com/v1/claim_link")!
+    private let forumTopicsURL = URL(string: "https://yigitzra1n.com/api/forum/topics/")!
     let guideURL = URL(string: "https://yigitzra1n.com/guide.html")!
     let defaultForumURL = URL(string: "https://yigitzra1n.com/forum/")!
 
@@ -630,6 +631,173 @@ final class NetworkService {
                         let emsg = self.extractHTMLErrors(html: pHtml)
                         completion(.failure(NSError(domain: "forum", code: pCode == 200 ? 400 : pCode, userInfo: [NSLocalizedDescriptionKey: emsg.isEmpty ? "Could not create account. Check username and password." : emsg])))
                     }.resume()
+                }.resume()
+            }
+        }
+    }
+
+    func ensureForumDeviceToken(clientId: String, completion: @escaping (Result<String, Error>) -> Void) {
+        let cid = clientId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let tok = ForumTokenStore.load(clientId: cid), !tok.isEmpty {
+            completion(.success(tok))
+            return
+        }
+        requestForumClaimLink(clientId: cid) { res in
+            switch res {
+            case .success:
+                if let tok = ForumTokenStore.load(clientId: cid), !tok.isEmpty {
+                    completion(.success(tok))
+                } else {
+                    completion(.failure(NSError(domain: "forum", code: 403, userInfo: [NSLocalizedDescriptionKey: "Forum device token is missing. Open Forum & My Data first."])))
+                }
+            case .failure(let err):
+                completion(.failure(err))
+            }
+        }
+    }
+
+    func fetchForumTopics(clientId: String, visibility: String = "all", limit: Int = 50, completion: @escaping (Result<[ForumTopicItem], Error>) -> Void) {
+        let cid = clientId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        ensureForumDeviceToken(clientId: cid) { tokRes in
+            switch tokRes {
+            case .failure(let err):
+                completion(.failure(err))
+            case .success(let tok):
+                var comps = URLComponents(url: self.forumTopicsURL, resolvingAgainstBaseURL: false)!
+                comps.queryItems = [
+                    URLQueryItem(name: "visibility", value: visibility),
+                    URLQueryItem(name: "limit", value: String(max(1, min(100, limit))))
+                ]
+                var req = URLRequest(url: comps.url!)
+                req.httpMethod = "GET"
+                req.cachePolicy = .reloadIgnoringLocalCacheData
+                req.timeoutInterval = 15
+                req.setValue(cid, forHTTPHeaderField: "X-Client-Id")
+                req.setValue(tok, forHTTPHeaderField: "X-Device-Token")
+                req.setValue("application/json", forHTTPHeaderField: "Accept")
+                req.setValue("yigitzra1n-ios-app/\(YIGITZRA1N_APP_VERSION)", forHTTPHeaderField: "User-Agent")
+                URLSession.shared.dataTask(with: req) { data, resp, err in
+                    if let err = err {
+                        completion(.failure(err))
+                        return
+                    }
+                    let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                    if code == 404 {
+                        completion(.failure(NSError(domain: "forum", code: 404, userInfo: [NSLocalizedDescriptionKey: YGText.t("Forum konu API'si henüz canlı değil. Tarayıcıdan yigitzra1n.com/forum kullanabilirsin.", "Forum topic API is not live yet. You can open yigitzra1n.com/forum in Safari.")])))
+                        return
+                    }
+                    guard code == 200, let data = data else {
+                        let json = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? [:]
+                        let msg = (json["message"] as? String) ?? (json["error"] as? String) ?? "HTTP \(code)"
+                        completion(.failure(NSError(domain: "forum", code: code, userInfo: [NSLocalizedDescriptionKey: msg])))
+                        return
+                    }
+                    do {
+                        let decoded = try JSONDecoder().decode(ForumTopicsResponse.self, from: data)
+                        completion(.success(decoded.topics ?? []))
+                    } catch {
+                        completion(.failure(error))
+                    }
+                }.resume()
+            }
+        }
+    }
+
+    func createForumTopic(
+        clientId: String,
+        title: String,
+        body: String,
+        category: String,
+        device: String,
+        isPrivate: Bool,
+        attachments: [ForumTopicUploadFile],
+        completion: @escaping (Result<ForumTopicItem, Error>) -> Void
+    ) {
+        let cid = clientId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard cleanTitle.count >= 6 && cleanTitle.count <= 130 else {
+            completion(.failure(NSError(domain: "forum", code: 400, userInfo: [NSLocalizedDescriptionKey: YGText.t("Başlık 6–130 karakter olmalı.", "Title must be 6–130 characters.")])))
+            return
+        }
+        guard cleanBody.count >= 10 && cleanBody.count <= 12000 else {
+            completion(.failure(NSError(domain: "forum", code: 400, userInfo: [NSLocalizedDescriptionKey: YGText.t("Açıklama en az 10 karakter olmalı.", "Description must be at least 10 characters.")])))
+            return
+        }
+        ensureForumDeviceToken(clientId: cid) { tokRes in
+            switch tokRes {
+            case .failure(let err):
+                completion(.failure(err))
+            case .success(let tok):
+                var req = URLRequest(url: self.forumTopicsURL)
+                req.httpMethod = "POST"
+                req.cachePolicy = .reloadIgnoringLocalCacheData
+                req.timeoutInterval = 30
+                req.setValue(cid, forHTTPHeaderField: "X-Client-Id")
+                req.setValue(tok, forHTTPHeaderField: "X-Device-Token")
+                req.setValue("application/json", forHTTPHeaderField: "Accept")
+                req.setValue("yigitzra1n-ios-app/\(YIGITZRA1N_APP_VERSION)", forHTTPHeaderField: "User-Agent")
+
+                if attachments.isEmpty {
+                    let payload: [String: Any] = [
+                        "title": cleanTitle,
+                        "body": cleanBody,
+                        "category": category,
+                        "device": device,
+                        "version": YIGITZRA1N_APP_VERSION,
+                        "private": isPrivate,
+                    ]
+                    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+                } else {
+                    let boundary = "----yigitzra1n\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
+                    var data = Data()
+                    func appendField(_ name: String, _ value: String) {
+                        data.append("--\(boundary)\r\n".data(using: .utf8)!)
+                        data.append("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n".data(using: .utf8)!)
+                        data.append("\(value)\r\n".data(using: .utf8)!)
+                    }
+                    appendField("title", cleanTitle)
+                    appendField("body", cleanBody)
+                    appendField("category", category)
+                    appendField("device", device)
+                    appendField("version", YIGITZRA1N_APP_VERSION)
+                    appendField("private", isPrivate ? "1" : "0")
+                    for file in attachments.prefix(5) {
+                        let safeName = file.name.replacingOccurrences(of: "\"", with: "_")
+                        data.append("--\(boundary)\r\n".data(using: .utf8)!)
+                        data.append("Content-Disposition: form-data; name=\"attachments\"; filename=\"\(safeName)\"\r\n".data(using: .utf8)!)
+                        data.append("Content-Type: \(file.contentType)\r\n\r\n".data(using: .utf8)!)
+                        data.append(file.data)
+                        data.append("\r\n".data(using: .utf8)!)
+                    }
+                    data.append("--\(boundary)--\r\n".data(using: .utf8)!)
+                    req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+                    req.httpBody = data
+                }
+
+                URLSession.shared.dataTask(with: req) { data, resp, err in
+                    if let err = err {
+                        completion(.failure(err))
+                        return
+                    }
+                    let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                    if code == 404 {
+                        completion(.failure(NSError(domain: "forum", code: 404, userInfo: [NSLocalizedDescriptionKey: YGText.t("Forum konu API'si henüz canlı değil. Tarayıcıdan yigitzra1n.com/forum kullanabilirsin.", "Forum topic API is not live yet. You can open yigitzra1n.com/forum in Safari.")])))
+                        return
+                    }
+                    guard (code == 200 || code == 201), let data = data else {
+                        let json = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? [:]
+                        let msg = (json["message"] as? String) ?? (json["error"] as? String) ?? "HTTP \(code)"
+                        completion(.failure(NSError(domain: "forum", code: code, userInfo: [NSLocalizedDescriptionKey: msg])))
+                        return
+                    }
+                    do {
+                        let item = try JSONDecoder().decode(ForumTopicItem.self, from: data)
+                        completion(.success(item))
+                    } catch {
+                        completion(.failure(error))
+                    }
                 }.resume()
             }
         }

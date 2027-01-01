@@ -537,6 +537,49 @@ struct CrashLogsResponse: Codable {
     var error: String?
 }
 
+struct ForumTopicItem: Codable, Identifiable, Equatable {
+    var topicId: Int
+    var url: String
+    var title: String
+    var category: String
+    var device: String?
+    var version: String?
+    var isPrivate: Bool
+    var replyCount: Int
+    var created: String?
+    var updated: String?
+
+    var id: Int { topicId }
+
+    enum CodingKeys: String, CodingKey {
+        case topicId = "topic_id"
+        case url
+        case title
+        case category
+        case device
+        case version
+        case isPrivate = "private"
+        case replyCount = "reply_count"
+        case created
+        case updated
+    }
+}
+
+struct ForumTopicsResponse: Codable {
+    var ok: Bool
+    var topics: [ForumTopicItem]?
+    var error: String?
+    var message: String?
+}
+
+struct ForumTopicUploadFile: Identifiable, Equatable {
+    var id = UUID()
+    var name: String
+    var contentType: String
+    var data: Data
+    var sourcePath: String? = nil
+}
+
 struct OtaPatchItem: Codable, Identifiable, Equatable {
     var id: String
     var version: String

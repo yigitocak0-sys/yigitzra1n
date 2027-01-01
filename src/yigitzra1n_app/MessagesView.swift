@@ -4,748 +4,395 @@ import PhotosUI
 
 struct MessagesView: View {
     @EnvironmentObject var state: AppState
-    @State private var draft = ""
-    @State private var isEditingName = false
-    @State private var nameDraft = ""
-    @State private var copiedId = false
-    @State private var revealClientId = false
+    @State private var titleText = ""
+    @State private var bodyText = ""
+    @State private var category = "bug"
+    @State private var isPrivate = false
+    @State private var attachments: [ForumTopicUploadFile] = []
+    @State private var selectedPhotoItem: PhotosPickerItem? = nil
+
+    @State private var topics: [ForumTopicItem] = []
+    @State private var isLoadingTopics = false
+    @State private var isPosting = false
+    @State private var errorMsg: String? = nil
+    @State private var postedTopic: ForumTopicItem? = nil
+
     @State private var showCrashSheet = false
     @State private var showForumSheet = false
     @State private var forumUsername = ""
     @State private var forumPassword1 = ""
     @State private var forumPassword2 = ""
-    @State private var selectedPhotoItem: PhotosPickerItem? = nil
-    @State private var pendingPhotoData: Data? = nil
-    @State private var pendingLogAttach: Bool = false
+    @State private var revealClientId = false
+    @State private var copiedId = false
 
-    private static let tsFormatter: DateFormatter = {
-        let fmt = DateFormatter()
-        fmt.dateFormat = "dd.MM HH:mm"
-        return fmt
-    }()
+    private var detectedDevice: String {
+        let name = DevicePlatform.defaultDisplayName
+        let allowed = ["iPhone 6s", "iPhone 6s Plus", "iPhone 7", "iPhone 7 Plus"]
+        return allowed.contains(name) ? name : ""
+    }
 
-    private func dismissKeyboard() {
+    private func loadTopics(silent: Bool = false) {
+        guard let cid = state.status?.deviceClientId, !cid.isEmpty else { return }
+        if !silent { isLoadingTopics = true }
+        NetworkService.shared.fetchForumTopics(clientId: cid, visibility: "all", limit: 50) { res in
+            DispatchQueue.main.async {
+                isLoadingTopics = false
+                switch res {
+                case .success(let list):
+                    topics = list
+                    if !silent { errorMsg = nil }
+                case .failure(let err):
+                    if !silent { errorMsg = err.localizedDescription }
+                }
+            }
+        }
+    }
+
+    private func postTopic() {
+        guard let cid = state.status?.deviceClientId, !cid.isEmpty else {
+            errorMsg = YGText.t("Destek ID henüz hazır değil.", "Support ID is not ready yet.")
+            return
+        }
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        isPosting = true
+        errorMsg = nil
+        postedTopic = nil
+        NetworkService.shared.createForumTopic(
+            clientId: cid,
+            title: titleText,
+            body: bodyText,
+            category: category,
+            device: detectedDevice,
+            isPrivate: isPrivate,
+            attachments: attachments
+        ) { res in
+            DispatchQueue.main.async {
+                isPosting = false
+                switch res {
+                case .success(let item):
+                    YGHaptics.notify(.success)
+                    postedTopic = item
+                    titleText = ""
+                    bodyText = ""
+                    attachments = []
+                    loadTopics(silent: true)
+                case .failure(let err):
+                    YGHaptics.notify(.error)
+                    errorMsg = err.localizedDescription
+                }
+            }
+        }
     }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                if let cid = state.status?.deviceClientId, !cid.isEmpty {
-                    VStack(spacing: 6) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "person.badge.shield.checkmark")
+            Form {
+                if let err = errorMsg {
+                    Section {
+                        Text(err)
+                            .font(.footnote)
+                            .foregroundColor(YGTheme.danger)
+                    }
+                }
+
+                if let created = postedTopic {
+                    Section {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(YGText.t(
+                                "Konu #\(created.topicId) açıldı\(created.isPrivate ? " (Private)" : "").",
+                                "Topic #\(created.topicId) posted\(created.isPrivate ? " (Private)" : "")."
+                            ))
+                            .font(.subheadline.weight(.semibold))
+                            if let url = URL(string: created.url) {
+                                Button(YGText.t("Safari'de Aç", "Open in Safari")) {
+                                    UIApplication.shared.open(url)
+                                }
+                                .font(.footnote.weight(.medium))
+                            }
+                        }
+                    }
+                }
+
+                Section {
+                    TextField(YGText.t("Başlık (en az 6 karakter)", "Title (min 6 characters)"), text: $titleText)
+                        .textInputAutocapitalization(.sentences)
+
+                    Picker(YGText.t("Kategori", "Category"), selection: $category) {
+                        Text(YGText.t("Hata bildirimi", "Bug report")).tag("bug")
+                        Text(YGText.t("Yardım", "Help")).tag("help")
+                        Text(YGText.t("Rehber", "Guide")).tag("guide")
+                        Text(YGText.t("Genel", "General")).tag("chat")
+                    }
+
+                    ZStack(alignment: .topLeading) {
+                        if bodyText.isEmpty {
+                            Text(YGText.t("Sorunu kısaca anlat...", "Describe what happened..."))
+                                .foregroundColor(YGTheme.secondary.opacity(0.65))
+                                .padding(.top, 8)
+                                .padding(.leading, 4)
+                                .allowsHitTesting(false)
+                        }
+                        TextEditor(text: $bodyText)
+                            .frame(minHeight: 110)
+                    }
+
+                    Toggle(YGText.t("Private (sadece Yiğit ve sen)", "Private (only Yiğit and you)"), isOn: $isPrivate)
+
+                    HStack(spacing: 12) {
+                        PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                            Label(YGText.t("Fotoğraf", "Photo"), systemImage: "photo")
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(attachments.count >= 5)
+
+                        Spacer()
+
+                        Button {
+                            showCrashSheet = true
+                        } label: {
+                            Label(YGText.t("Crash Log", "Crash Log"), systemImage: "doc.text")
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(attachments.count >= 5)
+                    }
+
+                    ForEach(attachments) { file in
+                        HStack {
+                            Text(file.name)
+                                .font(.caption.monospaced())
+                                .lineLimit(1)
+                            Spacer()
+                            Text(fmtSize(file.data.count))
+                                .font(.caption2.monospaced())
                                 .foregroundColor(YGTheme.secondary)
                             Button {
-                                UIPasteboard.general.string = cid
-                                YGHaptics.notify(.success)
-                                copiedId = true
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                                    copiedId = false
-                                }
+                                attachments.removeAll { $0.id == file.id }
                             } label: {
-                                let shownId = revealClientId ? cid : "••••••••"
-                                Text(copiedId ? "Copied" : (state.senderName.isEmpty ? "ID: \(shownId)" : "\(state.senderName) · \(shownId)"))
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundColor(copiedId ? YGTheme.accent : YGTheme.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundColor(YGTheme.secondary)
                             }
                             .buttonStyle(.plain)
+                        }
+                    }
+
+                    Button {
+                        postTopic()
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if isPosting {
+                                ProgressView()
+                            } else {
+                                Text(YGText.t("Konu Aç", "Post Topic"))
+                                    .fontWeight(.semibold)
+                            }
+                            Spacer()
+                        }
+                    }
+                    .disabled(isPosting || titleText.trimmingCharacters(in: .whitespaces).count < 6 || bodyText.trimmingCharacters(in: .whitespaces).count < 10)
+                } header: {
+                    Text(YGText.t("Foruma konu aç", "Open a forum topic"))
+                } footer: {
+                    Text(YGText.t(
+                        "Özel mesajlar kapatıldı. Log veya kişisel bilgi ekliyorsan Private aç.",
+                        "Direct messages are closed. Turn on Private if you attach logs or personal info."
+                    ))
+                }
+
+                Section(YGText.t("Konularım", "Your topics")) {
+                    if isLoadingTopics && topics.isEmpty {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text(YGText.t("Yükleniyor...", "Loading..."))
+                                .foregroundColor(YGTheme.secondary)
+                        }
+                    } else if topics.isEmpty {
+                        Text(YGText.t("Henüz konu yok.", "No topics yet."))
+                            .foregroundColor(YGTheme.secondary)
+                    } else {
+                        ForEach(topics) { t in
+                            Button {
+                                if let url = URL(string: t.url) {
+                                    UIApplication.shared.open(url)
+                                }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack {
+                                        Text(t.title)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundColor(YGTheme.primary)
+                                            .lineLimit(2)
+                                        Spacer()
+                                        if t.isPrivate {
+                                            Text("Private")
+                                                .font(.caption2.weight(.semibold))
+                                                .foregroundColor(YGTheme.danger)
+                                        }
+                                    }
+                                    Text("\(t.category) · \(t.replyCount) \(YGText.t("yanıt", "replies"))")
+                                        .font(.caption2.monospaced())
+                                        .foregroundColor(YGTheme.secondary)
+                                }
+                                .padding(.vertical, 2)
+                            }
+                        }
+                    }
+                }
+
+                Section(YGText.t("Bağlantılar", "Links")) {
+                    if let cid = state.status?.deviceClientId, !cid.isEmpty {
+                        HStack {
+                            Text(copiedId ? YGText.t("Kopyalandı", "Copied") : (revealClientId ? cid : "ID: ••••••••"))
+                                .font(.caption.monospaced())
+                                .foregroundColor(YGTheme.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer()
                             Button {
                                 revealClientId.toggle()
                             } label: {
                                 Image(systemName: revealClientId ? "eye.slash" : "eye")
-                                    .font(.caption)
                                     .foregroundColor(YGTheme.secondary)
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(revealClientId ? "Hide support ID" : "Show support ID")
-                            Spacer()
-                            Button(isEditingName ? "Close" : (state.senderName.isEmpty ? "Set Name" : "Edit Name")) {
-                                if !isEditingName {
-                                    nameDraft = state.senderName
-                                }
-                                isEditingName.toggle()
-                            }
-                            .font(.caption.weight(.medium))
-                            .foregroundColor(YGTheme.primary)
-                        }
-
-                        HStack(spacing: 8) {
                             Button {
-                                YGHaptics.impact(.light)
-                                showForumSheet = true
-                                state.loadForumStatus()
+                                UIPasteboard.general.string = cid
+                                copiedId = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiedId = false }
                             } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "person.2")
-                                        .font(.caption.weight(.semibold))
-                                    Text(YGText.t("Forum ve Verilerim", "Forum & My Data"))
-                                        .font(.caption.weight(.semibold))
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundColor(.secondary)
-                                }
-                                .foregroundColor(.primary)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 9)
-                                .background(Color(uiColor: .tertiarySystemFill))
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-
-                            Button {
-                                YGHaptics.impact(.light)
-                                state.openInstallGuide()
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "book")
-                                        .font(.caption.weight(.semibold))
-                                    Text(YGText.t("Rehber", "Guide"))
-                                        .font(.caption.weight(.semibold))
-                                }
-                                .foregroundColor(.primary)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 9)
-                                .background(Color(uiColor: .tertiarySystemFill))
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                Image(systemName: "doc.on.doc")
+                                    .foregroundColor(YGTheme.secondary)
                             }
                             .buttonStyle(.plain)
                         }
-
-                        if isEditingName {
-                            HStack(spacing: 8) {
-                                TextField(YGText.t("İsteğe bağlı takma ad", "Optional handle (e.g. GitHub name)"), text: $nameDraft)
-                                    .font(.caption)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 8)
-                                    .background(Color(uiColor: .tertiarySystemFill))
-                                    .cornerRadius(10)
-                                    .foregroundColor(.primary)
-                                    .textInputAutocapitalization(.never)
-                                    .disableAutocorrection(true)
-                                Button(YGText.t("Kaydet", "Save")) {
-                                    state.updateSenderName(nameDraft)
-                                    isEditingName = false
-                                    dismissKeyboard()
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
-                                .tint(YGTheme.accent)
-                            }
-                        }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(YGTheme.card)
-                }
-
-                if let err = state.messagesError {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundColor(YGTheme.danger)
-                        Text(err)
-                            .font(.caption)
-                            .foregroundColor(YGTheme.primary)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(YGTheme.danger.opacity(0.14))
-                }
-
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(spacing: 10) {
-                            if state.chatItems.isEmpty && !state.isLoadingMessages {
-                                VStack(spacing: 8) {
-                                    Image(systemName: "bubble.left.and.bubble.right")
-                                        .font(.system(size: 32))
-                                        .foregroundColor(YGTheme.secondary)
-                                    Text("No messages yet")
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundColor(YGTheme.primary)
-                                    Text("Send a bug report, feedback, or question directly to Yigit. Replies appear here in order.")
-                                        .font(.caption)
-                                        .foregroundColor(YGTheme.secondary)
-                                        .multilineTextAlignment(.center)
-                                }
-                                .padding(.top, 60)
-                                .padding(.horizontal, 32)
-                            } else {
-                                ForEach(state.chatItems) { item in
-                                    if item.isDev {
-                                        HStack {
-                                            VStack(alignment: .leading, spacing: 4) {
-                                                Text("Yigit")
-                                                    .font(.caption2.weight(.semibold))
-                                                    .foregroundColor(YGTheme.accent)
-                                                Text(item.text)
-                                                    .font(.subheadline)
-                                                    .foregroundColor(YGTheme.primary)
-                                                    .textSelection(.enabled)
-                                                    .padding(.horizontal, 12)
-                                                    .padding(.vertical, 9)
-                                                    .background(YGTheme.card)
-                                                    .overlay(
-                                                        RoundedRectangle(cornerRadius: 14)
-                                                            .stroke(YGTheme.border, lineWidth: 1)
-                                                    )
-                                                    .cornerRadius(14)
-                                                Text(formatTs(item.ts))
-                                                    .font(.caption2.monospaced())
-                                                    .foregroundColor(YGTheme.secondary)
-                                            }
-                                            Spacer(minLength: 44)
-                                        }
-                                        .id(item.uid)
-                                    } else {
-                                        HStack {
-                                            Spacer(minLength: 44)
-                                            VStack(alignment: .trailing, spacing: 4) {
-                                                VStack(alignment: .trailing, spacing: 6) {
-                                                    Text(item.text)
-                                                        .font(.subheadline)
-                                                        .foregroundColor(Color(uiColor: .systemBackground))
-                                                        .textSelection(.enabled)
-                                                    if let att = item.attachment {
-                                                        HStack(spacing: 6) {
-                                                            Image(systemName: "doc.text")
-                                                                .font(.caption)
-                                                            Text("\(att.name) (\(formatByteCount(att.size)))")
-                                                                .font(.caption2.monospaced())
-                                                                .lineLimit(1)
-                                                                .truncationMode(.middle)
-                                                        }
-                                                        .foregroundColor(Color(uiColor: .systemBackground).opacity(0.9))
-                                                        .padding(.horizontal, 8)
-                                                        .padding(.vertical, 4)
-                                                        .background(Color(uiColor: .systemBackground).opacity(0.16))
-                                                        .cornerRadius(8)
-                                                    }
-                                                }
-                                                .padding(.horizontal, 12)
-                                                .padding(.vertical, 9)
-                                                .background(Color(uiColor: .label))
-                                                .cornerRadius(16)
-                                                Text(formatTs(item.ts))
-                                                    .font(.caption2.monospaced())
-                                                    .foregroundColor(YGTheme.secondary)
-                                            }
-                                        }
-                                        .id(item.uid)
-                                    }
-                                }
-                            }
-                        }
-                        .padding(16)
-                    }
-                    .scrollDismissesKeyboard(.interactively)
-                    .onTapGesture {
-                        dismissKeyboard()
-                    }
-                    .onChange(of: state.chatItems.count) { _ in
-                        if let last = state.chatItems.last {
-                            withAnimation(.easeOut(duration: 0.2)) {
-                                proxy.scrollTo(last.uid, anchor: .bottom)
-                            }
-                        }
-                    }
-                }
-
-                Divider()
-                    .background(YGTheme.border)
-
-                if pendingPhotoData != nil || pendingLogAttach {
-                    HStack(spacing: 10) {
-                        if let pdata = pendingPhotoData, let uiImg = UIImage(data: pdata) {
-                            Image(uiImage: uiImg)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: 36, height: 36)
-                                .clipped()
-                                .cornerRadius(6)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Photo attached")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundColor(YGTheme.primary)
-                                Text(formatByteCount(pdata.count))
-                                    .font(.caption2.monospaced())
-                                    .foregroundColor(YGTheme.secondary)
-                            }
-                        } else if pendingLogAttach {
-                            Image(systemName: "doc.plaintext")
-                                .font(.system(size: 18))
-                                .foregroundColor(YGTheme.accent)
-                                .frame(width: 36, height: 36)
-                                .background(YGTheme.card)
-                                .cornerRadius(6)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("yigitzra1n iOS log")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundColor(YGTheme.primary)
-                                Text("Status, tweaks & tweak log")
-                                    .font(.caption2)
-                                    .foregroundColor(YGTheme.secondary)
-                            }
-                        }
-                        Spacer()
-                        Button("Remove") {
-                            pendingPhotoData = nil
-                            selectedPhotoItem = nil
-                            pendingLogAttach = false
-                        }
-                        .font(.caption.weight(.medium))
-                        .foregroundColor(YGTheme.secondary)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(YGTheme.card)
-                }
-
-                HStack(spacing: 8) {
-                    PhotosPicker(selection: $selectedPhotoItem, matching: .images, photoLibrary: .shared()) {
-                        Image(systemName: "photo.circle.fill")
-                            .font(.system(size: 26))
-                            .foregroundColor(pendingPhotoData != nil ? YGTheme.accent : YGTheme.secondary)
-                    }
-                    .accessibilityLabel("Attach Photo")
 
                     Button {
-                        dismissKeyboard()
-                        pendingPhotoData = nil
-                        selectedPhotoItem = nil
-                        pendingLogAttach.toggle()
+                        showForumSheet = true
+                        state.loadForumStatus()
                     } label: {
-                        Image(systemName: "doc.text.fill")
-                            .font(.system(size: 20))
-                            .foregroundColor(pendingLogAttach ? YGTheme.accent : YGTheme.secondary)
-                            .frame(width: 28, height: 28)
+                        Label(YGText.t("Forum ve Verilerim", "Forum & My Data"), systemImage: "person.2")
                     }
-                    .accessibilityLabel("Attach yigitzra1n Log")
 
-                    TextField(YGText.t("Mesaj yaz...", "Write a message..."), text: $draft, axis: .vertical)
-                        .lineLimit(1...5)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(Color(uiColor: .secondarySystemGroupedBackground))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .stroke(Color(uiColor: .separator), lineWidth: 0.5)
-                        )
-                        .cornerRadius(12)
-                        .foregroundColor(.primary)
-
-                    let isBusy = state.isSendingMessage || state.isSendingAttachment
-                    let canSend = pendingPhotoData != nil || pendingLogAttach || draft.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2
                     Button {
-                        let textToSend = draft
-                        if let pdata = pendingPhotoData {
-                            state.sendPhotoAttachment(rawData: pdata, note: textToSend) { ok in
-                                if ok {
-                                    draft = ""
-                                    pendingPhotoData = nil
-                                    selectedPhotoItem = nil
-                                }
-                            }
-                        } else if pendingLogAttach {
-                            state.sendYigitzra1nLog(note: textToSend) { ok in
-                                if ok {
-                                    draft = ""
-                                    pendingLogAttach = false
-                                }
-                            }
-                        } else {
-                            state.sendMessage(text: textToSend) { ok in
-                                if ok { draft = "" }
-                            }
+                        if let url = URL(string: "https://t.me/ygtxzra1n") {
+                            UIApplication.shared.open(url)
                         }
                     } label: {
-                        if isBusy {
-                            ProgressView()
-                                .frame(width: 36, height: 36)
-                        } else {
-                            Image(systemName: "arrow.up.circle.fill")
-                                .font(.system(size: 32))
-                                .foregroundColor(canSend ? YGTheme.accent : Color(uiColor: .tertiaryLabel))
-                        }
-                    }
-                    .disabled(isBusy || !canSend)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(Color.clear)
-                .padding(.bottom, YGLayoutMetrics.floatingTabBarClearance)
-            }
-            .onChange(of: selectedPhotoItem) { newItem in
-                guard let item = newItem else { return }
-                Task {
-                    if let data = try? await item.loadTransferable(type: Data.self) {
-                        await MainActor.run {
-                            pendingLogAttach = false
-                            pendingPhotoData = data
-                        }
+                        Label("Telegram @ygtxzra1n", systemImage: "paperplane")
                     }
                 }
             }
-            .background(YGTheme.bg)
-            .navigationTitle(YGText.t("Mesajlar", "Messages"))
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(YGText.t("Destek", "Support"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
-                        dismissKeyboard()
-                        showCrashSheet = true
+                        loadTopics(silent: false)
                     } label: {
-                        Image(systemName: "doc.text.magnifyingglass")
-                            .foregroundColor(YGTheme.secondary)
+                        Image(systemName: "arrow.clockwise")
                     }
-                    .accessibilityLabel("Device Crash Logs")
-
-                    Button {
-                        state.loadMessages()
-                    } label: {
-                        if state.isLoadingMessages {
-                            ProgressView()
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                                .foregroundColor(YGTheme.secondary)
-                        }
-                    }
+                    .disabled(isLoadingTopics)
                 }
+            }
+            .refreshable {
+                loadTopics(silent: false)
             }
             .onAppear {
-                state.isOnMessagesTab = true
-                state.latestUnreadReply = nil
-                state.loadMessages()
+                loadTopics(silent: true)
             }
-            .onDisappear {
-                state.isOnMessagesTab = false
-            }
-            .task {
-                while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 10_000_000_000)
-                    if Task.isCancelled { break }
-                    await MainActor.run {
-                        state.loadMessages(silent: true)
+            .onChange(of: selectedPhotoItem) { item in
+                guard let item = item else { return }
+                Task {
+                    if let raw = try? await item.loadTransferable(type: Data.self),
+                       let img = UIImage(data: raw),
+                       let jpg = img.jpegData(compressionQuality: 0.8),
+                       jpg.count <= 5 * 1024 * 1024 {
+                        await MainActor.run {
+                            if attachments.count < 5 {
+                                attachments.append(ForumTopicUploadFile(
+                                    name: "photo-\(attachments.count + 1).jpg",
+                                    contentType: "image/jpeg",
+                                    data: jpg
+                                ))
+                            }
+                            selectedPhotoItem = nil
+                        }
                     }
-                }
-            }
-            .onChange(of: state.status?.deviceClientId) { cid in
-                if let cid = cid, !cid.isEmpty {
-                    state.loadMessages()
                 }
             }
             .sheet(isPresented: $showCrashSheet) {
-                CrashLogsSheet()
-                    .environmentObject(state)
+                CrashLogsAttachSheet(onPick: { entry in
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        do {
+                            let raw = try HelperBridge.shared.readCrashLog(path: entry.path)
+                            DispatchQueue.main.async {
+                                if raw.count > 5 * 1024 * 1024 {
+                                    errorMsg = YGText.t("Log dosyası 5 MB sınırını aşıyor.", "Log file exceeds 5 MB limit.")
+                                } else if attachments.count < 5 && !attachments.contains(where: { $0.sourcePath == entry.path }) {
+                                    attachments.append(ForumTopicUploadFile(
+                                        name: entry.name,
+                                        contentType: "text/plain",
+                                        data: raw,
+                                        sourcePath: entry.path
+                                    ))
+                                    isPrivate = true
+                                }
+                                showCrashSheet = false
+                            }
+                        } catch {
+                            DispatchQueue.main.async {
+                                errorMsg = error.localizedDescription
+                                showCrashSheet = false
+                            }
+                        }
+                    }
+                })
+                .environmentObject(state)
             }
             .sheet(isPresented: $showForumSheet) {
-                NavigationStack {
-                    List {
-                        Section {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("yigitzra1n Forum & My Data")
-                                    .font(.headline)
-                                    .foregroundColor(YGTheme.primary)
-                                Text("Join the yigitzra1n community forum for device-specific help and guides, and view your support messages, crash logs, and notices on the web using your yigitzra1n ID. No email required.")
-                                    .font(.caption)
-                                    .foregroundColor(YGTheme.secondary)
-                                if let cid = state.status?.deviceClientId, !cid.isEmpty {
-                                    HStack(spacing: 8) {
-                                        Text("Support ID")
-                                            .font(.caption)
-                                            .foregroundColor(YGTheme.secondary)
-                                        Spacer()
-                                        Text(revealClientId ? cid : "••••••••")
-                                            .font(.system(.caption, design: .monospaced))
-                                            .foregroundColor(YGTheme.primary)
-                                        Button {
-                                            revealClientId.toggle()
-                                        } label: {
-                                            Image(systemName: revealClientId ? "eye.slash" : "eye")
-                                                .font(.caption)
-                                                .foregroundColor(YGTheme.secondary)
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                    .padding(.top, 2)
-                                }
-                            }
-                            .padding(.vertical, 4)
-                            .listRowBackground(YGTheme.card)
-                        }
-
-                        if let err = state.forumError {
-                            Section {
-                                Text(err)
-                                    .font(.caption)
-                                    .foregroundColor(YGTheme.danger)
-                                    .listRowBackground(YGTheme.danger.opacity(0.14))
-                            }
-                        }
-
-                        if let ok = state.forumSuccess {
-                            Section {
-                                Text(ok)
-                                    .font(.caption)
-                                    .foregroundColor(YGTheme.accent)
-                                    .listRowBackground(YGTheme.accent.opacity(0.14))
-                            }
-                        }
-
-                        if state.isLoadingForumStatus {
-                            Section {
-                                HStack(spacing: 10) {
-                                    ProgressView()
-                                    Text("Checking account status...")
-                                        .font(.caption)
-                                        .foregroundColor(YGTheme.secondary)
-                                }
-                                .listRowBackground(YGTheme.card)
-                            }
-                        } else if state.forumMode == "claim" {
-                            Section("Create Forum Account") {
-                                TextField("Username (3-24, A-Z, 0-9, _)", text: $forumUsername)
-                                    .textInputAutocapitalization(.never)
-                                    .disableAutocorrection(true)
-                                    .listRowBackground(YGTheme.card)
-                                SecureField("Password (min 12 chars)", text: $forumPassword1)
-                                    .listRowBackground(YGTheme.card)
-                                SecureField("Repeat password", text: $forumPassword2)
-                                    .listRowBackground(YGTheme.card)
-                                Button {
-                                    YGHaptics.impact(.medium)
-                                    state.createForumAccount(
-                                        username: forumUsername,
-                                        password1: forumPassword1,
-                                        password2: forumPassword2
-                                    ) { ok in
-                                        if ok {
-                                            forumPassword1 = ""
-                                            forumPassword2 = ""
-                                        }
-                                    }
-                                } label: {
-                                    HStack {
-                                        if state.isCreatingForumAccount {
-                                            ProgressView()
-                                                .padding(.trailing, 4)
-                                        }
-                                        Text(state.isCreatingForumAccount ? "Creating..." : "Create Forum Account")
-                                            .fontWeight(.semibold)
-                                    }
-                                    .frame(maxWidth: .infinity)
-                                }
-                                .disabled(state.isCreatingForumAccount || forumUsername.trimmingCharacters(in: .whitespaces).count < 3 || forumPassword1.count < 12)
-                                .listRowBackground(YGTheme.card)
-                            }
-                        } else if state.forumMode == "login" {
-                            Section("Account Linked") {
-                                Text("This yigitzra1n ID is already linked to a forum account. Open the forum portal in Safari to sign in and view your messages and logs.")
-                                    .font(.caption)
-                                    .foregroundColor(YGTheme.secondary)
-                                    .listRowBackground(YGTheme.card)
-                            }
-                        }
-
-                        Section("Quick Links") {
-                            Button {
-                                YGHaptics.impact(.light)
-                                state.openInForum()
-                            } label: {
-                                Label(state.isOpeningForum ? "Opening..." : "Open Forum & My Data in Safari", systemImage: "safari")
-                            }
-                            .disabled(state.isOpeningForum)
-                            .listRowBackground(YGTheme.card)
-
-                            Button {
-                                YGHaptics.impact(.light)
-                                state.openForumHome()
-                            } label: {
-                                Label("Browse Community Forum", systemImage: "bubble.left.and.bubble.right")
-                            }
-                            .listRowBackground(YGTheme.card)
-
-                            Button {
-                                YGHaptics.impact(.light)
-                                state.openInstallGuide()
-                            } label: {
-                                Label("Open Install Guide", systemImage: "book")
-                            }
-                            .listRowBackground(YGTheme.card)
-                        }
-                    }
-                    .scrollContentBackground(.hidden)
-                    .background(YGTheme.bg)
-                    .navigationTitle("Forum")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .navigationBarLeading) {
-                            Button("Refresh") {
-                                state.loadForumStatus()
-                            }
-                            .disabled(state.isLoadingForumStatus)
-                        }
-                        ToolbarItem(placement: .navigationBarTrailing) {
-                            Button("Done") {
-                                showForumSheet = false
-                            }
-                        }
-                    }
-                }
+                forumPortalSheet
             }
         }
     }
 
-    private func formatByteCount(_ bytes: Int) -> String {
-        if bytes >= 1_048_576 {
-            return String(format: "%.1f MB", Double(bytes) / 1_048_576.0)
-        }
-        if bytes >= 1024 {
-            return String(format: "%.1f KB", Double(bytes) / 1024.0)
-        }
-        return "\(bytes) B"
-    }
-
-    private func formatTs(_ ts: Int) -> String {
-        let dt = Date(timeIntervalSince1970: TimeInterval(ts))
-        return Self.tsFormatter.string(from: dt)
-    }
-}
-
-private struct CrashLogsSheet: View {
-    @EnvironmentObject var state: AppState
-    @Environment(\.dismiss) private var dismiss
-    @State private var filter = "all"
-    @State private var query = ""
-
-    private var filteredLogs: [CrashLogEntry] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return state.crashLogs.filter { item in
-            if filter == "panic" && item.category != "panic" { return false }
-            if filter == "crash" && item.category != "crash" { return false }
-            if !q.isEmpty && !item.name.lowercased().contains(q) { return false }
-            return true
-        }
-    }
-
-    var body: some View {
+    private var forumPortalSheet: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                Picker("Filter", selection: $filter) {
-                    Text("All").tag("all")
-                    Text("Panics").tag("panic")
-                    Text("Crashes").tag("crash")
+            Form {
+                if let err = state.forumError {
+                    Section { Text(err).font(.footnote).foregroundColor(YGTheme.danger) }
                 }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-
-                if let err = state.crashLogsError {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundColor(YGTheme.danger)
-                        Text(err)
-                            .font(.caption)
-                            .foregroundColor(YGTheme.primary)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(YGTheme.danger.opacity(0.14))
+                if let ok = state.forumSuccess {
+                    Section { Text(ok).font(.footnote).foregroundColor(YGTheme.primary) }
                 }
-
-                List {
-                    if state.isLoadingCrashLogs && state.crashLogs.isEmpty {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text("Reading device crash logs...")
-                                .font(.subheadline)
-                                .foregroundColor(YGTheme.secondary)
-                        }
-                        .listRowBackground(YGTheme.card)
-                    } else if filteredLogs.isEmpty {
-                        Text(state.crashLogs.isEmpty ? "No analytics or crash logs found on this device." : "No matching logs.")
-                            .font(.footnote)
-                            .foregroundColor(YGTheme.secondary)
-                            .listRowBackground(YGTheme.card)
-                    } else {
-                        ForEach(filteredLogs) { item in
-                            HStack(spacing: 10) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(item.name)
-                                        .font(.system(size: 12, weight: .medium, design: .monospaced))
-                                        .foregroundColor(YGTheme.primary)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                    HStack(spacing: 6) {
-                                        Text(item.category.uppercased())
-                                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                                            .foregroundColor(item.category == "panic" ? YGTheme.danger : YGTheme.secondary)
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 1)
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 4)
-                                                    .stroke(item.category == "panic" ? YGTheme.danger : YGTheme.border, lineWidth: 1)
-                                            )
-                                        Text("\(fmtSize(item.size)) · \(fmtDate(item.mtime))")
-                                            .font(.caption2.monospaced())
-                                            .foregroundColor(YGTheme.secondary)
-                                    }
-                                }
-                                Spacer(minLength: 6)
-                                if state.sendingCrashPath == item.path {
-                                    ProgressView()
-                                } else if state.sentCrashPaths.contains(item.path) {
-                                    Label("Sent", systemImage: "checkmark.circle.fill")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundColor(YGTheme.accent)
-                                } else {
-                                    Button("Send") {
-                                        state.sendCrashLog(item)
-                                    }
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundColor(.black)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(YGTheme.primary)
-                                    .cornerRadius(8)
-                                    .buttonStyle(.plain)
-                                    .disabled(state.sendingCrashPath != nil)
-                                }
+                Section {
+                    if state.isLoadingForumStatus {
+                        HStack { ProgressView(); Text(YGText.t("Kontrol ediliyor...", "Checking...")) }
+                    } else if state.forumMode == "claim" {
+                        TextField(YGText.t("Kullanıcı adı (3–24)", "Username (3–24)"), text: $forumUsername)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        SecureField(YGText.t("Şifre (en az 12 karakter)", "Password (min 12 chars)"), text: $forumPassword1)
+                        SecureField(YGText.t("Şifreyi tekrarla", "Repeat password"), text: $forumPassword2)
+                        Button(state.isCreatingForumAccount ? YGText.t("Oluşturuluyor...", "Creating...") : YGText.t("Hesap Oluştur", "Create Account")) {
+                            state.createForumAccount(username: forumUsername, password1: forumPassword1, password2: forumPassword2) { ok in
+                                if ok { forumPassword1 = ""; forumPassword2 = "" }
                             }
-                            .padding(.vertical, 2)
-                            .listRowBackground(YGTheme.card)
+                        }
+                        .disabled(state.isCreatingForumAccount)
+                    } else {
+                        Button(YGText.t("Forum ve Verilerim'i Aç", "Open Forum & My Data")) {
+                            state.openInForum()
                         }
                     }
                 }
-                .scrollContentBackground(.hidden)
-                .searchable(text: $query, prompt: "Filter crash reports")
             }
-            .background(YGLiquidGlassBackground())
-            .navigationTitle("Device Crash Logs")
+            .navigationTitle(YGText.t("Forum & Verilerim", "Forum & My Data"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Done") { dismiss() }
-                        .foregroundColor(YGTheme.primary)
+                    Button(YGText.t("Kapat", "Done")) { showForumSheet = false }
                 }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        state.loadCrashLogs()
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .foregroundColor(YGTheme.secondary)
-                    }
-                    .disabled(state.isLoadingCrashLogs)
-                }
-            }
-            .onAppear {
-                state.loadCrashLogs()
             }
         }
     }
@@ -755,15 +402,53 @@ private struct CrashLogsSheet: View {
         if bytes >= 1024 { return String(format: "%.1f KB", Double(bytes) / 1024.0) }
         return "\(bytes) B"
     }
+}
 
-    private static let dateFormatter: DateFormatter = {
-        let fmt = DateFormatter()
-        fmt.dateFormat = "dd.MM HH:mm"
-        return fmt
-    }()
+private struct CrashLogsAttachSheet: View {
+    @EnvironmentObject var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    let onPick: (CrashLogEntry) -> Void
+    @State private var query = ""
 
-    private func fmtDate(_ ts: Int) -> String {
-        let dt = Date(timeIntervalSince1970: TimeInterval(ts))
-        return Self.dateFormatter.string(from: dt)
+    private var filtered: [CrashLogEntry] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return state.crashLogs.filter { q.isEmpty || $0.name.lowercased().contains(q) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if state.isLoadingCrashLogs && state.crashLogs.isEmpty {
+                    ProgressView()
+                } else if filtered.isEmpty {
+                    Text(YGText.t("Log bulunamadı.", "No crash logs found."))
+                        .foregroundColor(YGTheme.secondary)
+                } else {
+                    ForEach(filtered) { item in
+                        Button {
+                            onPick(item)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.name)
+                                    .font(.caption.monospaced())
+                                    .foregroundColor(YGTheme.primary)
+                                Text("\(item.category) · \(item.size) B")
+                                    .font(.caption2.monospaced())
+                                    .foregroundColor(YGTheme.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+            .searchable(text: $query)
+            .navigationTitle(YGText.t("Crash Log Ekle", "Attach Crash Log"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button(YGText.t("Kapat", "Done")) { dismiss() }
+                }
+            }
+            .onAppear { state.loadCrashLogs() }
+        }
     }
 }

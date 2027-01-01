@@ -38,7 +38,6 @@ struct Yigitzra1nApp: App {
                     .tabItem {
                         Label(YGText.t("Mesajlar", "Messages"), systemImage: "bubble.left.and.bubble.right")
                     }
-                    .badge(state.unreadMessagesCount)
                     .tag(3)
             }
             .tint(YGTheme.accent)
@@ -66,9 +65,6 @@ struct Yigitzra1nApp: App {
             .onChange(of: state.status?.deviceClientId) { cid in
                 if let cid = cid, !cid.isEmpty {
                     state.checkBroadcastNotifications()
-                    if selectedTab != 3 {
-                        state.checkUnreadMessages()
-                    }
                 }
             }
             .onChange(of: scenePhase) { phase in
@@ -76,9 +72,6 @@ struct Yigitzra1nApp: App {
                     state.refreshStatus(force: false)
                     state.checkForAutoUpdate(force: false)
                     state.checkBroadcastNotifications()
-                    if selectedTab != 3 {
-                        state.checkUnreadMessages()
-                    }
                 }
             }
             .task {
@@ -88,9 +81,6 @@ struct Yigitzra1nApp: App {
                     await MainActor.run {
                         if scenePhase == .active {
                             state.checkBroadcastNotifications()
-                            if selectedTab != 3 {
-                                state.checkUnreadMessages()
-                            }
                         }
                     }
                 }
