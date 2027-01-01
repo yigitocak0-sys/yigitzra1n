@@ -1,4 +1,4 @@
-# yigitzra1n v7.0.1
+# yigitzra1n v7.0.2
 
 **iOS 16.7.16 for iPhone 6s & iPhone 6s Plus, iOS 18.7.12 and iOS 26.7.5 for iPhone 7 & iPhone 7 Plus — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
@@ -21,6 +21,11 @@ Hi, I'm Yiğit Ocak. I built yigitzra1n to install and tethered-boot newer iOS r
 
 All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n.app` are built into the image during `prepare`.
 
+## What's new in v7.0.2
+
+- Fixed the recurring `TypeError` in the desktop GUI status poll caused by removed chat DOM elements.
+- Added automatic forum device-token renewal in `yigitzra1n.app` on expired `401`/`403` responses.
+
 ## What's new in v7.0.1
 
 - Added direct forum topic posting inside `yigitzra1n.app` (`Messages` tab: public or private topics, photo and crash log attachments, topic list, and Telegram `@ygtxzra1n`).
@@ -36,7 +41,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ## Major updates
 
-See [UPDATES.md](UPDATES.md) for the short list of major updates from **v1.0 (iPhone 6s TSMC only)** to **v7.0.1**. Detailed `v6.2.3`–`v6.0.6` notes are in [Previous releases](#previous-releases).
+See [UPDATES.md](UPDATES.md) for the short list of major updates from **v1.0 (iPhone 6s TSMC only)** to **v7.0.2**. Detailed `v6.2.3`–`v6.0.6` notes are in [Previous releases](#previous-releases).
 
 ## What's new in v6.0
 
@@ -90,7 +95,7 @@ See [UPDATES.md](UPDATES.md) for the short list of major updates from **v1.0 (iP
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v7.0.1.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v7.0.2.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -392,6 +397,11 @@ Selamlar, ben Yiğit Ocak. Apple'ın iOS 15'ten sonra desteğini kestiği cihazl
 
 Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yigitzra1n.app` `prepare` aşamasında imaja gömülür.
 
+## v7.0.2 ile neler yeni?
+
+- Kaldırılan sohbet DOM öğeleri yüzünden masaüstü arayüzü durum yenilemesinde her 10 saniyede çıkan `TypeError` hatasını düzelttim.
+- `yigitzra1n.app` içinde süresi dolan `401`/`403` forum cihaz token'ı için otomatik yenileme ekledim.
+
 ## v7.0.1 ile neler yeni?
 
 - `yigitzra1n.app` içindeki `Mesajlar` sekmesine doğrudan forum konu açma eklendi (açık veya `Private`, fotoğraf ve crash log eki, konularım listesi ve Telegram `@ygtxzra1n`).
@@ -407,7 +417,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ## Ana güncellemeler
 
-**v1.0 (yalnızca iPhone 6s TSMC)** sürümünden **v7.0.1** sürümüne kadar ana güncellemeler için [UPDATES.md](UPDATES.md#türkçe) dosyasına bakabilirsin. Ayrıntılı `v6.2.3`–`v6.0.6` notları [Önceki sürümler](#önceki-sürümler) bölümündedir.
+**v1.0 (yalnızca iPhone 6s TSMC)** sürümünden **v7.0.2** sürümüne kadar ana güncellemeler için [UPDATES.md](UPDATES.md#türkçe) dosyasına bakabilirsin. Ayrıntılı `v6.2.3`–`v6.0.6` notları [Önceki sürümler](#önceki-sürümler) bölümündedir.
 
 ## v6.0 ile neler yeni?
 
@@ -461,7 +471,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v7.0.1.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v7.0.2.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash

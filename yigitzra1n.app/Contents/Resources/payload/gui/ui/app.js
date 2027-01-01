@@ -1294,7 +1294,7 @@
   const updateMsgHeader = () => {
     renderClientIds((wsStatus && wsStatus.client_id) || "");
     const inp = document.getElementById("msg-name-input");
-    if (document.activeElement !== inp && wsStatus && wsStatus.sender_name !== undefined) {
+    if (inp && document.activeElement !== inp && wsStatus && wsStatus.sender_name !== undefined) {
       inp.value = wsStatus.sender_name;
     }
   };
@@ -1421,6 +1421,7 @@
 
   const renderChat = () => {
     const feed = document.getElementById("msg-stream");
+    if (!feed) return;
     feed.replaceChildren();
     if (!chatItems.length) {
       const empty = el("div", "chat-empty");
@@ -2213,7 +2214,7 @@
 
   const whatsNewDlg = document.getElementById("whats-new-dialog");
   const appVerBtn = document.getElementById("app-ver");
-  const WHATS_NEW_KEY = "ygr_whats_new_seen_v7.0.1";
+  const WHATS_NEW_KEY = "ygr_whats_new_seen_v7.0.2";
   const markWhatsNewSeen = () => {
     try { localStorage.setItem(WHATS_NEW_KEY, "1"); } catch {}
   };

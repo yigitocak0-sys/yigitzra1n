@@ -73,6 +73,23 @@ enum ForumTokenStore {
         }
     }
 
+    static func delete(clientId: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: clientId,
+        ]
+        SecItemDelete(query as CFDictionary)
+        if let url = fallbackFileURL,
+           let oldData = try? Data(contentsOf: url),
+           var dict = try? JSONSerialization.jsonObject(with: oldData) as? [String: String],
+           dict.removeValue(forKey: clientId) != nil,
+           let out = try? JSONSerialization.data(withJSONObject: dict, options: [.sortedKeys]) {
+            try? out.write(to: url, options: [.atomic])
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        }
+    }
+
     static func isValidHex64(_ s: String) -> Bool {
         guard s.count == 64 else { return false }
         for b in s.utf8 {
@@ -656,7 +673,7 @@ final class NetworkService {
         }
     }
 
-    func fetchForumTopics(clientId: String, visibility: String = "all", limit: Int = 50, completion: @escaping (Result<[ForumTopicItem], Error>) -> Void) {
+    func fetchForumTopics(clientId: String, visibility: String = "all", limit: Int = 50, retryOnAuth: Bool = true, completion: @escaping (Result<[ForumTopicItem], Error>) -> Void) {
         let cid = clientId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         ensureForumDeviceToken(clientId: cid) { tokRes in
             switch tokRes {
@@ -688,6 +705,12 @@ final class NetworkService {
                     }
                     guard code == 200, let data = data else {
                         let json = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? [:]
+                        let errCode = (json["error"] as? String) ?? ""
+                        if retryOnAuth && (code == 401 || (code == 403 && errCode != "client_update_required")) {
+                            ForumTokenStore.delete(clientId: cid)
+                            self.fetchForumTopics(clientId: cid, visibility: visibility, limit: limit, retryOnAuth: false, completion: completion)
+                            return
+                        }
                         let msg = (json["message"] as? String) ?? (json["error"] as? String) ?? "HTTP \(code)"
                         completion(.failure(NSError(domain: "forum", code: code, userInfo: [NSLocalizedDescriptionKey: msg])))
                         return
@@ -711,6 +734,7 @@ final class NetworkService {
         device: String,
         isPrivate: Bool,
         attachments: [ForumTopicUploadFile],
+        retryOnAuth: Bool = true,
         completion: @escaping (Result<ForumTopicItem, Error>) -> Void
     ) {
         let cid = clientId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -788,6 +812,22 @@ final class NetworkService {
                     }
                     guard (code == 200 || code == 201), let data = data else {
                         let json = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? [:]
+                        let errCode = (json["error"] as? String) ?? ""
+                        if retryOnAuth && (code == 401 || (code == 403 && errCode != "client_update_required")) {
+                            ForumTokenStore.delete(clientId: cid)
+                            self.createForumTopic(
+                                clientId: cid,
+                                title: title,
+                                body: body,
+                                category: category,
+                                device: device,
+                                isPrivate: isPrivate,
+                                attachments: attachments,
+                                retryOnAuth: false,
+                                completion: completion
+                            )
+                            return
+                        }
                         let msg = (json["message"] as? String) ?? (json["error"] as? String) ?? "HTTP \(code)"
                         completion(.failure(NSError(domain: "forum", code: code, userInfo: [NSLocalizedDescriptionKey: msg])))
                         return
