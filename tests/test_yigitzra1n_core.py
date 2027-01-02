@@ -2253,6 +2253,20 @@ class TestSyntaxChecks(unittest.TestCase):
             src = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIn("forum_tokens.json", src, f"{rel} missing forum_tokens.json sync")
 
+    def test_v753_sileo_ota_fallback_and_motion_ar_filter(self):
+        import plistlib
+
+        helper = (ROOT / "src/yigitzra1n_app/yigitzra1n_helper.m").read_text(encoding="utf-8")
+        self.assertIn('/cores/binpack/usr/sbin/pwd_mkdb', helper)
+        self.assertIn('Skipped %@: %@', helper)
+        self.assertIn('if (patchSkipped) continue;', helper)
+        pl = plistlib.loads((ROOT / "targets/d111_ios18/src/dylibs/libygr_motion_ar.plist").read_bytes())
+        flt = pl["Filter"]
+        self.assertEqual(flt.get("Mode"), "any")
+        self.assertIn("com.apple.compass", flt.get("Bundles", []))
+        self.assertIn("com.apple.measure", flt.get("Bundles", []))
+        self.assertNotIn("com.apple.CoreMotion", flt.get("Bundles", []))
+
 
 if __name__ == "__main__":
     unittest.main()

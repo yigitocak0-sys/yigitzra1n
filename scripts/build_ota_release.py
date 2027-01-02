@@ -1146,7 +1146,7 @@ def main() -> None:
             },
             {
                 "id": "a10_motion_ar_fix",
-                "version": "1.1.0",
+                "version": "1.1.1",
                 "title": "Compass & Measure App Fix",
                 "summary": "Fixes motion sensor translation so Compass and Measure work accurately.",
                 "title_tr": "Pusula ve Ölçüm Uygulaması Düzeltmesi",

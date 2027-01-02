@@ -6412,6 +6412,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
             [rollbackList addObject:@{@"dst": dstPath, @"bak": bakDst}];
         }
 
+        BOOL patchSkipped = NO;
         NSArray<NSString *> *actions = [p[@"actions"] isKindOfClass:[NSArray class]] ? p[@"actions"] : @[];
         for (NSString *act in actions) {
             if ([act isEqualToString:@"reload_sn2400"]) {
@@ -6566,37 +6567,54 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
             } else if ([act isEqualToString:@"restart_compass_measure"]) {
                 run_killall_names(@[@"Compass", @"Measure"]);
             } else if ([act isEqualToString:@"fix_sileo_perms"]) {
+                NSString *sileoSkipReason = nil;
+                NSString *pwdMkdbPath = nil;
                 if (access(JB_REMOVED_MARKER, F_OK) == 0) {
-                    return failOta(@"Jailbreak is currently hidden. Restore Jailbreak before applying the Sileo patch.");
+                    sileoSkipReason = @"Jailbreak is currently hidden. Restore Jailbreak before applying the Sileo patch.";
+                } else if (access("/var/jb", F_OK) != 0) {
+                    sileoSkipReason = @"/var/jb bootstrap directory is missing; cannot apply Sileo patch.";
+                } else {
+                    if (access("/var/jb/usr/sbin/pwd_mkdb", F_OK) == 0) {
+                        pwdMkdbPath = @"/var/jb/usr/sbin/pwd_mkdb";
+                    } else if (access("/cores/binpack/usr/sbin/pwd_mkdb", F_OK) == 0) {
+                        pwdMkdbPath = @"/cores/binpack/usr/sbin/pwd_mkdb";
+                    }
+                    if (!pwdMkdbPath) {
+                        sileoSkipReason = @"Missing pwd_mkdb in /var/jb and /cores/binpack; reinstall Procursus bootstrap or restore Jailbreak.";
+                    } else if (access("/var/jb/etc/master.passwd", R_OK) != 0) {
+                        sileoSkipReason = @"Missing /var/jb/etc/master.passwd; cannot rebuild password database.";
+                    }
                 }
-                if (access("/var/jb", F_OK) != 0) {
-                    return failOta(@"/var/jb bootstrap directory is missing; cannot apply Sileo patch.");
-                }
-                if (access("/var/jb/usr/sbin/pwd_mkdb", F_OK) != 0) {
-                    return failOta(@"Missing /var/jb/usr/sbin/pwd_mkdb; reinstall Procursus bootstrap or restore Jailbreak.");
-                }
-                if (access("/var/jb/etc/master.passwd", R_OK) != 0) {
-                    return failOta(@"Missing /var/jb/etc/master.passwd; cannot rebuild password database.");
+                if (sileoSkipReason) {
+                    if (applyAll) {
+                        [otaWarnings addObject:[NSString stringWithFormat:@"Skipped %@: %@", pid, sileoSkipReason]];
+                        rollbackStagedFiles();
+                        patchSkipped = YES;
+                        break;
+                    }
+                    return failOta(sileoSkipReason);
                 }
                 ensure_usr_bin_ldid_symlink();
                 for (NSString *sub in @[@"/private/var/jb/var/lib/apt/sileolists/partial", @"/private/var/jb/var/cache/apt/archives/partial", @"/private/var/jb/var/tmp", @"/private/var/jb/var/mobile/Library/Caches", @"/private/var/jb/var/mobile/Library/Preferences"]) {
                     [fm createDirectoryAtPath:sub withIntermediateDirectories:YES attributes:nil error:nil];
                 }
-                // Re-sign pwd_mkdb and its libiosexec dependency so AMFI never SIGKILLs pwd_mkdb after apt upgrades.
-                chmod("/var/jb/usr/sbin/pwd_mkdb", 0755);
-                if (access("/var/jb/usr/lib/libiosexec.1.dylib", F_OK) == 0) {
-                    BOOL libChanged = NO;
-                    resign_jb_macho_file(@"/var/jb/usr/lib/libiosexec.1.dylib", NO, @"libiosexec.1.dylib", &libChanged);
+                if ([pwdMkdbPath isEqualToString:@"/var/jb/usr/sbin/pwd_mkdb"]) {
+                    // Re-sign pwd_mkdb and its libiosexec dependency so AMFI never SIGKILLs pwd_mkdb after apt upgrades.
+                    chmod("/var/jb/usr/sbin/pwd_mkdb", 0755);
+                    if (access("/var/jb/usr/lib/libiosexec.1.dylib", F_OK) == 0) {
+                        BOOL libChanged = NO;
+                        resign_jb_macho_file(@"/var/jb/usr/lib/libiosexec.1.dylib", NO, @"libiosexec.1.dylib", &libChanged);
+                    }
+                    BOOL mkdbChanged = NO;
+                    resign_jb_macho_file(@"/var/jb/usr/sbin/pwd_mkdb", NO, @"pwd_mkdb", &mkdbChanged);
                 }
-                BOOL mkdbChanged = NO;
-                resign_jb_macho_file(@"/var/jb/usr/sbin/pwd_mkdb", NO, @"pwd_mkdb", &mkdbChanged);
                 unlink("/var/jb/etc/pwd.db.tmp");
                 unlink("/var/jb/etc/spwd.db.tmp");
                 unlink("/var/jb/etc/pw.lock");
                 chmod("/var/jb/etc/master.passwd", 0600);
                 chown("/var/jb/etc/master.passwd", 0, 0);
                 NSString *mkdbErr = nil;
-                int mkdbRc = run_tool_capture(@"/var/jb/usr/sbin/pwd_mkdb", @[@"-p", @"-d", @"/var/jb/etc", @"/var/jb/etc/master.passwd"], &mkdbErr);
+                int mkdbRc = run_tool_capture(pwdMkdbPath, @[@"-p", @"-d", @"/var/jb/etc", @"/var/jb/etc/master.passwd"], &mkdbErr);
                 struct stat pwdSt, spwdSt;
                 BOOL pwdOk = (access("/var/jb/etc/pwd.db", R_OK) == 0 && stat("/var/jb/etc/pwd.db", &pwdSt) == 0 && pwdSt.st_size > 0);
                 BOOL spwdOk = (access("/var/jb/etc/spwd.db", R_OK) == 0 && stat("/var/jb/etc/spwd.db", &spwdSt) == 0 && spwdSt.st_size > 0);
@@ -6641,6 +6659,7 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                 return failOta([NSString stringWithFormat:@"Unsupported OTA action '%@' — update & restart yigitzra1n.app first.", act]);
             }
         }
+        if (patchSkipped) continue;
         if ([p[@"requires_respring"] boolValue]) needsRespring = YES;
         if ([p[@"requires_reboot"] boolValue]) needsReboot = YES;
 

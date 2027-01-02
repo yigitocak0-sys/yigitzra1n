@@ -1768,7 +1768,7 @@ def cmd_patch(board: str = "d111ap", force: bool = False) -> int:
                     raise SystemExit(proc.returncode)
 
             ver_file = os.path.join(V5_ROOT, "VERSION")
-            ygr_ver = open(ver_file, "r", encoding="utf-8").read().strip() if os.path.isfile(ver_file) else "7.5.2"
+            ygr_ver = open(ver_file, "r", encoding="utf-8").read().strip() if os.path.isfile(ver_file) else "7.5.3"
             now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             cur_pj = subprocess.run(
                 ["ssh", *ssh_opts, f"root@{ssh_host}", f"{remote_path}; cat /usr/local/share/yigitzra1n/patches.json 2>/dev/null || echo '{{}}'"],
@@ -1793,7 +1793,7 @@ def cmd_patch(board: str = "d111ap", force: bool = False) -> int:
                 ("a10_cellular_fix", "1.0.0"),
                 ("a10_audio_fix", "1.2.0"),
                 ("a10_sensors_fix", "1.2.0"),
-                ("a10_motion_ar_fix", "1.1.0"),
+                ("a10_motion_ar_fix", "1.1.1"),
                 ("a10_gmr_launcher", "1.1.6"),
                 ("a10_sb_tweak", ygr_ver),
             ):
