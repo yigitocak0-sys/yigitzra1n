@@ -204,7 +204,11 @@ static int hook_function(uint32_t *fn, void *repl, void **orig_out) {
     uint32_t jmp[4];
     encode_far_jump(jmp, repl);
     int rc = patch_words(fn, jmp, 4);
-    if (rc == 0) *orig_out = tramp;
+    if (rc == 0) {
+        *orig_out = tramp;
+    } else {
+        munmap(tramp, 0x4000);
+    }
     return rc;
 }
 
@@ -379,10 +383,8 @@ typedef struct { char raw[24]; } ygr_sso24_t;
 static ygr_sso24_t ygr_hw_cfg_str(void) {
     ygr_sso24_t s;
     memset(&s, 0, sizeof(s));
-    size_t n = strlen(g_board_short);
-    if (n > 22) n = 22;
-    memcpy(s.raw, g_board_short, n);
-    s.raw[23] = (char)n;
+    memcpy(s.raw, "D79", 3);
+    s.raw[23] = 3;
     return s;
 }
 
@@ -450,13 +452,76 @@ static bool load_pair_file(const char *path, char *a, size_t asz, char *b, size_
     return true;
 }
 
+static _Thread_local bool t_gri_override = false;
+
+static ygr_cpp_str_t ygr_gri_resolve_dir(void *mgr) {
+    if (t_gri_override) {
+        t_gri_override = false;
+        if (access(YGR_CELL_DIR "/gri_bundle", F_OK) == 0) {
+            ygr_cpp_str_t s;
+            memset(&s, 0, sizeof(s));
+            ensure_syms();
+            if (g_syms.str_set) {
+                g_syms.str_set(&s, YGR_CELL_DIR "/gri_bundle");
+                cell_log_info("gri bundle dir redirected", "Default.bundle", YGR_CELL_DIR "/gri_bundle");
+                return s;
+            }
+        }
+    }
+    typedef ygr_cpp_str_t (*ygr_gri_dir_vfn_t)(void *);
+    ygr_gri_dir_vfn_t fn = (ygr_gri_dir_vfn_t)((*(void ***)mgr)[0x98 / sizeof(void *)]);
+    return fn(mgr);
+}
+
+static int hook_gri_dir_site(uint32_t *site) {
+    if (!site) return -1;
+    uint32_t *tramp = (uint32_t *)mmap(NULL, 0x4000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (tramp == MAP_FAILED) return -2;
+
+    uint64_t helper_va = (uint64_t)(uintptr_t)&ygr_gri_resolve_dir;
+    uint64_t resume_va = (uint64_t)(uintptr_t)(site + 5);
+
+    tramp[0]  = 0xf85803a0u;
+    tramp[1]  = 0xd10183a8u;
+    tramp[2]  = 0x580000d0u;
+    tramp[3]  = 0xd63f0200u;
+    tramp[4]  = 0x580000d0u;
+    tramp[5]  = 0xd61f0200u;
+    tramp[6]  = 0xd503201fu;
+    tramp[7]  = 0xd503201fu;
+    tramp[8]  = (uint32_t)(helper_va & 0xffffffffu);
+    tramp[9]  = (uint32_t)(helper_va >> 32);
+    tramp[10] = (uint32_t)(resume_va & 0xffffffffu);
+    tramp[11] = (uint32_t)(resume_va >> 32);
+
+    if (mprotect(tramp, 0x4000, PROT_READ | PROT_EXEC) != 0) {
+        munmap(tramp, 0x4000);
+        return -3;
+    }
+    sys_icache_invalidate(tramp, 48);
+
+    uint32_t patch[5];
+    encode_far_jump(patch, tramp);
+    patch[4] = 0xd503201fu;
+    int rc = patch_words(site, patch, 5);
+    if (rc != 0) munmap(tramp, 0x4000);
+    return rc;
+}
+
 static int ygr_pri_hook(ygr_pri_out_t *out, void *k_name, void *k_ver, uint64_t kind, void *dir_s, void *cb) {
     int rc = g_orig_pri(out, k_name, k_ver, kind, dir_s, cb);
-    if (rc != 0 || !out || !out->file_cf || !out->ver_cf || !out->dir_str || !out->kind_ptr || !dir_s || !cf_equals(k_name, "DerPriFileName")) return rc;
+    if (!out || !out->file_cf || !out->ver_cf || !out->dir_str || !out->kind_ptr || !dir_s || !cf_equals(k_name, "DerPriFileName")) return rc;
 
     const uint8_t *raw = (const uint8_t *)dir_s;
     const char *dir_c = (raw[23] & 0x80) ? *(const char *const *)dir_s : (const char *)dir_s;
-    if (!dir_c || !dir_c[0]) return rc;
+    ensure_syms();
+    if (!dir_c || !dir_c[0]) {
+        if (g_syms.cf_rel) {
+            if (*out->file_cf) { g_syms.cf_rel(*out->file_cf); *out->file_cf = NULL; }
+            if (*out->ver_cf) { g_syms.cf_rel(*out->ver_cf); *out->ver_cf = NULL; }
+        }
+        return 0;
+    }
 
     char canon[1024];
     const char *p = realpath(dir_c, canon) ? canon : dir_c;
@@ -466,16 +531,23 @@ static int ygr_pri_hook(ygr_pri_out_t *out, void *k_name, void *k_ver, uint64_t 
     const char *leaf = strrchr(pclean, '/');
     leaf = (leaf && leaf[1]) ? leaf + 1 : pclean;
 
+    if (!g_syms.cf_make || !g_syms.cf_rel || !g_syms.str_set) return 0;
+
     char sdir[256], mpath[300], pname[128], pver[128];
     snprintf(sdir, sizeof(sdir), YGR_CELL_DIR "/pri/%s", leaf);
     snprintf(mpath, sizeof(mpath), "%s/pri", sdir);
     if (!load_pair_file(mpath, pname, sizeof(pname), pver, sizeof(pver))) {
-        cell_log_warn("pri lookup missing, keeping original/default PRI", pclean, mpath);
-        return rc;
+        if (*out->file_cf) {
+            g_syms.cf_rel(*out->file_cf);
+            *out->file_cf = NULL;
+        }
+        if (*out->ver_cf) {
+            g_syms.cf_rel(*out->ver_cf);
+            *out->ver_cf = NULL;
+        }
+        cell_log_info("no ICE16 PRI staged, suppressing ICE19 PRI", leaf, mpath);
+        return 0;
     }
-
-    ensure_syms();
-    if (!g_syms.cf_make || !g_syms.cf_rel || !g_syms.str_set) return rc;
 
     if (*out->file_cf) g_syms.cf_rel(*out->file_cf);
     if (*out->ver_cf) g_syms.cf_rel(*out->ver_cf);
@@ -488,6 +560,10 @@ static int ygr_pri_hook(ygr_pri_out_t *out, void *k_name, void *k_ver, uint64_t 
 }
 
 static int ygr_gri_hook(void *ctx, void *k1, void *k2, int kind, int fmt, void *vec) {
+    t_gri_override = false;
+    if (kind == 4 && fmt == 2) {
+        return 0;
+    }
     int rc = g_orig_gri(ctx, k1, k2, kind, fmt, vec);
     if ((rc & 1) || kind != 4 || fmt != 1 || !g_vec_push_fn) return rc;
 
@@ -508,6 +584,7 @@ static int ygr_gri_hook(void *ctx, void *k1, void *k2, int kind, int fmt, void *
     g_vec_push_fn(vec, &rec);
     if (rec.name) g_syms.cf_rel(rec.name);
     if (rec.ver) g_syms.cf_rel(rec.ver);
+    t_gri_override = true;
     cell_log_info("gri loaded", gname, gver);
     return 1;
 }
@@ -552,7 +629,9 @@ static bool probe_bundle_alt(const char *orig, char *out_path, size_t out_sz) {
 static ygr_cpp_str_t ensure_bundle_exists(ygr_cpp_str_t s, int kind) {
     if (kind != 4) return s;
     const char *p = ((int8_t)(s.c >> 56) < 0) ? (const char *)s.a : (const char *)&s;
-    if (p && p[0] && access(p, F_OK) == 0) return s;
+    if (!p || !p[0]) return s;
+    if (strstr(p, "/BundleLinks/") != NULL) return s;
+    if (access(p, F_OK) == 0) return s;
 
     ensure_syms();
     if (!g_syms.str_set) return s;
@@ -615,6 +694,10 @@ static void hook_commcenter_sites(void) {
         0xd10203ffu, 0xa9064ff4u, 0xa9077bfdu, 0x9101c3fdu, 0xaa0803f3u, 0xa93d7fbfu,
     };
 
+    static const uint32_t kGriDirPat[6] = {
+        0xf85803a0u, 0xf9400008u, 0xf9404d09u, 0xd10183a8u, 0xd63f0120u, 0x910283f5u,
+    };
+
     if (access("/var/yigitzra1n/sendbands", F_OK) != 0) {
         uint32_t *band = scan_u32_pattern(cc.text_ptr, cc.text_len, kBandPat, 4);
         if (band) {
@@ -629,6 +712,9 @@ static void hook_commcenter_sites(void) {
     g_vec_push_fn = (void (*)(void *, void *))scan_u32_pattern(cc.text_ptr, cc.text_len, kVecPat, 8);
     uint32_t *gri = scan_u32_pattern(cc.text_ptr, cc.text_len, kGriPat, 10);
     if (gri && g_vec_push_fn) hook_function(gri, (void *)ygr_gri_hook, (void **)&g_orig_gri);
+
+    uint32_t *gri_dir = scan_u32_pattern(cc.text_ptr, cc.text_len, kGriDirPat, 6);
+    if (gri_dir) hook_gri_dir_site(gri_dir);
 
     uint32_t *lnk1 = scan_u32_pattern(cc.text_ptr, cc.text_len, kLnk1Pat, 6);
     uint32_t *lnk2 = scan_u32_pattern(cc.text_ptr, cc.text_len, kLnk2Pat, 6);

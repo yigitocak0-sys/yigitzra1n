@@ -237,6 +237,12 @@ ensure_desktop_gui_installed() {
       if [[ -d "$ROOT_DIR/build/d111_ios18" && ! -e "$share_dir/build/d111_ios18" ]]; then
         ln -s "$ROOT_DIR/build/d111_ios18" "$share_dir/build/d111_ios18" 2>/dev/null || true
       fi
+      if [[ -d "$ROOT_DIR/build/d111_ios26" && ! -e "$share_dir/build/d111_ios26" ]]; then
+        ln -s "$ROOT_DIR/build/d111_ios26" "$share_dir/build/d111_ios26" 2>/dev/null || true
+      fi
+      if [[ -d "$ROOT_DIR/deps_ios26" && ! -e "$share_dir/deps_ios26" ]]; then
+        ln -s "$ROOT_DIR/deps_ios26" "$share_dir/deps_ios26" 2>/dev/null || true
+      fi
       if [[ -d "$ROOT_DIR/build/yigitzra1n.app" && ! -e "$share_dir/build/yigitzra1n.app" ]]; then
         ln -s "$ROOT_DIR/build/yigitzra1n.app" "$share_dir/build/yigitzra1n.app" 2>/dev/null || true
       fi
@@ -421,7 +427,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --target) [[ $# -ge 2 ]] || { echo "[ERROR] Missing argument for $1" >&2; exit 2; }; TARGET_ID="$2"; shift 2 ;;
     --show-errors|--debug) SHOW_ERRORS=1; shift ;;
-    --ipsw-dir) [[ $# -ge 2 ]] || { echo "[ERROR] Missing argument for $1" >&2; exit 2; }; IPSW_DIR="$2"; shift 2 ;;
+    --ipsw-dir) [[ $# -ge 2 ]] || { echo "[ERROR] Missing argument for $1" >&2; exit 2; }; IPSW_DIR="$2"; export YIGITZRA1N_IPSW_DIR="$IPSW_DIR"; shift 2 ;;
     --skip-download) SKIP_DOWNLOAD=1; shift ;;
     --force) FORCE=1; shift ;;
     --no-update) NO_UPDATE=1; shift ;;
@@ -592,12 +598,21 @@ find_ipsw() {
 }
 
 ensure_local_server() {
-  YIGITZRA1N_IPSW_DIR="$IPSW_DIR" python3 - "$ROOT_DIR/scripts" <<'PY'
-import sys
-sys.path.insert(0, sys.argv[1])
-import pongo_boot
-pongo_boot.ensure_local_server()
-PY
+  local py_bin="$VENV_PY"
+  [[ -x "$py_bin" ]] || py_bin="python3"
+  local srv_err=""
+  local srv_rc=0
+  srv_err="$(YIGITZRA1N_IPSW_DIR="$IPSW_DIR" "$py_bin" -c 'import sys; sys.path.insert(0, sys.argv[1]); import pongo_boot; pongo_boot.ensure_local_server()' "$ROOT_DIR/scripts" 2>&1)" || srv_rc=$?
+  if [[ "$srv_rc" -ne 0 ]]; then
+    [[ -n "$srv_err" ]] && printf '%s\n' "$srv_err" >&2
+    if declare -F telemetry_send >/dev/null 2>&1; then
+      local srv_tail="$srv_err"
+      if (( ${#srv_tail} > 300 )); then srv_tail="${srv_tail: -300}"; fi
+      telemetry_send "install_fail" "${TELEMETRY_CMD:-${CMD:-unknown}}" "${TELEMETRY_STEP:-INSTALL_PREFLIGHT}" "yigitzra1n.sh" "$LINENO" "$srv_rc" "local_server_failed" "$srv_tail"
+      telemetry_mark_reported
+    fi
+    return "$srv_rc"
+  fi
 }
 
 run_engine_clean() {
@@ -1148,6 +1163,7 @@ try:
 except OSError:
     tty_fd = sys.stdin.fileno()
 
+read_fds = [tty_fd] if tty_fd >= 0 else []
 last_poll = 0.0
 try:
     while True:
@@ -1163,18 +1179,22 @@ try:
                         sys.exit(0)
             except Exception:
                 pass
-        ready, _, _ = select.select([tty_fd], [], [], 0.2)
-        if ready:
-            try:
-                data = os.read(tty_fd, 64)
-            except BlockingIOError:
-                continue
-            if not data:
-                continue
-            txt = data.decode("utf-8", errors="ignore").strip().lower()
-            if txt.startswith("q"):
-                sys.exit(130)
-            sys.exit(10)
+        if read_fds:
+            ready, _, _ = select.select(read_fds, [], [], 0.2)
+            if ready:
+                try:
+                    data = os.read(tty_fd, 64)
+                except BlockingIOError:
+                    continue
+                if not data:
+                    read_fds = []
+                    continue
+                txt = data.decode("utf-8", errors="ignore").strip().lower()
+                if txt.startswith("q"):
+                    sys.exit(130)
+                sys.exit(10)
+        else:
+            time.sleep(0.2)
 finally:
     if tty_fd != sys.stdin.fileno():
         try:
@@ -1207,7 +1227,11 @@ finally:
     if [[ "$cur_mode" == "Recovery" ]]; then
       "$irec" -c "setenv auto-boot true" >/dev/null 2>&1 || true
       "$irec" -c "saveenv" >/dev/null 2>&1 || true
-      in_recovery=1
+      if [[ "$is_a10" -eq 0 ]]; then
+        in_recovery=1
+      else
+        in_recovery=0
+      fi
     else
       in_recovery=0
     fi
@@ -2602,18 +2626,24 @@ cmd_clean() {
   if [[ "$TARGET_ID" == "d101_ios26" || "$TARGET_ID" == "d10_ios26" || "$TARGET_ID" == "d11_ios26" ]]; then
     echo "[*] Removing ${TARGET_ID} artifacts under $BUILD_DIR/d111_ios26 (keeping shared deps, saved boot bundles, and iOS 16/18 builds)..."
     if [[ "$TARGET_ID" == "d101_ios26" ]]; then
-      rm -f "$BUILD_DIR/d111_ios26/ygr_overlay_d101ap.tar" "$BUILD_DIR/d111_ios26/ygr_overlay_d101.tar" "$BUILD_DIR/d111_ios26/deps/built/llb_d10.bin" "$BUILD_DIR/d111_ios26/deps/built/DeviceTree_d101ap_26.bin" "$BUILD_DIR/d111_ios26/deps/built/devicetree.d101ap.bin" "$BUILD_DIR/d111_ios26/deps/built/devicetree.d101ap.im4p"
-      rm -rf "$BUILD_DIR/d111_ios26/deps/15files_d101"
+      rm -f "$BUILD_DIR/d111_ios26/ygr_overlay_d101ap.tar" "$BUILD_DIR/d111_ios26/ygr_overlay_d101.tar" "$BUILD_DIR/d111_ios26/rd_stage1_15_d101.dmg" "$BUILD_DIR/d111_ios26/deps/built/llb_d10.bin" "$BUILD_DIR/d111_ios26/deps/built/DeviceTree_d101ap_26.bin" "$BUILD_DIR/d111_ios26/deps/built/devicetree.d101ap.bin" "$BUILD_DIR/d111_ios26/deps/built/devicetree.d101ap.im4p"
+      rm -rf "$BUILD_DIR/d111_ios26/deps/15files_d101" "$ROOT_DIR/deps_ios26/15files_d101"
     elif [[ "$TARGET_ID" == "d10_ios26" ]]; then
-      rm -f "$BUILD_DIR/d111_ios26/ygr_overlay_d10ap.tar" "$BUILD_DIR/d111_ios26/ygr_overlay_d10.tar" "$BUILD_DIR/d111_ios26/deps/built/DeviceTree_d10ap_26.bin" "$BUILD_DIR/d111_ios26/deps/built/devicetree.d10ap.bin" "$BUILD_DIR/d111_ios26/deps/built/devicetree.d10ap.im4p" "$BUILD_DIR/d111_ios26/deps/built/kernelcache_d11_qc_26.7.5.im4p" "$BUILD_DIR/d111_ios26/deps/built/kernelcache_d11_qc_26.7.5.bin"
+      rm -f "$BUILD_DIR/d111_ios26/ygr_overlay_d10ap.tar" "$BUILD_DIR/d111_ios26/ygr_overlay_d10.tar" "$BUILD_DIR/d111_ios26/deps/built/DeviceTree_d10ap_26.bin" "$BUILD_DIR/d111_ios26/deps/built/devicetree.d10ap.bin" "$BUILD_DIR/d111_ios26/deps/built/devicetree.d10ap.im4p" "$BUILD_DIR/d111_ios26/deps/built/kernelcache_d11_qc_26.7.5.im4p" "$BUILD_DIR/d111_ios26/deps/built/kernelcache_d11_qc_26.7.5.bin" "$BUILD_DIR/d111_ios26/deps/built/.qc_relink_v3"
     else
-      rm -f "$BUILD_DIR/d111_ios26/ygr_overlay_d11ap.tar" "$BUILD_DIR/d111_ios26/ygr_overlay_d11.tar" "$BUILD_DIR/d111_ios26/deps/built/DeviceTree_d11ap_26.bin" "$BUILD_DIR/d111_ios26/deps/built/devicetree.d11ap.bin" "$BUILD_DIR/d111_ios26/deps/built/devicetree.d11ap.im4p" "$BUILD_DIR/d111_ios26/deps/built/kernelcache_d11_qc_26.7.5.im4p" "$BUILD_DIR/d111_ios26/deps/built/kernelcache_d11_qc_26.7.5.bin"
+      rm -f "$BUILD_DIR/d111_ios26/ygr_overlay_d11ap.tar" "$BUILD_DIR/d111_ios26/ygr_overlay_d11.tar" "$BUILD_DIR/d111_ios26/deps/built/DeviceTree_d11ap_26.bin" "$BUILD_DIR/d111_ios26/deps/built/devicetree.d11ap.bin" "$BUILD_DIR/d111_ios26/deps/built/devicetree.d11ap.im4p" "$BUILD_DIR/d111_ios26/deps/built/kernelcache_d11_qc_26.7.5.im4p" "$BUILD_DIR/d111_ios26/deps/built/kernelcache_d11_qc_26.7.5.bin" "$BUILD_DIR/d111_ios26/deps/built/.qc_relink_v3"
     fi
     echo "[+] Clean complete (${TARGET_ID})."
     return 0
   fi
 
   if [[ "$TARGET_ID" == "d111_ios26" ]]; then
+    if [[ -f "$BUILD_DIR/d111_ios26/ygr_overlay_d101ap.tar" || -f "$BUILD_DIR/d111_ios26/ygr_overlay_d101.tar" || -f "$BUILD_DIR/d111_ios26/ygr_overlay_d11ap.tar" || -f "$BUILD_DIR/d111_ios26/ygr_overlay_d11.tar" || -f "$BUILD_DIR/d111_ios26/ygr_overlay_d10ap.tar" || -f "$BUILD_DIR/d111_ios26/ygr_overlay_d10.tar" ]]; then
+      echo "[*] Removing d111_ios26 artifacts under $BUILD_DIR/d111_ios26 (preserving other iOS 26 board overlays and saved boot bundles)..."
+      rm -f "$BUILD_DIR/d111_ios26/ygr_overlay_d111ap.tar" "$BUILD_DIR/d111_ios26/ygr_overlay_d111.tar" "$BUILD_DIR/d111_ios26/deps/built/DeviceTree_d111ap_26.bin" "$BUILD_DIR/d111_ios26/deps/built/devicetree.d111ap.bin" "$BUILD_DIR/d111_ios26/deps/built/devicetree.d111ap.im4p" "$BUILD_DIR/d111_ios26/deps/built/llb_d11.bin"
+      echo "[+] Clean complete (d111_ios26)."
+      return 0
+    fi
     echo "[*] Removing iPhone 7 Plus iOS 26.7.5 build artifacts under $BUILD_DIR/d111_ios26 (keeping saved device boot/im4m bundles and iOS 16/18 builds)..."
     if [[ -d "$BUILD_DIR/d111_ios26/boot" ]]; then
       keep_tmp="$(mktemp -d "$safe_tmp/yigitzra1n_keep_a10_26.XXXXXX")"
@@ -3364,13 +3394,15 @@ for extra in (["-s"], []):
       return 0
     fi
   fi
-  if [[ -f "$ROOT_DIR/build/d111_ios26/ygr_overlay_d111ap.tar" || -f "$ROOT_DIR/build/d111_ios26/ygr_overlay_d111.tar" ]]; then
-    if [[ ! -f "$ROOT_DIR/build/hybrid_ipsw/098-68805-067.dmg" && ! -f "$ROOT_DIR/build/kernelcache.release.n71.im4p" ]]; then
-      if [[ "$(_pick_a10_os_tag d111ap)" == "ios26" ]]; then
-        echo "d111_ios26"
-        return 0
+  if [[ ! -f "$ROOT_DIR/build/hybrid_ipsw/098-68805-067.dmg" && ! -f "$ROOT_DIR/build/kernelcache.release.n71.im4p" ]]; then
+    for _ov_b in d111 d101 d11 d10; do
+      if [[ -f "$ROOT_DIR/build/d111_ios26/ygr_overlay_${_ov_b}ap.tar" || -f "$ROOT_DIR/build/d111_ios26/ygr_overlay_${_ov_b}.tar" ]]; then
+        if [[ "$(_pick_a10_os_tag "${_ov_b}ap")" == "ios26" ]]; then
+          echo "${_ov_b}_ios26"
+          return 0
+        fi
       fi
-    fi
+    done
   fi
   if [[ -f "$ROOT_DIR/build/d111_ios18/ygr_overlay_d111.tar" && ! -f "$ROOT_DIR/build/hybrid_ipsw/098-68805-067.dmg" && ! -f "$ROOT_DIR/build/kernelcache.release.n71.im4p" ]]; then
     echo "d111_ios18"
@@ -3466,6 +3498,20 @@ if [[ "$CMD" == "upgrade" ]]; then
     d101_ios18) RESOLVED_TARGET="d101_ios26" ;;
     d11_ios18)  RESOLVED_TARGET="d11_ios26" ;;
     d10_ios18)  RESOLVED_TARGET="d10_ios26" ;;
+    n71_ios16)
+      if [[ "$TARGET_ID" == "auto" ]]; then
+        _up_board=""
+        for _up_f in "$ROOT_DIR"/build/d111_ios26/boot/*/.board "$ROOT_DIR"/build/d111_ios18/boot/*/.board; do
+          [[ -f "$_up_f" ]] && _up_board="$(tr -d '[:space:]' < "$_up_f" 2>/dev/null || true)"
+        done
+        case "$_up_board" in
+          d111ap) RESOLVED_TARGET="d111_ios26" ;;
+          d101ap) RESOLVED_TARGET="d101_ios26" ;;
+          d11ap)  RESOLVED_TARGET="d11_ios26" ;;
+          d10ap)  RESOLVED_TARGET="d10_ios26" ;;
+        esac
+      fi
+      ;;
   esac
 fi
 if [[ "$RESOLVED_TARGET" == "d111_ios18" || "$RESOLVED_TARGET" == "d101_ios18" || "$RESOLVED_TARGET" == "d11_ios18" || "$RESOLVED_TARGET" == "d10_ios18" || "$RESOLVED_TARGET" == "d111_ios26" || "$RESOLVED_TARGET" == "d101_ios26" || "$RESOLVED_TARGET" == "d11_ios26" || "$RESOLVED_TARGET" == "d10_ios26" ]]; then
@@ -3562,8 +3608,12 @@ if [[ "$RESOLVED_TARGET" == "d111_ios18" || "$RESOLVED_TARGET" == "d101_ios18" |
       echo "      ./yigitzra1n.sh prepare --target $RESOLVED_TARGET --force" >&2
       exit 1
       ;;
-    doctor|prepare|install|upgrade|boot|update-os)
-      if [[ "$CMD" == "prepare" || "$CMD" == "install" || "$CMD" == "upgrade" || "$CMD" == "boot" || "$CMD" == "update-os" ]]; then
+    doctor|prepare|install|upgrade|boot|update-os|patch)
+      if [[ "$CMD" == "patch" && "$A10_TAG" == "ios26" ]]; then
+        echo "[!] 'patch' over USB SSH is currently supported for iPhone 6s/6s Plus (iOS 16) and iPhone 7/7 Plus (iOS 18.7.12)." >&2
+        exit 1
+      fi
+      if [[ "$CMD" == "prepare" || "$CMD" == "install" || "$CMD" == "upgrade" || "$CMD" == "boot" || "$CMD" == "update-os" || "$CMD" == "patch" ]]; then
         check_macos_host
         check_cli_tools
         ensure_python_venv
@@ -3695,11 +3745,13 @@ if [[ "$RESOLVED_TARGET" == "d111_ios18" || "$RESOLVED_TARGET" == "d101_ios18" |
         prompt_dfu "Update SystemOS Cryptex (os.dmg) — $A10_LABEL (DFU Mode)"
       elif [[ "$CMD" == "prepare" ]]; then
         TELEMETRY_STEP="A10_PREPARE"
+      elif [[ "$CMD" == "patch" ]]; then
+        TELEMETRY_STEP="A10_PATCH"
       else
         TELEMETRY_STEP="DOCTOR"
       fi
       A10_ARGS=("$CMD" --board "$A10_BOARD")
-      if [[ ( "$CMD" == "prepare" || "$CMD" == "upgrade" || "$CMD" == "boot" ) && "${FORCE:-0}" -eq 1 ]]; then
+      if [[ ( "$CMD" == "prepare" || "$CMD" == "upgrade" || "$CMD" == "boot" || "$CMD" == "patch" ) && "${FORCE:-0}" -eq 1 ]]; then
         A10_ARGS+=(--force)
       fi
       if [[ "${#A10_EXTRA_ARGS[@]}" -gt 0 ]]; then
@@ -3707,6 +3759,12 @@ if [[ "$RESOLVED_TARGET" == "d111_ios18" || "$RESOLVED_TARGET" == "d101_ios18" |
       fi
       if [[ -n "${BOOT_ARGS:-}" ]]; then
         A10_ARGS+=(--boot-args "$BOOT_ARGS")
+      elif [[ "$CMD" == "boot" && "$A10_TAG" == "ios26" ]]; then
+        if [[ "${QUIET:-1}" -eq 0 ]]; then
+          A10_ARGS+=(--boot-args "-v wdt=-1 wlan.factory=1 fips_mode=0x40")
+        else
+          A10_ARGS+=(--boot-args "wdt=-1 wlan.factory=1 fips_mode=0x40")
+        fi
       elif [[ "$CMD" == "boot" && "${QUIET:-1}" -eq 0 ]]; then
         A10_ARGS+=(--boot-args "-v wdt=-1 wlan.factory=1")
       fi
@@ -3718,6 +3776,8 @@ if [[ "$RESOLVED_TARGET" == "d111_ios18" || "$RESOLVED_TARGET" == "d101_ios18" |
         TELEMETRY_DURATION_S="$_a10_dur" telemetry_send "install_success" "upgrade" "UPGRADE_DONE" "yigitzra1n.sh" "$LINENO" 0 "upgraded_${A10_TAG}" ""
       elif [[ "$CMD" == "boot" ]]; then
         TELEMETRY_DURATION_S="$_a10_dur" telemetry_send "install_success" "boot" "BOOT_DONE" "yigitzra1n.sh" "$LINENO" 0 "booted_${A10_TAG}" ""
+      elif [[ "$CMD" == "patch" ]]; then
+        TELEMETRY_DURATION_S="$_a10_dur" telemetry_send "install_success" "patch" "PATCH_DONE" "yigitzra1n.sh" "$LINENO" 0 "patched_${A10_TAG}" ""
       fi
       telemetry_mark_reported
       exit 0

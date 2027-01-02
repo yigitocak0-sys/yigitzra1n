@@ -1725,6 +1725,22 @@ def classify_file_fast(path: str) -> str:
     return "skipped"
 
 
+def _detect_host_ram_gb() -> int:
+    try:
+        if sys.platform.startswith("linux") and os.path.isfile("/proc/meminfo"):
+            with open("/proc/meminfo", "r", encoding="utf-8", errors="ignore") as fh:
+                for ln in fh:
+                    if ln.startswith("MemTotal:"):
+                        kb = int(ln.split()[1])
+                        return max(1, kb // (1024 * 1024))
+        elif sys.platform == "darwin":
+            out = subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True).strip()
+            return max(1, int(out) // (1024 ** 3))
+    except Exception:
+        pass
+    return 0
+
+
 def retarget_tree(
     root_path: Path,
     *,
@@ -1734,7 +1750,14 @@ def retarget_tree(
 ) -> dict[str, Any]:
     t0 = time.time()
     if workers <= 0:
-        workers = min(16, max(1, os.cpu_count() or 4))
+        cpu_w = min(16, max(1, os.cpu_count() or 4))
+        ram_gb = _detect_host_ram_gb()
+        if ram_gb > 0:
+            # Cap concurrent ProcessPoolExecutor workers on 7-8 GB hosts to avoid OOM
+            ram_w = max(2, ram_gb // 2)
+            workers = min(cpu_w, ram_w)
+        else:
+            workers = cpu_w
 
     # Pre-warm C scanner shared library once in parent process before spawning workers.
     _load_c_scan_lib()

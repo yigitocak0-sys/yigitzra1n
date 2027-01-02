@@ -47,7 +47,7 @@ struct MyDataView: View {
             List {
                 Section {
                     if let st = state.status {
-                        LabeledContent("İstemci ID") {
+                        LabeledContent(YGText.t("İstemci ID", "Client ID")) {
                             HStack(spacing: 6) {
                                 Text(st.deviceClientId)
                                     .font(.caption.monospaced())
@@ -69,40 +69,43 @@ struct MyDataView: View {
                         }
                         LabeledContent("Model", value: "\(st.productType) · \(st.board)")
                         LabeledContent("iOS", value: "\(st.iosVersion) (\(st.buildVersion))")
-                        LabeledContent("Uygulama", value: "v\(YIGITZRA1N_APP_VERSION)")
-                        LabeledContent("Performans Profili", value: st.a10Profile.rawValue.capitalized)
-                        LabeledContent("Kurulu Yama Sayısı", value: "\(st.installedPatches?.count ?? 0)")
+                        LabeledContent(YGText.t("Uygulama", "App"), value: "v\(YIGITZRA1N_APP_VERSION)")
+                        LabeledContent(YGText.t("Performans Profili", "Performance Profile"), value: st.a10Profile.rawValue.capitalized)
+                        LabeledContent(YGText.t("Kurulu Yama Sayısı", "Installed Patches"), value: "\(st.installedPatches?.count ?? 0)")
                         if let temp = st.telemetry?.temperatureC {
-                            LabeledContent("Pil Sıcaklığı", value: String(format: "%.1f °C", temp))
+                            LabeledContent(YGText.t("Pil Sıcaklığı", "Battery Temp"), value: String(format: "%.1f °C", temp))
                         }
                         if let cyc = st.telemetry?.cycleCount {
-                            LabeledContent("Pil Döngüsü", value: "\(cyc)")
+                            LabeledContent(YGText.t("Pil Döngüsü", "Cycle Count"), value: "\(cyc)")
                         }
                     } else {
-                        Text("Cihaz verisi henüz yüklenmedi.")
+                        Text(YGText.t("Cihaz verisi henüz yüklenmedi.", "Device data has not loaded yet."))
                             .foregroundColor(.secondary)
                     }
                 } header: {
-                    Text("Bana Ulaşan Teknik Veriler")
+                    Text(YGText.t("Bana Ulaşan Teknik Veriler", "Technical Data Sent to Me"))
                 } footer: {
-                    Text("Sunucuma yalnızca hata ayıklama, sürüm takibi ve donanım uyumluluğu için yukarıdaki anonim teknik alanlar ulaşır.")
+                    Text(YGText.t(
+                        "Sunucuma yalnızca hata ayıklama, sürüm takibi ve donanım uyumluluğu için yukarıdaki anonim teknik alanlar ulaşır.",
+                        "Only the anonymous technical fields above reach my server for debugging, version tracking, and hardware compatibility."
+                    ))
                 }
 
                 Section {
-                    Label("Apple ID ve iCloud hesabı", systemImage: "xmark.shield")
-                    Label("Parolalar ve Anahtar Zinciri", systemImage: "xmark.shield")
-                    Label("Fotoğraflar, videolar ve dosyalar", systemImage: "xmark.shield")
-                    Label("Mesajlar, aramalar ve rehber", systemImage: "xmark.shield")
-                    Label("Konum bilgisi ve Safari geçmişi", systemImage: "xmark.shield")
+                    Label(YGText.t("Apple ID ve iCloud hesabı", "Apple ID and iCloud account"), systemImage: "xmark.shield")
+                    Label(YGText.t("Parolalar ve Anahtar Zinciri", "Passwords and Keychain"), systemImage: "xmark.shield")
+                    Label(YGText.t("Fotoğraflar, videolar ve dosyalar", "Photos, videos, and files"), systemImage: "xmark.shield")
+                    Label(YGText.t("Mesajlar, aramalar ve rehber", "Messages, calls, and contacts"), systemImage: "xmark.shield")
+                    Label(YGText.t("Konum bilgisi ve Safari geçmişi", "Location data and Safari history"), systemImage: "xmark.shield")
                 } header: {
-                    Text("Asla Toplamadığım Veriler")
+                    Text(YGText.t("Asla Toplamadığım Veriler", "Data I Never Collect"))
                 }
                 .foregroundColor(.secondary)
 
                 if let patches = state.status?.installedPatches, !patches.isEmpty {
-                    Section("Kurulu Yama Sürümleri") {
+                    Section(YGText.t("Kurulu Yama Sürümleri", "Installed Patch Versions")) {
                         ForEach(patches.keys.sorted(), id: \.self) { key in
-                            LabeledContent(key, value: patches[key] ?? "")
+                            LabeledContent(state.localizedPatchTitle(for: key), value: patches[key] ?? "")
                                 .font(.caption)
                         }
                     }
@@ -123,11 +126,11 @@ struct MyDataView: View {
                             copiedJson = false
                         }
                     } label: {
-                        Label(copiedJson ? "Kopyalandı" : "JSON Özetini Kopyala",
+                        Label(copiedJson ? YGText.t("Kopyalandı", "Copied") : YGText.t("JSON Özetini Kopyala", "Copy JSON Snapshot"),
                               systemImage: copiedJson ? "checkmark" : "doc.on.doc")
                     }
                 } header: {
-                    Text("Ham Teknik Özet (JSON)")
+                    Text(YGText.t("Ham Teknik Özet (JSON)", "Raw Technical Snapshot (JSON)"))
                 }
 
                 Section {
@@ -135,7 +138,7 @@ struct MyDataView: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .navigationTitle("Verilerim")
+            .navigationTitle(YGText.t("Verilerim", "My Data"))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -144,7 +147,7 @@ struct MyDataView: View {
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
-                    .accessibilityLabel("Yenile")
+                    .accessibilityLabel(YGText.t("Yenile", "Refresh"))
                 }
             }
             .refreshable {

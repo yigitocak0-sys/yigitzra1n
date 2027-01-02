@@ -6,12 +6,16 @@
     <dict>
         <key>Bundles</key>
         <array>
-            <string>com.apple.coremotion</string>
+            <string>com.apple.compass</string>
+            <string>com.apple.measure</string>
             <string>com.apple.ARKit</string>
             <string>com.apple.ARKitCore</string>
             <string>com.apple.AppleCV3D</string>
-            <string>com.apple.compass</string>
-            <string>com.apple.measure</string>
+        </array>
+        <key>Executables</key>
+        <array>
+            <string>Compass</string>
+            <string>Measure</string>
         </array>
     </dict>
 </dict>

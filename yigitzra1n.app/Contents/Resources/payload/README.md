@@ -1,10 +1,10 @@
-# yigitzra1n v7.0.2
+# yigitzra1n v7.5
 
 **iOS 16.7.16 for iPhone 6s & iPhone 6s Plus, iOS 18.7.12 and iOS 26.7.5 for iPhone 7 & iPhone 7 Plus — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
 > **Website, Install Guide & Forum:** [yigitzra1n.com](https://yigitzra1n.com) — for step-by-step guidance, community forum, and more about the project.
 >
-> [English](#whats-new-in-v700) · [Türkçe](#türkçe)
+> [English](#whats-new-in-v75) · [Türkçe](#türkçe)
 
 <p>
   <img src="docs/devices.jpg" alt="iPhone 6s running iOS 16.7.16 and iPhone 7 Plus running iOS 18.7.12 with yigitzra1n" height="330" />
@@ -20,6 +20,17 @@ Hi, I'm Yiğit Ocak. I built yigitzra1n to install and tethered-boot newer iOS r
 > **iOS 26 Beta notice:** iOS 26.7.5 support is currently **Beta** and has not finished full end-to-end clean Linux/Qualcomm install testing yet. **I recommend iOS 18.7.12** for daily use on iPhone 7 and 7 Plus.
 
 All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n.app` are built into the image during `prepare`.
+
+## What's new in v7.5
+
+- **iPhone 7 / 7 Plus call microphone fixed:** Patched `libAudioDSP` to `D79` with `d79` VPV5 tunings because iOS 18.7.12 dropped A10 audio tables.
+- **iPhone 7 / 7 Plus VoLTE / IMS fixed:** Kept stock SE 2 Carrier Bundles intact and mapped Qualcomm to `D79` after bundle edits broke `SecKeyVerifySignature`.
+- **One-step A10 `patch` command:** Added `yigitzra1n patch` (CLI and Desktop App) to push Carrier Bundles, call audio tunings, and dylibs over USB without erasing data.
+- **App compatibility & A10 stability fixed:** Removed the global `CoreMotion` filter that triggered anti-jailbreak checks, fixed the broken `balanced` profile build bug, and disabled extra background bloat daemons.
+- **iPhone 6s / 6s Plus Jetsam & CPU fixed:** Patched the active `J71`/`J72` Jetsam plists that `launchd` actually loads (`jetsam_stability 1.1`) and disabled crash-looping `webinspectord` (`webinspectord_fix 1.0`).
+- **DFU, installer & download fixes:** Fixed Guided DFU loops, PongoOS timeouts, stale `YGRoot18` installs, transient `.aea` cache deletion, and macOS 11 `ditto` flags.
+- **`yigitzra1n.app` & OTA polish:** Fixed Sileo `pwd_mkdb` verification (`#22`), separated iOS 26 and iOS 18 OTA catalogs, added a device-specific What's New screen and plain TR/EN update notes, and fixed Light Mode contrast.
+- **Existing users:** iPhone 6s / 6s Plus users can update via `yigitzra1n.app` OTA; iPhone 7 / 7 Plus users should run **`yigitzra1n patch`** (or Desktop App **Patch**) to get VoLTE and call audio without reinstalling.
 
 ## What's new in v7.0.2
 
@@ -41,7 +52,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ## Major updates
 
-See [UPDATES.md](UPDATES.md) for the short list of major updates from **v1.0 (iPhone 6s TSMC only)** to **v7.0.2**. Detailed `v6.2.3`–`v6.0.6` notes are in [Previous releases](#previous-releases).
+See [UPDATES.md](UPDATES.md) for the short list of major updates from **v1.0 (iPhone 6s TSMC only)** to **v7.5**. Detailed `v6.2.3`–`v6.0.6` notes are in [Previous releases](#previous-releases).
 
 ## What's new in v6.0
 
@@ -71,7 +82,7 @@ See [UPDATES.md](UPDATES.md) for the short list of major updates from **v1.0 (iP
 ## What works
 
 - **Real Secure Enclave:** Passcode, Keychain, iCloud, App Store, and official Apple activation (plus Touch ID on iPhone 7 / 7 Plus).
-- **Cellular & connectivity:** Voice calls, SMS, 4G/LTE mobile data, Personal Hotspot, Wi-Fi, Bluetooth, and Location Services.
+- **Cellular & connectivity:** Voice calls, VoLTE, SMS, 4G/LTE mobile data, Personal Hotspot, Wi-Fi, Bluetooth, and Location Services.
 - **Audio, sensors & power:** Speakers, microphones, Siri/Dictation, Taptic Engine, camera & flash, battery percentage/charging, clean shutdown, and thermal management.
 - **On-device `yigitzra1n.app`:** Dynamic Island & Dynamic Split status bar, Always On Display (iOS 16), SSH & Security controls (Wi-Fi SSH toggle & root password), live battery/device stats, OTA updates, and built-in chat with me.
 
@@ -95,7 +106,7 @@ See [UPDATES.md](UPDATES.md) for the short list of major updates from **v1.0 (iP
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v7.0.2.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v7.5.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -397,6 +408,17 @@ Selamlar, ben Yiğit Ocak. Apple'ın iOS 15'ten sonra desteğini kestiği cihazl
 
 Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yigitzra1n.app` `prepare` aşamasında imaja gömülür.
 
+## v7.5 ile neler yeni?
+
+- **iPhone 7 / 7 Plus arama mikrofonunu düzelttim:** iOS 18.7.12'de A10 ses tabloları kalktığı için `libAudioDSP`'yi `D79` ve `d79` VPV5 dosyalarıyla yamaladım.
+- **iPhone 7 / 7 Plus VoLTE / IMS sorununu düzelttim:** Bundle düzenlemeleri `SecKeyVerifySignature` doğrulamasını bozduğu için stok SE 2 Carrier Bundle'larını koruyup Qualcomm'u `D79` eşledim.
+- **A10 için tek tık `patch` ekledim:** Mevcut iOS 18 kullanıcılarının veri silmeden Carrier Bundle, arama sesi ve güncel dylib'leri USB'den alması için `yigitzra1n patch` (CLI ve Masaüstü) ekledim.
+- **Uygulama uyumluluğunu ve A10 kararlılığını düzelttim:** Anti-JB tetikleyen genel `CoreMotion` filtresini kaldırdım, bozuk `balanced` profil yazımını onardım ve ek arka plan servislerini kapattım.
+- **iPhone 6s / 6s Plus Jetsam ve CPU sorununu düzelttim:** `launchd`'nin gerçekten okuduğu `J71`/`J72` Jetsam dosyalarını yamaladım (`jetsam_stability 1.1`) ve sürekli çöken `webinspectord` servisini kapattım (`webinspectord_fix 1.0`).
+- **DFU, kurulum ve indirme hatalarını düzelttim:** Guided DFU döngülerini, PongoOS zaman aşımlarını, eski `YGRoot18` çakışmasını, geçici `.aea` önbellek silinmesini ve macOS 11 `ditto` bayraklarını düzelttim.
+- **`yigitzra1n.app` ve OTA akışını iyileştirdim:** Sileo `pwd_mkdb` doğrulamasını (`#22`) düzelttim, iOS 26/18 OTA paketlerini ayırdım, cihaza özel Yenilikler ekranı ile anlaşılır TR/EN yama açıklamaları ekledim ve açık tema kontrastını düzelttim.
+- **Mevcut kullanıcılar:** iPhone 6s / 6s Plus kullanıcıları `yigitzra1n.app` OTA üzerinden güncelleyebilir; iPhone 7 / 7 Plus kullanıcıları veri silmeden VoLTE ve arama sesi için **`yigitzra1n patch`** (veya Masaüstü **Patch**) çalıştırmalı.
+
 ## v7.0.2 ile neler yeni?
 
 - Kaldırılan sohbet DOM öğeleri yüzünden masaüstü arayüzü durum yenilemesinde her 10 saniyede çıkan `TypeError` hatasını düzelttim.
@@ -417,7 +439,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ## Ana güncellemeler
 
-**v1.0 (yalnızca iPhone 6s TSMC)** sürümünden **v7.0.2** sürümüne kadar ana güncellemeler için [UPDATES.md](UPDATES.md#türkçe) dosyasına bakabilirsin. Ayrıntılı `v6.2.3`–`v6.0.6` notları [Önceki sürümler](#önceki-sürümler) bölümündedir.
+**v1.0 (yalnızca iPhone 6s TSMC)** sürümünden **v7.5** sürümüne kadar ana güncellemeler için [UPDATES.md](UPDATES.md#türkçe) dosyasına bakabilirsin. Ayrıntılı `v6.2.3`–`v6.0.6` notları [Önceki sürümler](#önceki-sürümler) bölümündedir.
 
 ## v6.0 ile neler yeni?
 
@@ -447,7 +469,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 ## Ne çalışıyor?
 
 - **Gerçek Secure Enclave:** Parola, Keychain, iCloud, App Store ve resmi Apple aktivasyonu (iPhone 7 / 7 Plus'ta Touch ID dahil).
-- **Hücresel ve bağlantı:** Sesli arama, SMS, 4G/LTE mobil veri, Kişisel Erişim Noktası, Wi-Fi, Bluetooth ve Konum Servisleri.
+- **Hücresel ve bağlantı:** Sesli arama, VoLTE, SMS, 4G/LTE mobil veri, Kişisel Erişim Noktası, Wi-Fi, Bluetooth ve Konum Servisleri.
 - **Ses, sensörler ve güç:** Hoparlörler, mikrofonlar, Siri/Dikte, Taptic Engine, kamera ve flaş, pil yüzdesi/şarj, temiz kapanma ve termal yönetim.
 - **Cihaz içi `yigitzra1n.app`:** Dinamik Ada ve Dynamic Split durum çubuğu, Hep Açık Ekran (iOS 16), SSH & Güvenlik ayarları (Wi-Fi SSH ve root parolası), canlı pil/donanım bilgileri, OTA güncellemeler ve benimle doğrudan sohbet.
 
@@ -471,7 +493,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v7.0.2.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v7.5.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash

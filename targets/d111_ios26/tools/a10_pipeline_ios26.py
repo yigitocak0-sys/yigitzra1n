@@ -346,20 +346,118 @@ def _run(cmd: list[str], cwd: Optional[Path] = None, env: Optional[dict] = None)
     subprocess.check_call(cmd, cwd=str(cwd or REPO_ROOT), env=env)
 
 
-def _log_disk(label: str) -> float:
-    st = os.statvfs(str(REPO_ROOT))
+def _existing_anchor(path: Path) -> Path:
+    cur = path
+    while not cur.exists() and cur != cur.parent:
+        cur = cur.parent
+    return cur if cur.exists() else REPO_ROOT
+
+
+def _free_gb_at(path: Path) -> tuple[float, float, Path]:
+    anchor = _existing_anchor(path)
+    st = os.statvfs(str(anchor))
     free_gb = (st.f_bavail * st.f_frsize) / (1024 ** 3)
     total_gb = (st.f_blocks * st.f_frsize) / (1024 ** 3)
-    print(f"[DISK] {label}: {free_gb:.1f} / {total_gb:.1f} GiB free at {REPO_ROOT}", flush=True)
+    return free_gb, total_gb, anchor
+
+
+def _log_disk(label: str, path: Optional[Path] = None) -> float:
+    target = path if path is not None else BUILD_DIR
+    free_gb, total_gb, anchor = _free_gb_at(target)
+    print(f"[DISK] {label}: {free_gb:.1f} / {total_gb:.1f} GiB free at {anchor}", flush=True)
     return free_gb
 
 
-def _check_disk(min_free_gb: Optional[float] = None) -> float:
-    req_gb = float(MIN_FREE_GB if min_free_gb is None else min_free_gb)
-    free_gb = _log_disk("check")
-    if free_gb < req_gb:
-        raise RuntimeError(f"Insufficient free space: {free_gb:.1f} GiB < {req_gb:.0f} GiB required")
-    return free_gb
+def _required_free_gb(force: bool = False) -> tuple[float, float]:
+    """Compute realistic (build_req_gb, deps_req_gb) by subtracting already-cached artifacts.
+
+    When BUILD_DIR and DEPS_DIR share a filesystem, callers sum or take the combined need.
+    """
+    root_done = (not force) and _image_current(IMG26_OUT / "root.dmg", IMG26_OUT / ".root.dmg.retargeted")
+    os_done = (not force) and _image_current(IMG26_OUT / "os.dmg", IMG26_OUT / ".os.dmg.retargeted")
+    app_done = (not force) and _image_current(IMG26_OUT / "app.dmg", IMG26_OUT / ".app.dmg.retargeted")
+    raw_root_ok = _valid_file(RAW_IMG26 / "root.dmg", 2 * 1024 ** 3)
+    raw_os_ok = _valid_file(RAW_IMG26 / "os.dmg", 1 * 1024 ** 3)
+    raw_app_ok = _valid_file(RAW_IMG26 / "app.dmg", 10 * 1024 ** 2)
+
+    deps_need = 0.0
+    if not root_done and not raw_root_ok:
+        deps_need += 8.0
+    if not os_done and not raw_os_ok:
+        deps_need += 5.5
+    if not app_done and not raw_app_ok:
+        deps_need += 0.5
+    if not (DEPS_DIR / "se2_26" / ".complete").is_file():
+        deps_need += 1.5
+    if not (DEPS_DIR / "a10_18_donors" / ".complete").is_file():
+        deps_need += 1.5
+
+    if a10_host.IS_LINUX:
+        # Base workspace (overlay tar, ramdisks, kernel, DT, temp staging)
+        build_need = 4.0
+        if not root_done:
+            build_need += 10.0
+        if not os_done:
+            build_need += 7.0
+        if not app_done:
+            build_need += 0.5
+        build_need = max(6.0, min(build_need, float(MIN_FREE_GB_LINUX_REPACK)))
+    else:
+        # macOS uses APFS CoW clones for DMG copies, so incremental/cached builds need far less than 50 GiB.
+        build_need = 5.0
+        if not root_done:
+            build_need += 9.0
+        if not os_done:
+            build_need += 6.0
+        if not app_done:
+            build_need += 0.5
+        build_need = max(8.0, min(build_need, 34.0))
+
+    return round(build_need, 1), round(deps_need, 1)
+
+
+def _check_disk(min_free_gb: Optional[float] = None, force: bool = False) -> float:
+    build_anchor = _existing_anchor(BUILD_DIR)
+    deps_anchor = _existing_anchor(DEPS_DIR)
+    same_fs = False
+    try:
+        same_fs = os.stat(build_anchor).st_dev == os.stat(deps_anchor).st_dev
+    except OSError:
+        same_fs = True
+
+    if min_free_gb is not None:
+        req_gb = float(min_free_gb)
+        free_gb = _log_disk("check", BUILD_DIR)
+        if free_gb < req_gb:
+            raise RuntimeError(f"Insufficient free space: {free_gb:.1f} GiB < {req_gb:.0f} GiB required")
+        return free_gb
+
+    build_req, deps_req = _required_free_gb(force=force)
+    if same_fs:
+        total_req = min(
+            build_req + deps_req,
+            34.0 if not a10_host.IS_LINUX else 32.0,
+        )
+        free_gb = _log_disk("check", BUILD_DIR)
+        if free_gb < total_req:
+            raise RuntimeError(
+                f"Insufficient free space at {build_anchor}: {free_gb:.1f} GiB < {total_req:.1f} GiB required "
+                f"(build={build_req:.1f} GiB, deps={deps_req:.1f} GiB)"
+            )
+        return free_gb
+
+    free_build = _log_disk("check-build", BUILD_DIR)
+    if free_build < build_req:
+        raise RuntimeError(
+            f"Insufficient free space on build volume {build_anchor}: {free_build:.1f} GiB < {build_req:.1f} GiB required"
+        )
+    if deps_req > 0.0:
+        free_deps = _log_disk("check-deps", DEPS_DIR)
+        if free_deps < deps_req:
+            raise RuntimeError(
+                f"Insufficient free space on deps volume {deps_anchor}: {free_deps:.1f} GiB < {deps_req:.1f} GiB required"
+            )
+    return free_build
 
 
 def _is_udif_dmg(path: Path) -> bool:
@@ -413,8 +511,8 @@ def _linux_ensure_tree_accessible(work_tree: Path) -> list[tuple[str, int]]:
                 st = fp.lstat()
                 if stat.S_ISREG(st.st_mode):
                     perm = stat.S_IMODE(st.st_mode)
-                    if (perm & 0o400) != 0o400:
-                        os.chmod(fp, perm | 0o400)
+                    if (perm & 0o600) != 0o600:
+                        os.chmod(fp, perm | 0o600)
                         rel = fp.relative_to(work_tree).as_posix()
                         adjusted.append((f"/{rel}", perm))
             except OSError:
@@ -830,6 +928,7 @@ def _linux_repack_apfs(
     vol_name: str = "System",
     vol_role: str = "none",
     restore_modes: Optional[list[tuple[str, int]]] = None,
+    compress_lzfse: bool = False,
 ) -> None:
     _linux_ensure_tree_accessible(work_tree)
     size_mb = _estimate_apfs_mb(work_tree, extra_mb)
@@ -844,7 +943,11 @@ def _linux_repack_apfs(
             apfs_tool, str(tmp_dmg), "create", f"{size_mb}M",
             "-f", "raw", "-n", vol_name, "-r", vol_role, "-O", "0:0",
         ], env=env)
-        _run([apfs_tool, str(tmp_dmg), "-q", "addall", "-O", "0:0", str(work_tree), "/"], env=env)
+        add_cmd = [apfs_tool, str(tmp_dmg), "-q", "addall"]
+        if compress_lzfse:
+            add_cmd.extend(["-c", "lzfse", "-s"])
+        add_cmd.extend(["-O", "0:0", str(work_tree), "/"])
+        _run(add_cmd, env=env)
         for apfs_rel, orig_perm in (restore_modes or []):
             subprocess.run(
                 [apfs_tool, str(tmp_dmg), "chmod", f"{orig_perm:04o}", apfs_rel],
@@ -1089,10 +1192,23 @@ def _seed_im4m_from_ios18(boot_dir: Path, ecid: str) -> bool:
 def cmd_doctor(board: str, ipsw_dir: str, strict: bool = False) -> int:
     bm = board_meta(board)
     print(f"=== yigitzra1n iOS 26.7.5 doctor ({board}) ===")
-    root_cached = _image_current(IMG26_OUT / "root.dmg", IMG26_OUT / ".root.dmg.retargeted")
-    req_gb = (MIN_FREE_GB_LINUX_CACHED if root_cached else MIN_FREE_GB_LINUX_REPACK) if a10_host.IS_LINUX else MIN_FREE_GB_MAC
-    free_gb = _log_disk("check")
+    build_req, deps_req = _required_free_gb(force=False)
+    build_anchor = _existing_anchor(BUILD_DIR)
+    deps_anchor = _existing_anchor(DEPS_DIR)
+    try:
+        same_fs = os.stat(build_anchor).st_dev == os.stat(deps_anchor).st_dev
+    except OSError:
+        same_fs = True
+    req_gb = (
+        min(build_req + deps_req, 34.0 if not a10_host.IS_LINUX else 32.0)
+        if same_fs
+        else build_req
+    )
+    free_gb = _log_disk("check", BUILD_DIR)
     disk_ok = free_gb >= req_gb
+    if not same_fs and deps_req > 0.0:
+        free_deps_gb = _log_disk("check-deps", DEPS_DIR)
+        disk_ok = disk_ok and (free_deps_gb >= deps_req)
     has_pyimg4 = False
     try:
         import pyimg4  # noqa: F401
@@ -1105,11 +1221,20 @@ def cmd_doctor(board: str, ipsw_dir: str, strict: bool = False) -> int:
     has_ldid = bool(_find_tool("ldid"))
     has_hfsplus = bool(_find_tool("hfsplus"))
     has_img4 = bool(_find_tool("img4"))
+    has_clang = bool(_find_tool("clang"))
     has_hdiutil = bool(shutil.which("hdiutil")) if not a10_host.IS_LINUX else False
     has_codesign = bool(shutil.which("codesign")) if not a10_host.IS_LINUX else False
     missing_req: list[str] = []
     if a10_host.IS_LINUX:
-        for nm, ok in (("ipsw", has_ipsw), ("apfs-tool", has_apfs), ("dmg", has_dmg), ("ldid", has_ldid), ("hfsplus", has_hfsplus), ("img4", has_img4)):
+        for nm, ok in (
+            ("ipsw", has_ipsw),
+            ("apfs-tool", has_apfs),
+            ("dmg", has_dmg),
+            ("ldid", has_ldid),
+            ("hfsplus", has_hfsplus),
+            ("img4", has_img4),
+            ("clang", has_clang),
+        ):
             if not ok:
                 missing_req.append(nm)
     else:
@@ -1134,7 +1259,7 @@ def cmd_doctor(board: str, ipsw_dir: str, strict: bool = False) -> int:
         "img4": has_img4,
         "hdiutil": has_hdiutil,
         "codesign": has_codesign,
-        "clang": bool(_find_tool("clang")),
+        "clang": has_clang,
         "missing_required_tools": missing_req,
         "raw_small_ready": (RAW_DIR / ".small.complete").is_file(),
         "raw_26images_ready": (RAW_IMG26 / ".complete").is_file(),
@@ -1206,9 +1331,7 @@ def cmd_prepare(board: str, ipsw_dir: str, force: bool = False, perf_profile: st
     IMG26_OUT.mkdir(parents=True, exist_ok=True)
     py = sys.executable
 
-    root_cached = (not force) and _image_current(IMG26_OUT / "root.dmg", IMG26_OUT / ".root.dmg.retargeted")
-    req_gb = (MIN_FREE_GB_LINUX_CACHED if root_cached else MIN_FREE_GB_LINUX_REPACK) if a10_host.IS_LINUX else MIN_FREE_GB_MAC
-    report["stages"]["free_gb_start"] = round(_check_disk(req_gb), 1)
+    report["stages"]["free_gb_start"] = round(_check_disk(force=force), 1)
 
     # 1. Dependencies & local IPSW extraction
     _run([py, str(TOOLS_26 / "fetch_deps_ios26.py"), "all", "--ipsw-dir", ipsw_dir, "--board", board])
@@ -1318,9 +1441,11 @@ def cmd_prepare(board: str, ipsw_dir: str, force: bool = False, perf_profile: st
     _run([py, str(TOOLS_26 / "verify_kernel_ios26.py"), "--raw-dir", str(RAW_DIR), "--bindings", str(bindings), str(kc_intel)])
     if bm["is_qc"]:
         kc_out = _ensure_qc_kernel_ios26(force=force)
+        _run([py, str(TOOLS_26 / "verify_kernel_ios26.py"), "--qc", "--raw-dir", str(RAW_DIR), "--bindings", str(bindings), str(kc_out)])
         report["stages"]["kernel"] = {
             "path": str(kc_out),
             "size": kc_out.stat().st_size,
+            "verified": True,
             "qc_post_verified": True,
             "hardware_verified": False,
             "qc_relink_v3": True,
@@ -1362,8 +1487,11 @@ def cmd_prepare(board: str, ipsw_dir: str, force: bool = False, perf_profile: st
                 try:
                     extract_src = src_dmg if need_retarget else dst_dmg
                     restore_modes: Optional[list[tuple[str, int]]] = None
+                    used_targeted = False
                     if dmg_name == "root.dmg":
                         restore_modes = _linux_extract_root_targeted(apfs_tool, extract_src, work_tree, lenv)
+                        if restore_modes is not None:
+                            used_targeted = True
                     if restore_modes is None:
                         restore_modes = _linux_extract_apfs(apfs_tool, extract_src, work_tree, manifest if need_retarget else None, lenv)
                     snap_before: Optional[dict[str, tuple[bool, int, int, int, str]]] = None
@@ -1409,9 +1537,32 @@ def cmd_prepare(board: str, ipsw_dir: str, force: bool = False, perf_profile: st
                                 compress_lzfse=(dmg_name != "root.dmg"),
                             )
                         if not delta_ok:
+                            if used_targeted:
+                                # CRITICAL: Never pass a targeted (~10-15k file) tree to _linux_repack_apfs,
+                                # which creates a brand-new APFS image and would silently drop ~215k system files.
+                                print(
+                                    f"[!] Delta repack failed after targeted extract of {dmg_name}; "
+                                    "performing full extract + retarget before safe full APFS repack...",
+                                    flush=True,
+                                )
+                                restore_modes = _linux_extract_apfs(apfs_tool, src_dmg, work_tree, manifest, lenv)
+                                used_targeted = False
+                                if dmg_name == "root.dmg":
+                                    _inject_a10_frameworks(work_tree)
+                                    _run([
+                                        py, str(TOOLS_26 / "ygr_arm64_retarget_26.py"),
+                                        str(work_tree),
+                                        "--report", str(BUILD_DIR / "retarget_root_report.json"),
+                                    ], env=lenv)
+                                    _run([
+                                        py, str(TOOLS_26 / "verify_arm64_clean.py"),
+                                        str(work_tree),
+                                        "--report", str(BUILD_DIR / f"verify_{dmg_name}.json"),
+                                    ], env=lenv)
                             _linux_repack_apfs(
                                 apfs_tool, work_tree, manifest, dst_dmg, extra_mb, lenv,
                                 vol_name=vname, vol_role=vrole, restore_modes=restore_modes,
+                                compress_lzfse=(dmg_name != "root.dmg"),
                             )
                         _atomic_write_text(stamp, _image_stamp(dmg_name))
                     if need_overlay:
@@ -1994,10 +2145,10 @@ def ensure_a10_ios26_boot_bundle(
         if not _valid_file(req, 1):
             other_targets: list[str] = []
             for other_b, other_llb, other_dt, other_tgt in (
-                ("d111ap", "llb_d11.bin", "DeviceTree_d111ap_26.bin", "d111_ios26"),
-                ("d11ap", "llb_d11.bin", "DeviceTree_d11ap_26.bin", "d11_ios26"),
-                ("d101ap", "llb_d10.bin", "DeviceTree_d101ap_26.bin", "d101_ios26"),
-                ("d10ap", "llb_d10.bin", "DeviceTree_d10ap_26.bin", "d10_ios26"),
+                ("d111ap", "llb_d11.bin", "devicetree.d111ap.bin", "d111_ios26"),
+                ("d11ap", "llb_d11.bin", "devicetree.d11ap.bin", "d11_ios26"),
+                ("d101ap", "llb_d10.bin", "devicetree.d101ap.bin", "d101_ios26"),
+                ("d10ap", "llb_d10.bin", "devicetree.d10ap.bin", "d10_ios26"),
             ):
                 if other_b == board.lower():
                     continue
@@ -2263,7 +2414,14 @@ def _ensure_ios26_fakedyld_ramdisk(boot_tools_dir: Path, hfsplus: str, force: bo
     rd_out = BUILD_DIR / "ygr_ramdisk_26.dmg"
     fakedyld_out = BUILD_DIR / "fakedyld_ios26"
     prebuilt_fakedyld = REPO_ROOT / "targets" / "d111_ios26" / "compiled" / "fakedyld_ios26"
-    if not force and rd_out.is_file() and fakedyld_out.is_file() and rd_out.stat().st_mtime >= rd_src.stat().st_mtime:
+    rd_out_fresh = (
+        not force
+        and rd_out.is_file()
+        and fakedyld_out.is_file()
+        and rd_out.stat().st_mtime >= rd_src.stat().st_mtime
+        and (not prebuilt_fakedyld.is_file() or rd_out.stat().st_mtime >= prebuilt_fakedyld.stat().st_mtime)
+    )
+    if rd_out_fresh:
         return rd_out
     if not rd_src.is_file():
         raise SystemExit(f"[!] Missing base ramdisk.dmg: {rd_src}")
@@ -2283,7 +2441,10 @@ def _ensure_ios26_fakedyld_ramdisk(boot_tools_dir: Path, hfsplus: str, force: bo
             _run([hfsplus, str(rd_out), "add", str(fakedyld_out), "/dyld"], env=_build_env())
             _run([hfsplus, str(rd_out), "chmod", "755", "/dyld"], env=_build_env())
             return rd_out
-        return rd_src
+        raise SystemExit(
+            f"[!] Missing prebuilt iOS 26 fakedyld binary ({prebuilt_fakedyld}); "
+            "cannot build fakedyld from source on non-macOS host."
+        )
 
     jb_dir = DEPS_DIR / "src" / "jbinit"
     if not (jb_dir / "src" / "fakedyld" / "patch_dyld" / "patcher.c").is_file():
@@ -2454,7 +2615,7 @@ def cmd_update_os(ecid: str, board: str = "d111ap") -> int:
     boot_dir = BUILD_DIR / "boot" / ecid
     ensure_a10_ios26_boot_bundle(boot_dir, ecid, board=bm["board"])
     llb = boot_dir / "llb.img4"
-    sep = BUILT_DIR / "sep_d111_ios26.im4p"
+    sep = RAW_DIR / "sep_17.7_j171ap.im4p"
     rd2_dmg = BUILD_DIR / "rd_stage2_17.dmg"
     for req in (llb, sep, rd2_dmg, BUILD_DIR / "26images" / "os.dmg"):
         if not _valid_file(req, 1):
@@ -2488,7 +2649,7 @@ def cmd_fix_perms(ecid: str, board: str = "d111ap") -> int:
     boot_dir = BUILD_DIR / "boot" / ecid
     ensure_a10_ios26_boot_bundle(boot_dir, ecid, board=bm["board"])
     llb = boot_dir / "llb.img4"
-    sep = BUILT_DIR / "sep_d111_ios26.im4p"
+    sep = RAW_DIR / "sep_17.7_j171ap.im4p"
     rd2_dmg = BUILD_DIR / "rd_stage2_17.dmg"
     ov_tar = BUILD_DIR / bm["overlay"]
     for req in (llb, sep, rd2_dmg, ov_tar):
@@ -2523,8 +2684,11 @@ def cmd_diag_crashes(ecid: str, board: str = "d111ap", no_reboot: bool = False) 
     boot_dir = BUILD_DIR / "boot" / ecid
     ensure_a10_ios26_boot_bundle(boot_dir, ecid, board=bm["board"])
     llb = boot_dir / "llb.img4"
-    sep = BUILT_DIR / "sep_d111_ios26.im4p"
+    sep = RAW_DIR / "sep_17.7_j171ap.im4p"
     rd2_dmg = BUILD_DIR / "rd_stage2_17.dmg"
+    for req in (llb, sep, rd2_dmg):
+        if not _valid_file(req, 1):
+            raise SystemExit(f"[!] Missing artifact: {req}")
     env = a10_host.tool_env({
         "YIGITZRA1N_A10_DEPS": str(DEPS_DIR),
         "YGR_P1_RAMDISK_FLAGS": "0x4000001",

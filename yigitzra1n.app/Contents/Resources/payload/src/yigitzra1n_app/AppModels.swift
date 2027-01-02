@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-let YIGITZRA1N_APP_VERSION: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "7.0.2"
+let YIGITZRA1N_APP_VERSION: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "7.5"
 let YIGITZRA1N_BUILD_EPOCH: Double = (Bundle.main.object(forInfoDictionaryKey: "Yigitzra1nBuildEpoch") as? NSNumber)?.doubleValue ?? 0
 
 enum DevicePlatform {
@@ -18,9 +18,13 @@ enum DevicePlatform {
     static let iosMajor: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
     static let isIos26: Bool = iosMajor >= 26
 
-    static let isA10Ios18: Bool = {
+    static let isA10Hardware: Bool = {
         let b = board.lowercased()
         return iosMajor >= 18 || machine.hasPrefix("iPhone9,") || b.hasPrefix("d11") || b.hasPrefix("d10")
+    }()
+
+    static let isA10Ios18: Bool = {
+        isA10Hardware && !isIos26
     }()
 
     static let isPlusA10: Bool = {
@@ -335,9 +339,13 @@ struct DeviceStatus: Codable {
         return "iOS \(DevicePlatform.iosMajor)"
     }
 
-    var isA10Ios18: Bool {
+    var isA10Hardware: Bool {
         let b = board.lowercased()
-        return isIos26 || iosVersion.hasPrefix("18.") || b.hasPrefix("d11") || b.hasPrefix("d10")
+        return isIos26 || iosVersion.hasPrefix("18.") || productType.hasPrefix("iPhone9,") || b.hasPrefix("d11") || b.hasPrefix("d10")
+    }
+
+    var isA10Ios18: Bool {
+        isA10Hardware && !isIos26
     }
 
     private static func flexOptBool(_ c: KeyedDecodingContainer<CodingKeys>, _ k: CodingKeys) -> Bool? {
@@ -422,6 +430,13 @@ struct GitHubAsset: Codable {
     var browserDownloadUrl: String
     var size: Int
     var updatedAt: String?
+    var digest: String?
+
+    var sha256Hex: String? {
+        guard let raw = digest?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        let hex = raw.lowercased().hasPrefix("sha256:") ? String(raw.dropFirst(7)) : raw
+        return hex.count == 64 ? hex.lowercased() : nil
+    }
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -429,6 +444,7 @@ struct GitHubAsset: Codable {
         case browserDownloadUrl = "browser_download_url"
         case size
         case updatedAt = "updated_at"
+        case digest
     }
 }
 
@@ -580,19 +596,75 @@ struct ForumTopicUploadFile: Identifiable, Equatable {
     var sourcePath: String? = nil
 }
 
+enum OtaPatchCatalog {
+    static func fallbackTitle(for id: String) -> String {
+        switch id {
+        case "sn2400_charger": return YGText.t("Akıllı Şarj ve Pil Koruması", "Smart Charging & Battery Protection")
+        case "sshd_launcher": return YGText.t("Tweak, Sileo ve SSH Başlatma Düzeltmesi", "Tweak, Sileo & SSH Startup Fix")
+        case "sb_tweak", "a10_sb_tweak": return YGText.t("Ana Ekran, Dynamic Island ve Hareketler", "Home Screen, Dynamic Island & Gestures")
+        case "photos_poster_fix": return YGText.t("Fotoğraf Duvar Kâğıdı Siyah Ekran Düzeltmesi", "Black Photo Wallpaper Preview Fix")
+        case "notes_fix": return YGText.t("Notlar Uygulaması Çökme Düzeltmesi", "Notes App Crash Fix")
+        case "thermal_relief": return YGText.t("Orijinal Isı Yönetimi Ayarları", "Default Thermal Management Restore")
+        case "sileo_dpkg_krw0": return YGText.t("Sileo Paket Kurulumu Onarımı", "Sileo Package Install Repair")
+        case "bbvoice_fix": return YGText.t("Hücresel Arama, SMS ve LTE Düzeltmesi", "Cellular Calls, SMS & LTE Fix")
+        case "vp_audio_fix": return YGText.t("Arama Mikrofon Sesi ve Yankı Düzeltmesi", "Call Microphone Volume & Echo Fix")
+        case "siri_mic_fix": return YGText.t("Siri, Dikte ve 6s Plus Arama Sesi Düzeltmesi", "Siri, Dictation & 6s Plus Call Audio Fix")
+        case "jetsam_stability": return YGText.t("2 GB RAM Uygulama Kapanma Düzeltmesi", "2 GB RAM Stability & Crash Fix")
+        case "webinspectord_fix": return YGText.t("Arka Plan Çökme Döngüsü ve Pil Tüketimi Düzeltmesi", "Stop Background Crash Loop & Battery Drain")
+        case "newterm_login_fix", "a10_newterm_fix": return YGText.t("NewTerm \"Oturum Sonlandı\" Düzeltmesi", "NewTerm \"Session Ended\" Fix")
+        case "sudo_bridge", "a10_sudo_bridge": return YGText.t("Terminalde sudo Komutu Desteği", "Terminal sudo Support")
+        case "camera_orientation_fix": return YGText.t("Kamera Yatay Ekran Düzeltmesi", "Camera Landscape UI Fix")
+        case "posterboard_alpha_fix": return YGText.t("Kilit Ekranı Derinlik Efekti Siyah Arka Plan Düzeltmesi", "Lock Screen Depth Wallpaper Black Background Fix")
+        case "usb_charger_dt_fix": return YGText.t("Duvar Adaptörü ve Hızlı Şarj Düzeltmesi", "Wall Charger & Powerbank Speed Fix")
+        case "pmu_kernel_dt": return YGText.t("Güç Yönetimi ve 3.5 mm Kulaklık Düzeltmesi", "Power Management & 3.5mm Headphone Fix")
+        case "health_support": return YGText.t("Sağlık Uygulaması Desteği", "Apple Health App Support")
+        case "a10_tips_fix": return YGText.t("İpuçları Uygulaması Açılma Düzeltmesi", "Apple Tips App Fix")
+        case "a10_sensors_fix": return YGText.t("Yüksek İşlemci Kullanımı ve Isınma Düzeltmesi", "High CPU Usage & Overheating Fix")
+        case "a10_motion_ar_fix": return YGText.t("Pusula ve Ölçüm Uygulaması Düzeltmesi", "Compass & Measure App Fix")
+        case "a10_audio_fix": return YGText.t("Bluetooth Ses ve Ses Servisi Isınma Düzeltmesi", "Bluetooth Audio & Audio CPU Spike Fix")
+        case "a10_thermal_fix": return YGText.t("Doğal Isı Kontrolü ve Aşırı Isınma Koruması", "Native Thermal Control & Heat Protection")
+        case "a10_d101_camera_fix": return YGText.t("iPhone 7 Kamera ve Lens Geçişi Düzeltmesi", "iPhone 7 Camera & Switching Fix")
+        case "a10_sileo_fix": return YGText.t("Sileo İzinleri, Repo ve TrollStore Lite Düzeltmesi", "Sileo Permissions, Repos & TrollStore Lite Fix")
+        case "a10_jetsam_fix": return YGText.t("Açılış Çökmesi ve Bellek Kararlılığı Düzeltmesi", "Boot Crash & Memory Stability Fix")
+        case "a10_carplay_fix": return YGText.t("CarPlay Ayarları ve Bağlantı Düzeltmesi", "CarPlay Settings & Connection Fix")
+        case "a10_ellekit_fix": return YGText.t("Wi-Fi Kopma Önleyici Tweak Düzeltmesi", "Wi-Fi Safe Tweak Loader Fix")
+        case "a10_gmr_launcher": return YGText.t("Uygulama \"Cihaz Bilgisi Yükleniyor\" Takılma Düzeltmesi", "App \"Loading Device Info\" Hang Fix")
+        default: return id
+        }
+    }
+}
+
 struct OtaPatchItem: Codable, Identifiable, Equatable {
     var id: String
     var version: String
     var title: String
     var summary: String
+    var titleTr: String?
+    var summaryTr: String?
+    var technicalDetail: String?
+    var category: String?
     var requiresRespring: Bool?
     var requiresReboot: Bool?
+
+    var localizedTitle: String {
+        if YGText.isTurkish, let tr = titleTr, !tr.isEmpty { return tr }
+        return title
+    }
+
+    var localizedSummary: String {
+        if YGText.isTurkish, let tr = summaryTr, !tr.isEmpty { return tr }
+        return summary
+    }
 
     enum CodingKeys: String, CodingKey {
         case id
         case version
         case title
         case summary
+        case titleTr = "title_tr"
+        case summaryTr = "summary_tr"
+        case technicalDetail = "technical_detail"
+        case category
         case requiresRespring = "requires_respring"
         case requiresReboot = "requires_reboot"
     }
@@ -603,12 +675,34 @@ struct DesktopOnlyPatchItem: Codable, Identifiable, Equatable {
     var version: String
     var title: String
     var note: String
+    var titleTr: String?
+    var noteTr: String?
+
+    var localizedTitle: String {
+        if YGText.isTurkish, let tr = titleTr, !tr.isEmpty { return tr }
+        return title
+    }
+
+    var localizedNote: String {
+        if YGText.isTurkish, let tr = noteTr, !tr.isEmpty { return tr }
+        return note
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case version
+        case title
+        case note
+        case titleTr = "title_tr"
+        case noteTr = "note_tr"
+    }
 }
 
 struct OtaManifest: Codable {
     var schema: Int?
     var yigitzra1nVersion: String?
     var archiveSha256: String?
+    var appZipSha256: String?
     var patches: [OtaPatchItem]
     var desktopOnly: [DesktopOnlyPatchItem]?
 
@@ -616,6 +710,7 @@ struct OtaManifest: Codable {
         case schema
         case yigitzra1nVersion = "yigitzra1n_version"
         case archiveSha256 = "archive_sha256"
+        case appZipSha256 = "app_zip_sha256"
         case patches
         case desktopOnly = "desktop_only"
     }

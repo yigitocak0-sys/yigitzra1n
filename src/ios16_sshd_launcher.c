@@ -1357,22 +1357,25 @@ static int has_installed_jb_tweaks(void) {
 }
 
 static int activate_ellekit_sync(int bounce_sb_if_running) {
-    int lock_fd = open("/var/run/yigitzra1n_ellekit_init.lock", O_WRONLY | O_CREAT | O_EXCL, 0644);
+    int lock_fd = open("/var/run/yigitzra1n_ellekit_init.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0644);
     if (lock_fd < 0) {
         return 0;
     }
-    close(lock_fd);
+    if (flock(lock_fd, LOCK_EX | LOCK_NB) != 0) {
+        close(lock_fd);
+        return 0;
+    }
     ensure_apt_post_invoke_hook();
     if (access("/Applications/yigitzra1n.app/yigitzra1n-helper", X_OK) == 0) {
         char *fx_args[] = { "/Applications/yigitzra1n.app/yigitzra1n-helper", "fix-jb-apps", NULL };
         run_cmd("/Applications/yigitzra1n.app/yigitzra1n-helper", fx_args);
     }
     if (access(SAFE_MODE_MARKER, F_OK) == 0 || access(ELLEKIT_LOADER_BIN, X_OK) != 0) {
-        unlink("/var/run/yigitzra1n_ellekit_init.lock");
+        close(lock_fd);
         return 0;
     }
     if (access(ELLEKIT_LOADED_MARKER, F_OK) == 0) {
-        unlink("/var/run/yigitzra1n_ellekit_init.lock");
+        close(lock_fd);
         return 0;
     }
 
@@ -1400,10 +1403,10 @@ static int activate_ellekit_sync(int bounce_sb_if_running) {
                 }
             }
         }
-        unlink("/var/run/yigitzra1n_ellekit_init.lock");
+        close(lock_fd);
         return 0;
     }
-    unlink("/var/run/yigitzra1n_ellekit_init.lock");
+    close(lock_fd);
     return rc;
 }
 
@@ -1439,9 +1442,8 @@ int main(int argc, char **argv) {
     if (argc >= 2 && (strcmp(argv[1], "--gmr-daemon") == 0 || strcmp(argv[1], "--gmr-service") == 0)) {
         gmr_ensure_interactive_priority();
         int foreground = (strcmp(argv[1], "--gmr-service") == 0) || (getppid() == 1);
-        int lock_fd = open("/var/run/yigitzra1n_gmr_init.lock", O_WRONLY | O_CREAT | O_EXCL, 0644);
-        if (lock_fd >= 0) {
-            close(lock_fd);
+        int lock_fd = open("/var/run/yigitzra1n_gmr_init.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+        if (lock_fd >= 0 && flock(lock_fd, LOCK_EX | LOCK_NB) == 0) {
             pid_t init_bg = fork();
             if (init_bg == 0) {
                 setsid();
@@ -1466,13 +1468,14 @@ int main(int argc, char **argv) {
                     access(SAFE_MODE_MARKER, F_OK) != 0 &&
                     access(ELLEKIT_LOADED_MARKER, F_OK) != 0 &&
                     access(ELLEKIT_LOADER_BIN, X_OK) == 0) {
-                    (void)activate_ellekit_sync(0);
+                    (void)activate_ellekit_sync(1);
                 }
-                unlink("/var/run/yigitzra1n_gmr_init.lock");
+                close(lock_fd);
                 _exit(0);
-            } else if (init_bg < 0) {
-                unlink("/var/run/yigitzra1n_gmr_init.lock");
             }
+            close(lock_fd);
+        } else if (lock_fd >= 0) {
+            close(lock_fd);
         }
         if (foreground) {
             return run_gmr_daemon(1);

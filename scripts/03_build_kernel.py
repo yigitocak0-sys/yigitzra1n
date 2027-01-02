@@ -265,7 +265,8 @@ def apply_patches(buf: bytearray, patches: list) -> None:
     for off, orig_hex, repl_hex, desc in patches:
         orig = bytes.fromhex(orig_hex)
         repl = bytes.fromhex(repl_hex)
-        assert len(orig) == len(repl), f"Length mismatch: {desc}"
+        if len(orig) != len(repl):
+            raise RuntimeError(f"Length mismatch: {desc}")
         cur = bytes(buf[off : off + len(orig)])
         if cur == repl:
             continue
@@ -285,12 +286,14 @@ def patch_multitouch_prelink_xml(buf: bytearray, model: str = "n71") -> None:
             _, _, pi_fo, pi_fsz = struct.unpack_from("<4Q", buf, off + 24)
             break
         off += cs
-    assert pi_fo and pi_fsz, "__PRELINK_INFO segment not found"
+    if not (pi_fo and pi_fsz):
+        raise RuntimeError("__PRELINK_INFO segment not found")
 
     pi = bytes(buf[pi_fo : pi_fo + pi_fsz])
     needle = b"<key>CFBundleIdentifier</key><string>com.apple.driver.AppleMultitouchSPIC1F15</string>"
     pos = pi.find(needle)
-    assert pos >= 0, "AppleMultitouchSPIC1F15 not found in __PRELINK_INFO"
+    if pos < 0:
+        raise RuntimeError("AppleMultitouchSPIC1F15 not found in __PRELINK_INFO")
 
     depth = 0
     idx = pos
@@ -322,15 +325,18 @@ def patch_multitouch_prelink_xml(buf: bytearray, model: str = "n71") -> None:
             if depth == 0:
                 end = idx
                 break
-    assert start >= 0 and end > start, "Could not locate AppleMultitouchSPIC1F15 dict span"
+    if not (start >= 0 and end > start):
+        raise RuntimeError("Could not locate AppleMultitouchSPIC1F15 dict span")
 
     orig_len = end - start
     template = MULTITOUCH_N66_XML if model == "n66" else MULTITOUCH_N71_XML
     base_xml = template.replace("{PAD}", "").encode("utf-8")
     pad_len = orig_len - len(base_xml)
-    assert pad_len >= 0, f"{model.upper()} multitouch XML ({len(base_xml)}B) exceeds original dict ({orig_len}B)"
+    if pad_len < 0:
+        raise RuntimeError(f"{model.upper()} multitouch XML ({len(base_xml)}B) exceeds original dict ({orig_len}B)")
     new_xml = template.replace("{PAD}", " " * pad_len).encode("utf-8")
-    assert len(new_xml) == orig_len
+    if len(new_xml) != orig_len:
+        raise RuntimeError(f"Patched multitouch XML size mismatch ({len(new_xml)} != {orig_len})")
     buf[pi_fo + start : pi_fo + end] = new_xml
     print(f"  [+] Patched AppleMultitouchSPIC1F15 __PRELINK_INFO ({model.upper()}) in-place ({orig_len} B, pad={pad_len} B)")
 
@@ -372,7 +378,8 @@ def main() -> None:
         print(f"[1/9] Extracting {kc16_member} (16.7.16) and {kc15_member} (15.8.8)...")
         fourcc, desc, extra, kc16_raw = extract_kernel_from_ipsw(Path(args.ipsw_ipad5), kc16_member)
         _, _, _, kc15_raw = extract_kernel_from_ipsw(Path(args.ipsw_1588), kc15_member)
-        assert extra and len(extra) == 49152, f"Expected 49152-byte KPP extra, got {len(extra) if extra else 0}"
+        if not (extra and len(extra) == 49152):
+            raise RuntimeError(f"Expected 49152-byte KPP extra, got {len(extra) if extra else 0}")
 
         kc15_dec = tmp / "kc15.dec"
         kc15_dec.write_bytes(kc15_raw)
@@ -497,8 +504,10 @@ def main() -> None:
         out_bytes = out_im4p.output()
 
         chk = pyimg4.IM4P(out_bytes)
-        assert chk.payload.extra == extra, "KPP extra mismatch on round-trip!"
-        assert decompress_im4p_payload(chk.payload) == bytes(final_buf), "LZSS round-trip mismatch!"
+        if chk.payload.extra != extra:
+            raise RuntimeError("KPP extra mismatch on round-trip!")
+        if decompress_im4p_payload(chk.payload) != bytes(final_buf):
+            raise RuntimeError("LZSS round-trip mismatch!")
 
         out_path = Path(args.out)
         out_path.parent.mkdir(parents=True, exist_ok=True)

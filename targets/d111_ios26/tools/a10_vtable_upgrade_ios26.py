@@ -59,11 +59,16 @@ _RULES = [
     ('AppleVirtualMCA', *_IIS, {'AppleVirtualMCAController': 205}, (198,), (), ()),
 ]
 
-# Optional Qualcomm (d11ap/d10ap) donor vtable rule (actual class is AppleBasebandPCIQCTunSkywalkInterface).
+# Qualcomm (d11ap/d10ap) donor vtable rules for relink_qc_baseband_a10_ios26.py.
 # Kept separate from _RULES so Intel d111ap/d101ap builds remain strictly unchanged.
+# IOSkywalkNetworkInterface in tvOS 26.6.1 inserts slot 182 (213 -> 214), matching _RULES.
 QC_EXTRA_RULES = [
+    ('AppleBasebandPCI', *_NET, {_SKY: 228, 'AppleBasebandPCIPDPSkywalkInterface': 228},
+     (182,), (), ()),
+    ('AppleBasebandPCI', 'IOSkywalkFamily', 'IOSkywalkPacketBufferPool', 31, 31,
+     {'AppleBasebandPCISkywalkPacketBufferPool': 31}, (), (), (5, 10)),
     ('AppleBasebandPCIMAVPDP', *_NET, {'AppleBasebandPCIQCTunSkywalkInterface': 228},
-     (184,), (), ()),
+     (182,), (), ()),
 ]
 
 # Old and new secondary dispatch counts, excluding the two header words.

@@ -6,7 +6,9 @@ struct Yigitzra1nApp: App {
     @StateObject private var state = AppState()
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("yg_theme_mode") private var themeRaw: String = YGThemeMode.system.rawValue
+    @AppStorage("yg_whats_new_seen_version") private var seenWhatsNewVersion: String = ""
     @State private var selectedTab: Int = 0
+    @State private var showWhatsNew: Bool = false
 
     private var activeThemeMode: YGThemeMode {
         YGThemeMode(rawValue: themeRaw) ?? .system
@@ -31,7 +33,7 @@ struct Yigitzra1nApp: App {
                     .tabItem {
                         Label(YGText.t("Güncellemeler", "Updates"), systemImage: "arrow.down.circle")
                     }
-                    .badge(state.pendingOtaPatches.count)
+                    .badge(state.pendingOtaPatches.count + (state.hasPendingAppUpdate ? 1 : 0))
                     .tag(2)
 
                 tabContent(MessagesView())
@@ -44,11 +46,21 @@ struct Yigitzra1nApp: App {
             .preferredColorScheme(activeThemeMode.colorScheme)
             .environmentObject(state)
             .onAppear {
+                if WhatsNewView.shouldPresent(appVersion: YIGITZRA1N_APP_VERSION, seenVersion: seenWhatsNewVersion) {
+                    showWhatsNew = true
+                }
                 state.refreshStatus(force: true)
                 state.checkBroadcastNotifications()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                     state.checkForAutoUpdate(force: true)
                 }
+            }
+            .sheet(isPresented: $showWhatsNew) {
+                WhatsNewView {
+                    seenWhatsNewVersion = WhatsNewView.targetVersion
+                    showWhatsNew = false
+                }
+                .preferredColorScheme(activeThemeMode.colorScheme)
             }
             .onChange(of: selectedTab) { tab in
                 state.isOnMessagesTab = (tab == 3)

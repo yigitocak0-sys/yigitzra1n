@@ -147,8 +147,6 @@ def write_info_plist(app_dir: Path, version: str) -> None:
         "DTSDKBuild": "23H250",
         "UIDeviceFamily": [1, 2],
         "UIRequiredDeviceCapabilities": ["arm64"],
-        "UIUserInterfaceStyle": "Dark",
-        "UIStatusBarStyle": "UIStatusBarStyleLightContent",
         "UILaunchScreen": {
             "UIColorName": "",
             "UIImageName": "",

@@ -17,6 +17,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 from typing import Iterable, Optional
@@ -89,7 +90,11 @@ IPSW_BIN = _resolve_ipsw_bin()
 
 
 IPSW_EXPECT_SPECS: dict[str, tuple[str, str, tuple[str, ...]]] = {
-    "ipad_pro_26.7.5": ("26.7.5", "23H250", ("iPad8,1", "iPad8,2", "iPad8,3", "iPad8,4")),
+    "ipad_pro_26.7.5": (
+        "26.7.5",
+        "23H250",
+        ("iPad8,1", "iPad8,2", "iPad8,3", "iPad8,4", "iPad8,5", "iPad8,6", "iPad8,7", "iPad8,8"),
+    ),
     "se2_26.6.2": ("26.6.2", "23G90", ("iPhone12,8",)),
     "ipad7_18.7.13": ("18.7.13", "22H401", ("iPad7,11", "iPad7,12")),
     "ipad7_17.7": ("17.7", "21H16", ("iPad7,11", "iPad7,12")),
@@ -336,43 +341,108 @@ def _remove_aea_cache(aea_path: Path) -> None:
             pass
 
 
+_FCS_KEY_NET_ERRORS = (
+    "fcs-key",
+    "failed to connect",
+    "dial tcp",
+    "no such host",
+    "tls",
+    "x509",
+    "timeout",
+    "timed out",
+    "connection reset",
+    "connection refused",
+    "temporary failure",
+    "network is unreachable",
+    "context deadline",
+    "eof",
+    "http 5",
+    "status 5",
+    "server misbehaving",
+)
+
+
+def _is_transient_fcs_key_error(output: str) -> bool:
+    low = (output or "").lower()
+    return any(tok in low for tok in _FCS_KEY_NET_ERRORS)
+
+
 def _decrypt_aea(aea_path: Path, out_dmg: Path, redownload_fn=None) -> Path:
     if out_dmg.is_file() and out_dmg.stat().st_size > 100 * 1024 * 1024:
         print(f"SKIP {out_dmg.name} (cached)", flush=True)
         return out_dmg
     tmp_dir = out_dmg.parent / f".aea_tmp_{out_dmg.stem}"
     ipsw_bin = _resolve_ipsw_bin()
-    attempts = 2 if redownload_fn is not None else 1
-    for attempt in range(attempts):
-        if tmp_dir.exists():
-            shutil.rmtree(tmp_dir)
-        tmp_dir.mkdir(parents=True, exist_ok=True)
-        print(f"DEC  {aea_path.name} -> {out_dmg.name} via ipsw fw aea ({ipsw_bin})...", flush=True)
-        try:
-            subprocess.check_call([ipsw_bin, "fw", "aea", "-o", str(tmp_dir), str(aea_path)], env=a10_host.tool_env())
-            produced = [p for p in tmp_dir.iterdir() if p.is_file() and p.stat().st_size > 0]
-            if not produced:
-                raise RuntimeError(f"ipsw fw aea produced no output for {aea_path}")
-            produced.sort(key=lambda p: p.stat().st_size, reverse=True)
-            os.replace(produced[0], out_dmg)
-            print(f"OK   {out_dmg.name} ({out_dmg.stat().st_size / (1024**3):.2f} GiB)", flush=True)
-            return out_dmg
-        except (subprocess.CalledProcessError, RuntimeError, OSError) as exc:
-            _remove_aea_cache(aea_path)
-            if attempt + 1 < attempts and redownload_fn is not None:
-                print(
-                    f"[!] AEA decryption failed for {aea_path.name} ({exc}). "
-                    "Deleted corrupt cache and re-downloading once...",
-                    flush=True,
+    redownload_attempts = 2 if redownload_fn is not None else 1
+    fcs_retries = 4
+    fcs_backoffs = (2, 5, 10, 15)
+
+    for dl_attempt in range(redownload_attempts):
+        last_err_text = ""
+        for fcs_try in range(fcs_retries):
+            if tmp_dir.exists():
+                shutil.rmtree(tmp_dir)
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+            print(f"DEC  {aea_path.name} -> {out_dmg.name} via ipsw fw aea ({ipsw_bin})...", flush=True)
+            try:
+                res = subprocess.run(
+                    [ipsw_bin, "fw", "aea", "-o", str(tmp_dir), str(aea_path)],
+                    env=a10_host.tool_env(),
+                    capture_output=True,
+                    text=True,
                 )
-                redownload_fn()
-            else:
+                if res.stdout:
+                    print(res.stdout, end="", flush=True)
+                if res.returncode != 0:
+                    err_combined = ((res.stderr or "") + "\n" + (res.stdout or "")).strip()
+                    last_err_text = err_combined or f"exit status {res.returncode}"
+                    if _is_transient_fcs_key_error(last_err_text):
+                        if fcs_try + 1 < fcs_retries:
+                            wait_s = fcs_backoffs[min(fcs_try, len(fcs_backoffs) - 1)]
+                            print(
+                                f"[!] Transient fcs-key/HTTPS error while decrypting {aea_path.name} "
+                                f"(attempt {fcs_try + 1}/{fcs_retries}); keeping intact .aea file and retrying in {wait_s}s...\n"
+                                f"    {last_err_text.splitlines()[-1][:200]}",
+                                flush=True,
+                            )
+                            time.sleep(wait_s)
+                            continue
+                        raise RuntimeError(
+                            f"Transient fcs-key/HTTPS error decrypting {aea_path.name} after {fcs_retries} attempts "
+                            f"(intact {aea_path.name} was preserved — NOT deleted): {last_err_text}"
+                        )
+                    raise subprocess.CalledProcessError(res.returncode, res.args, res.stdout, res.stderr)
+
+                produced = [p for p in tmp_dir.iterdir() if p.is_file() and p.stat().st_size > 0]
+                if not produced:
+                    raise RuntimeError(f"ipsw fw aea produced no output for {aea_path}")
+                produced.sort(key=lambda p: p.stat().st_size, reverse=True)
+                os.replace(produced[0], out_dmg)
+                print(f"OK   {out_dmg.name} ({out_dmg.stat().st_size / (1024**3):.2f} GiB)", flush=True)
+                return out_dmg
+            except (subprocess.CalledProcessError, RuntimeError, OSError) as exc:
+                err_msg = last_err_text or str(exc)
+                if _is_transient_fcs_key_error(err_msg):
+                    # NEVER delete the intact 5-6 GB .aea cache on transient fcs-key/network errors.
+                    raise RuntimeError(
+                        f"AEA decryption failed for {aea_path.name} due to transient fcs-key/network error. "
+                        f"The downloaded .aea file was preserved; check network/TLS connectivity and retry.\n{err_msg}"
+                    ) from exc
+                _remove_aea_cache(aea_path)
+                if dl_attempt + 1 < redownload_attempts and redownload_fn is not None:
+                    print(
+                        f"[!] AEA decryption failed for {aea_path.name} ({err_msg}). "
+                        "Deleted corrupt cache and re-downloading once...",
+                        flush=True,
+                    )
+                    redownload_fn()
+                    break
                 raise RuntimeError(
-                    f"AEA decryption failed for {aea_path.name} ({exc}). "
+                    f"AEA decryption failed for {aea_path.name} ({err_msg}). "
                     "Corrupt .aea cache was removed; check network stability, RAM, and free disk space, then retry prepare."
                 ) from exc
-        finally:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
+            finally:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
     raise RuntimeError(f"AEA decryption failed for {aea_path.name}")
 
 
@@ -687,13 +757,13 @@ def cmd_images26(ipsw_dir: Path) -> None:
         if not ident:
             raise RuntimeError("No BuildIdentity in iPadOS 26.7.5 BuildManifest")
         targets = [
-            ("OS", "root.dmg"),
-            ("Cryptex1,SystemOS", "os.dmg"),
-            ("Cryptex1,AppOS", "app.dmg"),
+            ("OS", "root.dmg", 2 * 1024 ** 3),
+            ("Cryptex1,SystemOS", "os.dmg", 1 * 1024 ** 3),
+            ("Cryptex1,AppOS", "app.dmg", 10 * 1024 ** 2),
         ]
-        for mkey, out_name in targets:
+        for mkey, out_name, min_cached_bytes in targets:
             out_dmg = IMG26_DIR / out_name
-            if out_dmg.is_file() and out_dmg.stat().st_size > 10 * 1024 * 1024:
+            if out_dmg.is_file() and out_dmg.stat().st_size >= min_cached_bytes:
                 print(f"SKIP 26images/{out_name} (cached)", flush=True)
                 continue
             mp = _manifest_path(ident, mkey)

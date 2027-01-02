@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 import urllib.request
+import zlib
 from pathlib import Path
 from typing import Optional
 
@@ -102,6 +103,19 @@ def _probe_http_meta(url: str) -> tuple[int, bool]:
         return 0, False
 
 
+def _crc32_file(path: Path) -> tuple[int, int]:
+    crc = 0
+    total = 0
+    with path.open("rb") as fh:
+        while True:
+            buf = fh.read(4 * 1024 * 1024)
+            if not buf:
+                break
+            crc = zlib.crc32(buf, crc)
+            total += len(buf)
+    return crc & 0xFFFFFFFF, total
+
+
 def download_file_fast(
     url: str,
     dst: str | Path,
@@ -110,6 +124,7 @@ def download_file_fast(
     parallel_threshold_mb: int = 32,
     workers: int = 6,
     executable: bool = False,
+    expected_crc32: Optional[int] = None,
 ) -> Path:
     """Download a full URL with parallel range chunks for large files + live [DL] progress."""
     dst_p = Path(dst)
@@ -119,164 +134,209 @@ def download_file_fast(
     total, supports_ranges = _probe_http_meta(url)
     t0 = time.monotonic()
 
-    if total > parallel_threshold_mb * 1024 * 1024 and supports_ranges:
-        chunk_sz = 32 * 1024 * 1024
-        n_chunks = (total + chunk_sz - 1) // chunk_sz
-        done_log = tmp.with_name(tmp.name + ".done")
-        completed: set[int] = set()
-        if tmp.is_file() and tmp.stat().st_size == total and done_log.is_file():
+    for dl_try in range(2):
+        if total > parallel_threshold_mb * 1024 * 1024 and supports_ranges:
+            chunk_sz = 32 * 1024 * 1024
+            n_chunks = (total + chunk_sz - 1) // chunk_sz
+            done_log = tmp.with_name(tmp.name + ".done")
+            meta_hdr = f"#meta|{url}|{total}|{chunk_sz}|{expected_crc32 or 0}"
+            completed: set[int] = set()
+            if tmp.is_file() and tmp.stat().st_size == total and done_log.is_file():
+                try:
+                    lines = [ln.strip() for ln in done_log.read_text(encoding="utf-8").splitlines() if ln.strip()]
+                    if lines and lines[0] == meta_hdr:
+                        completed = {int(x) for x in lines[1:] if x.isdigit()}
+                    else:
+                        completed = set()
+                except Exception:
+                    completed = set()
+            if not completed:
+                with open(tmp, "wb") as fh:
+                    fh.truncate(total)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                with open(done_log, "w", encoding="utf-8") as df:
+                    df.write(meta_hdr + "\n")
+                    df.flush()
+                    os.fsync(df.fileno())
+
+            done_bytes_fixed = sum(
+                min(chunk_sz, total - idx * chunk_sz) for idx in completed if 0 <= idx < n_chunks
+            )
+            lock = threading.Lock()
+            active_parts: dict[int, str] = {}
+            stop_evt = threading.Event()
+            base_bytes = done_bytes_fixed
+
+            emit_dl_progress(show, done_bytes_fixed, total, t0, force=True)
+
+            def _monitor() -> None:
+                while not stop_evt.wait(0.6):
+                    with lock:
+                        in_flight = 0
+                        for pp in active_parts.values():
+                            try:
+                                in_flight += os.path.getsize(pp)
+                            except OSError:
+                                pass
+                        cur = min(total, done_bytes_fixed + in_flight)
+                    emit_dl_progress(show, cur, total, t0)
+
+            mon = threading.Thread(target=_monitor, daemon=True)
+            mon.start()
+
+            def _dl_chunk(idx: int) -> None:
+                nonlocal done_bytes_fixed
+                if idx in completed:
+                    return
+                s0 = idx * chunk_sz
+                s1 = min(s0 + chunk_sz - 1, total - 1)
+                expected = s1 - s0 + 1
+                part_file = f"{tmp}.c{idx:04d}"
+                with lock:
+                    active_parts[idx] = part_file
+                try:
+                    if not (os.path.exists(part_file) and os.path.getsize(part_file) == expected):
+                        for attempt in range(10):
+                            cmd = [
+                                "curl", "-fsSL", "--speed-limit", "4096", "--speed-time", "45",
+                                "--connect-timeout", "25", "--retry", "2", "--retry-delay", "2",
+                                "--retry-connrefused",
+                                "-r", f"{s0}-{s1}",
+                                "-w", "%{http_code}",
+                                "-o", part_file, url,
+                            ]
+                            if attempt % 2 == 1:
+                                cmd.insert(1, "--http1.1")
+                            if attempt >= 2:
+                                cmd.insert(1, "-4")
+                            r_c = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                            http_code = (r_c.stdout or "").strip()
+                            if (
+                                r_c.returncode == 0
+                                and http_code == "206"
+                                and os.path.exists(part_file)
+                                and os.path.getsize(part_file) == expected
+                            ):
+                                break
+                            if os.path.exists(part_file):
+                                try:
+                                    os.remove(part_file)
+                                except OSError:
+                                    pass
+                            time.sleep(min(10, 2 + attempt))
+                        else:
+                            raise RuntimeError(f"Chunk {idx} failed for {show}")
+                    with lock:
+                        with open(part_file, "rb") as pf, open(tmp, "r+b") as out:
+                            out.seek(s0)
+                            while True:
+                                buf = pf.read(4 * 1024 * 1024)
+                                if not buf:
+                                    break
+                                out.write(buf)
+                            out.flush()
+                            os.fsync(out.fileno())
+                        os.remove(part_file)
+                        active_parts.pop(idx, None)
+                        with open(done_log, "a", encoding="utf-8") as df:
+                            df.write(f"{idx}\n")
+                            df.flush()
+                            os.fsync(df.fileno())
+                        done_bytes_fixed += expected
+                        emit_dl_progress(show, min(total, done_bytes_fixed), total, t0)
+                finally:
+                    with lock:
+                        active_parts.pop(idx, None)
+
             try:
-                completed = {int(x) for x in done_log.read_text(encoding="utf-8").split() if x.isdigit()}
-            except Exception:
-                completed = set()
-        else:
-            with open(tmp, "wb") as fh:
-                fh.truncate(total)
+                with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+                    for fut in [ex.submit(_dl_chunk, i) for i in range(n_chunks)]:
+                        fut.result()
+            finally:
+                stop_evt.set()
+                mon.join(timeout=1.5)
+
             if done_log.exists():
                 done_log.unlink()
+            if expected_crc32 is not None:
+                got_crc, got_sz = _crc32_file(tmp)
+                if got_sz != total or got_crc != (expected_crc32 & 0xFFFFFFFF):
+                    if tmp.exists():
+                        tmp.unlink()
+                    if dl_try == 0:
+                        print(f"  [!] CRC mismatch for {show} ({got_crc:#x} != {expected_crc32:#x}) — retrying once...", flush=True)
+                        continue
+                    raise RuntimeError(f"Integrity check failed for {show} (size {got_sz}/{total}, crc {got_crc:#x}/{expected_crc32:#x})")
+            os.replace(tmp, dst_p)
+            if executable:
+                os.chmod(dst_p, 0o755)
+            emit_dl_progress(show, total, total, t0, done=True, force=True)
+            _ = base_bytes
+            return dst_p
 
-        done_bytes_fixed = sum(
-            min(chunk_sz, total - idx * chunk_sz) for idx in completed if 0 <= idx < n_chunks
-        )
-        lock = threading.Lock()
-        active_parts: dict[int, str] = {}
+        # Single-stream resumable curl with background size watcher emitting live [DL] progress.
         stop_evt = threading.Event()
-        base_bytes = done_bytes_fixed
+        emit_dl_progress(show, tmp.stat().st_size if tmp.is_file() else 0, total, t0, force=True)
 
-        emit_dl_progress(show, done_bytes_fixed, total, t0, force=True)
-
-        def _monitor() -> None:
-            while not stop_evt.wait(0.6):
-                with lock:
-                    in_flight = 0
-                    for pp in active_parts.values():
-                        try:
-                            in_flight += os.path.getsize(pp)
-                        except OSError:
-                            pass
-                    cur = min(total, done_bytes_fixed + in_flight)
+        def _watch_single() -> None:
+            while not stop_evt.wait(0.5):
+                try:
+                    cur = tmp.stat().st_size if tmp.is_file() else 0
+                except OSError:
+                    cur = 0
                 emit_dl_progress(show, cur, total, t0)
 
-        mon = threading.Thread(target=_monitor, daemon=True)
-        mon.start()
-
-        def _dl_chunk(idx: int) -> None:
-            nonlocal done_bytes_fixed
-            if idx in completed:
-                return
-            s0 = idx * chunk_sz
-            s1 = min(s0 + chunk_sz - 1, total - 1)
-            expected = s1 - s0 + 1
-            part_file = f"{tmp}.c{idx:04d}"
-            with lock:
-                active_parts[idx] = part_file
-            try:
-                if not (os.path.exists(part_file) and os.path.getsize(part_file) == expected):
-                    for attempt in range(10):
-                        cmd = [
-                            "curl", "-fsSL", "--speed-limit", "4096", "--speed-time", "45",
-                            "--connect-timeout", "25", "--retry", "2", "--retry-delay", "2",
-                            "--retry-connrefused",
-                            "-r", f"{s0}-{s1}", "-o", part_file, url,
-                        ]
-                        if attempt % 2 == 1:
-                            cmd.insert(1, "--http1.1")
-                        if attempt >= 2:
-                            cmd.insert(1, "-4")
-                        rc = subprocess.call(cmd, stderr=subprocess.DEVNULL)
-                        if rc == 0 and os.path.exists(part_file) and os.path.getsize(part_file) == expected:
-                            break
-                        time.sleep(min(10, 2 + attempt))
-                    else:
-                        raise RuntimeError(f"Chunk {idx} failed for {show}")
-                with lock:
-                    with open(part_file, "rb") as pf, open(tmp, "r+b") as out:
-                        out.seek(s0)
-                        while True:
-                            buf = pf.read(4 * 1024 * 1024)
-                            if not buf:
-                                break
-                            out.write(buf)
-                    os.remove(part_file)
-                    active_parts.pop(idx, None)
-                    with open(done_log, "a", encoding="utf-8") as df:
-                        df.write(f"{idx}\n")
-                    done_bytes_fixed += expected
-                    emit_dl_progress(show, min(total, done_bytes_fixed), total, t0)
-            finally:
-                with lock:
-                    active_parts.pop(idx, None)
-
+        watcher = threading.Thread(target=_watch_single, daemon=True)
+        watcher.start()
+        last_exc: Optional[Exception] = None
         try:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
-                for fut in [ex.submit(_dl_chunk, i) for i in range(n_chunks)]:
-                    fut.result()
+            for attempt in range(3):
+                cmd = [
+                    "curl", "-fsSL", "-C", "-",
+                    "--connect-timeout", "25",
+                    "--speed-limit", "4096",
+                    "--speed-time", "45",
+                    "--retry", "3",
+                    "--retry-delay", "2",
+                    "--retry-connrefused",
+                    "-o", str(tmp), url,
+                ]
+                if attempt >= 1:
+                    cmd.insert(1, "-4")
+                if attempt >= 2:
+                    cmd.insert(1, "--http1.1")
+                try:
+                    subprocess.check_call(cmd, stderr=subprocess.DEVNULL)
+                    last_exc = None
+                    break
+                except subprocess.CalledProcessError as exc:
+                    last_exc = exc
+                    if exc.returncode == 33 and tmp.exists():
+                        tmp.unlink()
+                    time.sleep(2)
+            if last_exc is not None:
+                raise RuntimeError(f"Download failed for {show}: {last_exc}") from last_exc
+            if not tmp.is_file() or tmp.stat().st_size <= 0:
+                raise RuntimeError(f"Downloaded empty file for {show}")
+            final_sz = tmp.stat().st_size
+            if expected_crc32 is not None:
+                got_crc, _ = _crc32_file(tmp)
+                if got_crc != (expected_crc32 & 0xFFFFFFFF):
+                    tmp.unlink()
+                    if dl_try == 0:
+                        print(f"  [!] CRC mismatch for {show} ({got_crc:#x} != {expected_crc32:#x}) — retrying once...", flush=True)
+                        continue
+                    raise RuntimeError(f"Integrity check failed for {show} (crc {got_crc:#x}/{expected_crc32:#x})")
+            os.replace(tmp, dst_p)
+            if executable:
+                os.chmod(dst_p, 0o755)
+            emit_dl_progress(show, final_sz, max(total, final_sz), t0, done=True, force=True)
+            return dst_p
         finally:
             stop_evt.set()
-            mon.join(timeout=1.5)
-
-        if done_log.exists():
-            done_log.unlink()
-        os.replace(tmp, dst_p)
-        if executable:
-            os.chmod(dst_p, 0o755)
-        emit_dl_progress(show, total, total, t0, done=True, force=True)
-        _ = base_bytes
-        return dst_p
-
-    # Single-stream resumable curl with background size watcher emitting live [DL] progress.
-    stop_evt = threading.Event()
-    emit_dl_progress(show, tmp.stat().st_size if tmp.is_file() else 0, total, t0, force=True)
-
-    def _watch_single() -> None:
-        while not stop_evt.wait(0.5):
-            try:
-                cur = tmp.stat().st_size if tmp.is_file() else 0
-            except OSError:
-                cur = 0
-            emit_dl_progress(show, cur, total, t0)
-
-    watcher = threading.Thread(target=_watch_single, daemon=True)
-    watcher.start()
-    last_exc: Optional[Exception] = None
-    try:
-        for attempt in range(3):
-            cmd = [
-                "curl", "-fsSL", "-C", "-",
-                "--connect-timeout", "25",
-                "--speed-limit", "4096",
-                "--speed-time", "45",
-                "--retry", "3",
-                "--retry-delay", "2",
-                "--retry-connrefused",
-                "-o", str(tmp), url,
-            ]
-            if attempt >= 1:
-                cmd.insert(1, "-4")
-            if attempt >= 2:
-                cmd.insert(1, "--http1.1")
-            try:
-                subprocess.check_call(cmd, stderr=subprocess.DEVNULL)
-                last_exc = None
-                break
-            except subprocess.CalledProcessError as exc:
-                last_exc = exc
-                if exc.returncode == 33 and tmp.exists():
-                    tmp.unlink()
-                time.sleep(2)
-        if last_exc is not None:
-            raise RuntimeError(f"Download failed for {show}: {last_exc}") from last_exc
-        if not tmp.is_file() or tmp.stat().st_size <= 0:
-            raise RuntimeError(f"Downloaded empty file for {show}")
-        final_sz = tmp.stat().st_size
-        os.replace(tmp, dst_p)
-        if executable:
-            os.chmod(dst_p, 0o755)
-        emit_dl_progress(show, final_sz, max(total, final_sz), t0, done=True, force=True)
-        return dst_p
-    finally:
-        stop_evt.set()
-        watcher.join(timeout=1.5)
+            watcher.join(timeout=1.5)
+    raise RuntimeError(f"Download failed for {show}")
 
 
 def main(argv: Optional[list[str]] = None) -> int:

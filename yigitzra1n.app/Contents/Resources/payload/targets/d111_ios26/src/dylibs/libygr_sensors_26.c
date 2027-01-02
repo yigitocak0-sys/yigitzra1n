@@ -272,39 +272,57 @@ static void spu_cache_store(uint8_t cmd_id, size_t req_len, ygr_spu_state_t stat
     os_unfair_lock_unlock(&g_spu_lock);
 }
 
-static kern_return_t spu_negotiate_length_bsearch(void *iface, const void *in_buf, size_t in_len,
-                                                  void *out_buf, size_t *out_len, size_t saved_out,
-                                                  uint8_t cmd_id) {
-    size_t lo = 1;
-    size_t hi = in_len - 1;
-    size_t best_len = 0;
-    size_t last_ok_len = 0;
+static kern_return_t spu_negotiate_length(void *iface, const void *in_buf, size_t in_len,
+                                          void *out_buf, size_t *out_len, size_t saved_out,
+                                          uint8_t cmd_id) {
+    /*
+     * AOP firmware validates many command payloads with exact-equality checks
+     * (in_len == expected), which is non-monotonic and breaks binary search.
+     * Probe common 4-byte aligned shrink deltas first, then scan downward from
+     * in_len - 1 to 1 (bounded by YGR_SPU_MAX_PAYLOAD and cached after first hit).
+     * Stopping immediately on KERN_SUCCESS guarantees out_buf and *out_len are clean.
+     */
+    static const size_t kFastDeltas[] = { 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 48, 64 };
     kern_return_t last_err = YGR_IORETURN_UNSUPPORTED;
 
-    while (lo <= hi) {
-        size_t mid = lo + ((hi - lo) >> 1);
+    for (size_t i = 0; i < sizeof(kFastDeltas) / sizeof(kFastDeltas[0]); i++) {
+        if (in_len <= kFastDeltas[i]) continue;
+        size_t cand = in_len - kFastDeltas[i];
         if (out_len) *out_len = saved_out;
-        kern_return_t kr = g_orig_spu_send(iface, in_buf, mid, out_buf, out_len);
+        kern_return_t kr = g_orig_spu_send(iface, in_buf, cand, out_buf, out_len);
         if (kr == KERN_SUCCESS) {
-            best_len = mid;
-            last_ok_len = mid;
-            lo = mid + 1;
-        } else if (kr == YGR_IORETURN_UNSUPPORTED) {
-            if (mid == 0) break;
-            hi = mid - 1;
-        } else {
+            spu_cache_store(cmd_id, in_len, YGR_SPU_FITTED, cand);
+            return KERN_SUCCESS;
+        }
+        if (kr != YGR_IORETURN_UNSUPPORTED) {
             last_err = kr;
             break;
         }
     }
 
-    if (best_len > 0) {
-        spu_cache_store(cmd_id, in_len, YGR_SPU_FITTED, best_len);
-        if (last_ok_len != best_len) {
+    if (last_err == YGR_IORETURN_UNSUPPORTED) {
+        for (size_t cand = in_len - 1; cand >= 1; cand--) {
+            size_t delta = in_len - cand;
+            bool already_tried = false;
+            for (size_t i = 0; i < sizeof(kFastDeltas) / sizeof(kFastDeltas[0]); i++) {
+                if (delta == kFastDeltas[i]) {
+                    already_tried = true;
+                    break;
+                }
+            }
+            if (already_tried) continue;
+
             if (out_len) *out_len = saved_out;
-            return g_orig_spu_send(iface, in_buf, best_len, out_buf, out_len);
+            kern_return_t kr = g_orig_spu_send(iface, in_buf, cand, out_buf, out_len);
+            if (kr == KERN_SUCCESS) {
+                spu_cache_store(cmd_id, in_len, YGR_SPU_FITTED, cand);
+                return KERN_SUCCESS;
+            }
+            if (kr != YGR_IORETURN_UNSUPPORTED) {
+                last_err = kr;
+                break;
+            }
         }
-        return KERN_SUCCESS;
     }
 
     spu_cache_store(cmd_id, in_len, YGR_SPU_UNFIXABLE, 0);
@@ -328,8 +346,8 @@ static kern_return_t ygr_spu_send_hook(void *iface, const void *in_buf, size_t i
     kern_return_t kr = g_orig_spu_send(iface, in_buf, send_len, out_buf, out_len);
     if (kr == YGR_IORETURN_UNSUPPORTED && state == YGR_SPU_EMPTY &&
         in_len > 1 && in_len <= YGR_SPU_MAX_PAYLOAD) {
-        return spu_negotiate_length_bsearch(iface, in_buf, in_len, out_buf, out_len,
-                                            saved_out, cmd_id);
+        return spu_negotiate_length(iface, in_buf, in_len, out_buf, out_len,
+                                    saved_out, cmd_id);
     }
     return kr;
 }
@@ -350,6 +368,7 @@ static void install_spu_send_hook(void) {
     if (vm_protect(mach_task_self(), (vm_address_t)page, 0x4000, 0,
                    VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) == KERN_SUCCESS) {
         *slot = (void *)ygr_spu_send_hook;
+        (void)vm_protect(mach_task_self(), (vm_address_t)page, 0x4000, 0, VM_PROT_READ);
     }
 }
 

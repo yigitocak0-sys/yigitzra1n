@@ -1412,14 +1412,22 @@ def compute_workspace_status(root_dir: Path, dev_override: dict | None = None) -
     has_a10_d10 = has_a10_common and _file_min_size(a10_dir / "ygr_overlay_d10.tar", 50 * 1024 * 1024)
     has_a10 = has_a10_d111 or has_a10_d101 or has_a10_d11 or has_a10_d10
     a10_26_dir = build_dir / "d111_ios26"
+    a10_26_built = a10_26_dir / "deps/built"
     has_a10_26_base = (
         _file_min_size(a10_26_dir / "ygr_binpack.dmg", 1024 * 1024)
+        and _file_min_size(a10_26_dir / "ygr_ramdisk_26.dmg", 1024 * 1024)
         and (
             _file_min_size(a10_26_dir / "ygr_a10_installer_rd.dmg", 20 * 1024 * 1024)
             or _file_min_size(a10_26_dir / "rd_stage2_17.dmg", 20 * 1024 * 1024)
         )
+        and _file_min_size(a10_26_built / "AVE26.im4p", 1024)
+        and _file_min_size(a10_26_built / "sep_d111_ios26.im4p", 1024)
         and _file_min_size(a10_26_dir / "26images/root.dmg", 1024 * 1024 * 1024)
+        and (a10_26_dir / "26images/.root.dmg.retargeted").is_file()
         and _file_min_size(a10_26_dir / "26images/os.dmg", 1024 * 1024 * 1024)
+        and (a10_26_dir / "26images/.os.dmg.retargeted").is_file()
+        and _file_min_size(a10_26_dir / "26images/app.dmg", 10 * 1024 * 1024)
+        and (a10_26_dir / "26images/.app.dmg.retargeted").is_file()
         and all(
             _file_min_size(a10_26_dir / "26images" / fn, 1) or _file_min_size(root_dir / "deps_ios26/26images" / fn, 1)
             for fn in ("app.dmg.root_hash", "app.dmg.trustcache", "os.dmg.root_hash", "os.dmg.trustcache")
@@ -1429,30 +1437,47 @@ def compute_workspace_status(root_dir: Path, dev_override: dict | None = None) -
         _file_min_size(a10_26_dir / "ygr_a10_stage1_rd.dmg", 20 * 1024 * 1024)
         or _file_min_size(a10_26_dir / "rd_stage1_15.dmg", 20 * 1024 * 1024)
     )
-    has_a10_26_rd1_d101 = (
-        _file_min_size(a10_26_dir / "rd_stage1_15_d101.dmg", 20 * 1024 * 1024)
-        or has_a10_26_rd1_d111
-    )
-    has_a10_26_intel_kc = _file_min_size(a10_26_dir / "deps/built/kernelcache_d111_26.7.5.im4p", 5 * 1024 * 1024)
+    has_a10_26_rd1_d101 = _file_min_size(a10_26_dir / "rd_stage1_15_d101.dmg", 20 * 1024 * 1024)
+    has_a10_26_intel_kc = _file_min_size(a10_26_built / "kernelcache_d111_26.7.5.im4p", 5 * 1024 * 1024)
     has_a10_26_qc_kc = (
-        _file_min_size(a10_26_dir / "deps/built/kernelcache_d11_qc_26.7.5.im4p", 5 * 1024 * 1024)
-        and (a10_26_dir / "deps/built/.qc_relink_v3").is_file()
+        _file_min_size(a10_26_built / "kernelcache_d11_qc_26.7.5.im4p", 5 * 1024 * 1024)
+        and (a10_26_built / ".qc_relink_v3").is_file()
     )
-    has_a10_d111_ios26 = has_a10_26_base and has_a10_26_rd1_d111 and has_a10_26_intel_kc and (
-        _file_min_size(a10_26_dir / "ygr_overlay_d111.tar", 50 * 1024 * 1024)
-        or _file_min_size(a10_26_dir / "ygr_overlay_d111ap.tar", 50 * 1024 * 1024)
+    has_a10_d111_ios26 = (
+        has_a10_26_base and has_a10_26_rd1_d111 and has_a10_26_intel_kc
+        and _file_min_size(a10_26_built / "devicetree.d111ap.im4p", 1024)
+        and _file_min_size(a10_26_built / "llb_d11.bin", 1024)
+        and (
+            _file_min_size(a10_26_dir / "ygr_overlay_d111.tar", 50 * 1024 * 1024)
+            or _file_min_size(a10_26_dir / "ygr_overlay_d111ap.tar", 50 * 1024 * 1024)
+        )
     )
-    has_a10_d101_ios26 = has_a10_26_base and has_a10_26_rd1_d101 and has_a10_26_intel_kc and (
-        _file_min_size(a10_26_dir / "ygr_overlay_d101.tar", 50 * 1024 * 1024)
-        or _file_min_size(a10_26_dir / "ygr_overlay_d101ap.tar", 50 * 1024 * 1024)
+    has_a10_d101_ios26 = (
+        has_a10_26_base and has_a10_26_rd1_d101 and has_a10_26_intel_kc
+        and _file_min_size(a10_26_built / "devicetree.d101ap.im4p", 1024)
+        and _file_min_size(a10_26_built / "llb_d10.bin", 1024)
+        and (
+            _file_min_size(a10_26_dir / "ygr_overlay_d101.tar", 50 * 1024 * 1024)
+            or _file_min_size(a10_26_dir / "ygr_overlay_d101ap.tar", 50 * 1024 * 1024)
+        )
     )
-    has_a10_d11_ios26 = has_a10_26_base and has_a10_26_rd1_d111 and has_a10_26_qc_kc and (
-        _file_min_size(a10_26_dir / "ygr_overlay_d11.tar", 50 * 1024 * 1024)
-        or _file_min_size(a10_26_dir / "ygr_overlay_d11ap.tar", 50 * 1024 * 1024)
+    has_a10_d11_ios26 = (
+        has_a10_26_base and has_a10_26_rd1_d111 and has_a10_26_qc_kc
+        and _file_min_size(a10_26_built / "devicetree.d11ap.im4p", 1024)
+        and _file_min_size(a10_26_built / "llb_d11.bin", 1024)
+        and (
+            _file_min_size(a10_26_dir / "ygr_overlay_d11.tar", 50 * 1024 * 1024)
+            or _file_min_size(a10_26_dir / "ygr_overlay_d11ap.tar", 50 * 1024 * 1024)
+        )
     )
-    has_a10_d10_ios26 = has_a10_26_base and has_a10_26_rd1_d101 and has_a10_26_qc_kc and (
-        _file_min_size(a10_26_dir / "ygr_overlay_d10.tar", 50 * 1024 * 1024)
-        or _file_min_size(a10_26_dir / "ygr_overlay_d10ap.tar", 50 * 1024 * 1024)
+    has_a10_d10_ios26 = (
+        has_a10_26_base and has_a10_26_rd1_d101 and has_a10_26_qc_kc
+        and _file_min_size(a10_26_built / "devicetree.d10ap.im4p", 1024)
+        and _file_min_size(a10_26_built / "llb_d10.bin", 1024)
+        and (
+            _file_min_size(a10_26_dir / "ygr_overlay_d10.tar", 50 * 1024 * 1024)
+            or _file_min_size(a10_26_dir / "ygr_overlay_d10ap.tar", 50 * 1024 * 1024)
+        )
     )
     has_a10_26 = has_a10_d111_ios26 or has_a10_d101_ios26 or has_a10_d11_ios26 or has_a10_d10_ios26
     block_dir = build_dir / "engine/block"
@@ -1593,7 +1618,7 @@ USB_EXCLUSIVE_CMDS = {
 }
 
 class BridgeState:
-    def __init__(self, root_dir: Path, token: str, port: int) -> None:
+    def __init__(self, root_dir: Path, token: str, port: int, defer_shim: bool = False) -> None:
         self.root_dir = root_dir
         self.token = token
         self.port = port
@@ -1604,6 +1629,7 @@ class BridgeState:
         self.starting_cmd: bool = False
         self.run_id: int = 0
         self.stopped_by_user: bool = False
+        self.allowed_picked_paths: set[str] = set()
         self.last_dev_cache: dict = {"connected": False, "mode": "Disconnected", "supported": True, "poll_seq": 0}
         self._dev_poll_seq: int = 0
         self._dev_stop = threading.Event()
@@ -1619,7 +1645,9 @@ class BridgeState:
         self.askpass_prompt: str = ""
         self.shim_dir = Path(tempfile.mkdtemp(prefix="yigitz_gui_shim_"))
         self.crash_cache_dir = Path(tempfile.mkdtemp(prefix="yigitz_gui_crash_"))
-        self._setup_sudo_shim()
+        self.askpass_path = self.shim_dir / "askpass.sh"
+        if not defer_shim:
+            self._setup_sudo_shim()
         self._dev_thread = threading.Thread(target=self._device_monitor_loop, name="ygr-device-monitor", daemon=True)
         self._dev_thread.start()
 
@@ -1706,6 +1734,14 @@ class BridgeState:
         sudo_shim.write_text(
             "#!/usr/bin/env bash\n"
             f'export SUDO_ASKPASS="{askpass}"\n'
+            'for _a in "$@"; do\n'
+            '  case "$_a" in\n'
+            '    --) break ;;\n'
+            f'    -n|--non-interactive) exec "{real_sudo}" "$@" ;;\n'
+            '    -*) ;;\n'
+            '    *) break ;;\n'
+            '  esac\n'
+            'done\n'
             f'exec "{real_sudo}" -A "$@"\n',
             encoding="utf-8",
         )
@@ -1818,10 +1854,37 @@ class BridgeState:
                 self.running_cmd = ""
             return False, f"Failed to start {cmd}: {exc}"
 
+        aborted_during_start = False
         with self.lock:
-            self.proc = proc
-            self.master_fd = master_fd
-            self.starting_cmd = False
+            if self.stopped_by_user:
+                aborted_during_start = True
+                self.starting_cmd = False
+                self.running_cmd = ""
+            else:
+                self.proc = proc
+                self.master_fd = master_fd
+                self.starting_cmd = False
+
+        if aborted_during_start:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+            try:
+                os.close(master_fd)
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=2.0)
+            except Exception:
+                pass
+            self.broadcast("log", {"run_id": cur_id, "line": "[*] Stopped by user.", "partial": False, "is_err": False})
+            self.broadcast("finished", {"run_id": cur_id, "command": cmd, "exit_code": 130, "stopped": True})
+            self.wake_device_monitor()
+            return False, "Stopped by user"
 
         self.broadcast("started", {"run_id": cur_id, "command": cmd, "args": extra_args, "banner": cmd_banner})
         t = threading.Thread(target=self._pump_pty, args=(cur_id, proc, master_fd, cmd), daemon=True)
@@ -2008,10 +2071,11 @@ class BridgeState:
     def stop_command(self, synchronous: bool = False) -> bool:
         with self.lock:
             proc = self.proc
-            if proc is not None and proc.poll() is None:
+            starting = self.starting_cmd
+            if starting or (proc is not None and proc.poll() is None):
                 self.stopped_by_user = True
         if proc is None or proc.poll() is not None:
-            return False
+            return bool(starting)
         def _send_group(sig: int) -> None:
             try:
                 os.killpg(proc.pid, sig)
@@ -2263,7 +2327,12 @@ def make_handler(state: BridgeState, ui_dir: Path):
                 self._send_json(403, {"error": "forbidden"})
                 return
 
-            max_body = 8_000_000 if path == "/api/send_image" else 16384
+            if path == "/api/forum_topic_create":
+                max_body = 40 * 1024 * 1024
+            elif path == "/api/send_image":
+                max_body = 8_000_000
+            else:
+                max_body = 16384
             data = self._read_json(max_len=max_body)
             if data is None:
                 return
@@ -2321,16 +2390,26 @@ def make_handler(state: BridgeState, ui_dir: Path):
                 return
 
             if path == "/api/pick_file":
-                ext = str(data.get("ext") or "ipa").strip().lstrip(".")
+                ext = str(data.get("ext") or "ipa").strip().lstrip(".").lower()
+                if ext not in {"ipa", "bin", "image", "ipsw", "log", "txt"}:
+                    self._send_json(400, {"ok": False, "error": "Unsupported file extension"})
+                    return
                 picked = ""
                 if sys.platform == "darwin":
                     try:
                         if ext == "image":
                             script = 'POSIX path of (choose file of type {"public.png", "public.jpeg", "public.gif", "org.webmproject.webp"} with prompt "Select image")'
+                            osa_cmd = ["osascript", "-e", script]
                         else:
-                            script = f'POSIX path of (choose file of type {{"{ext}"}} with prompt "Select .{ext} file")'
+                            script = (
+                                "on run argv\n"
+                                "set e to item 1 of argv\n"
+                                'POSIX path of (choose file of type {e} with prompt ("Select ." & e & " file"))\n'
+                                "end run"
+                            )
+                            osa_cmd = ["osascript", "-e", script, ext]
                         r = subprocess.run(
-                            ["osascript", "-e", script],
+                            osa_cmd,
                             capture_output=True,
                             text=True,
                             timeout=60,
@@ -2353,6 +2432,12 @@ def make_handler(state: BridgeState, ui_dir: Path):
                                 picked = r.stdout.strip()
                         except Exception:
                             pass
+                if picked:
+                    try:
+                        with state.lock:
+                            state.allowed_picked_paths.add(str(Path(picked).expanduser().resolve()))
+                    except OSError:
+                        pass
                 out = {"ok": True, "path": picked}
                 if picked and ext == "image":
                     import base64
@@ -2402,7 +2487,7 @@ def make_handler(state: BridgeState, ui_dir: Path):
 
             if path == "/api/forum_topic_create":
                 cid = derive_client_id()
-                code, resp_obj = create_forum_topic(cid, data, state.root_dir, state.cache_dir)
+                code, resp_obj = create_forum_topic(cid, data, state.root_dir, state.crash_cache_dir)
                 self._send_json(code, resp_obj)
                 return
 
@@ -2653,7 +2738,12 @@ def make_handler(state: BridgeState, ui_dir: Path):
                 data_url = str(data.get("data_url") or "")
                 img_path = str(data.get("path") or "").strip()
                 if img_path:
-                    p = Path(img_path).expanduser()
+                    p = Path(img_path).expanduser().resolve()
+                    with state.lock:
+                        allowed_img = str(p) in state.allowed_picked_paths
+                    if not allowed_img:
+                        self._send_json(403, {"ok": False, "error": "Image path must be selected via file picker"})
+                        return
                     if not p.is_file():
                         self._send_json(400, {"ok": False, "error": "Image file not found"})
                         return
@@ -2866,15 +2956,12 @@ def main() -> None:
 
     threading.Thread(target=track_gui_first_run, args=(root_dir,), daemon=True).start()
 
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind(("127.0.0.1", args.port))
-    bound_port = sock.getsockname()[1]
-    sock.close()
-
-    state = BridgeState(root_dir, token, bound_port)
+    state = BridgeState(root_dir, token, args.port, defer_shim=True)
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(state, ui_dir))
+    bound_port = server.server_address[1]
+    state.port = bound_port
+    state._setup_sudo_shim()
     threading.Thread(target=run_startup_auto_update, args=(state,), daemon=True).start()
-    server = ThreadingHTTPServer(("127.0.0.1", bound_port), make_handler(state, ui_dir))
     server.daemon_threads = True
 
     def _on_term(_signum, _frame):

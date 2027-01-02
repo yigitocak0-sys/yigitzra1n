@@ -72,7 +72,7 @@ PATCH_VERSIONS: dict[str, str] = {
     "bbvoice_fix": "1.1",
     "vp_audio_fix": "1.0",
     "siri_mic_fix": "1.1",
-    "jetsam_stability": "1.0",
+    "jetsam_stability": "1.1",
     "camera_video_fix": "1.0",
     "camera_orientation_fix": "1.0",
 }

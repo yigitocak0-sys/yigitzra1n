@@ -130,6 +130,114 @@ _find_header_linux() {
   return 1
 }
 
+_find_ipsw_bin() {
+  local cand
+  cand="$(command -v ipsw 2>/dev/null || true)"
+  if [[ -n "$cand" && -x "$cand" ]]; then
+    return 0
+  fi
+  local cands=(
+    "$ROOT_DIR/deps_ios26/boot_tools/bin/ipsw"
+    "$ROOT_DIR/build/d111_ios26/deps/boot_tools/bin/ipsw"
+    "$ROOT_DIR/build/d111_ios18/deps/boot_tools/bin/ipsw"
+    "$HOME/.local/bin/ipsw"
+  )
+  if [[ "$HOST_OS" == "Darwin" ]]; then
+    cands=(
+      "$ROOT_DIR/tools/host_bin/macos-universal/ipsw"
+      "/opt/homebrew/bin/ipsw"
+      "/usr/local/bin/ipsw"
+      "/opt/local/bin/ipsw"
+      "${cands[@]}"
+    )
+  else
+    cands=(
+      "$ROOT_DIR/tools/host_bin/linux-$HOST_ARCH/ipsw"
+      "$ROOT_DIR/tools/host_bin/linux-x86_64/ipsw"
+      "/usr/local/bin/ipsw"
+      "/usr/bin/ipsw"
+      "${cands[@]}"
+    )
+  fi
+  for cand in "${cands[@]}"; do
+    if [[ -x "$cand" ]]; then
+      local cdir
+      cdir="$(dirname "$cand")"
+      if [[ ":$PATH:" != *":$cdir:"* ]]; then
+        export PATH="$cdir:$PATH"
+      fi
+      return 0
+    fi
+  done
+  return 1
+}
+
+_ensure_ipsw_cli_bin() {
+  _find_ipsw_bin && return 0
+  [[ "${YIGITZRA1N_NO_AUTO_INSTALL:-0}" == "1" ]] && return 1
+  command -v curl >/dev/null 2>&1 || return 1
+  command -v tar >/dev/null 2>&1 || return 1
+
+  local dst_dir="$ROOT_DIR/deps_ios26/boot_tools/bin"
+  local dst="$dst_dir/ipsw"
+  mkdir -p "$dst_dir" 2>/dev/null || return 1
+
+  local subs=()
+  if [[ "$HOST_OS" == "Darwin" ]]; then
+    subs=("macOS_universal.tar.gz" "macOS_${HOST_ARCH}.tar.gz")
+  else
+    local larch="x86_64"
+    [[ "$HOST_ARCH" == "aarch64" || "$HOST_ARCH" == "arm64" ]] && larch="arm64"
+    subs=("linux_${larch}.tar.gz" "linux_x86_64.tar.gz")
+  fi
+
+  local latest_tag=""
+  local redir=""
+  redir="$(curl -fsSI --connect-timeout 10 --max-time 15 -o /dev/null -w '%{redirect_url}' "https://github.com/blacktop/ipsw/releases/latest" 2>/dev/null || true)"
+  if [[ "$redir" == *"/releases/tag/"* ]]; then
+    latest_tag="${redir##*/releases/tag/}"
+    latest_tag="${latest_tag%%/*}"
+  fi
+
+  local tags=()
+  [[ -n "$latest_tag" ]] && tags+=("$latest_tag")
+  [[ "$latest_tag" != "v3.1.763" ]] && tags+=("v3.1.763")
+
+  local tmp_d=""
+  tmp_d="$(mktemp -d "${TMPDIR:-/tmp}/ygr_ipsw_dl.XXXXXX" 2>/dev/null || true)"
+  [[ -n "$tmp_d" && -d "$tmp_d" ]] || return 1
+
+  echo "[*] Downloading ipsw CLI from GitHub releases..."
+  local tag ver sub url
+  for tag in "${tags[@]}"; do
+    ver="${tag#v}"
+    for sub in "${subs[@]}"; do
+      url="https://github.com/blacktop/ipsw/releases/download/${tag}/ipsw_${ver}_${sub}"
+      rm -rf "$tmp_d/extract" "$tmp_d/ipsw.tar.gz"
+      mkdir -p "$tmp_d/extract"
+      if curl -fsSL --connect-timeout 15 --max-time 120 -o "$tmp_d/ipsw.tar.gz" "$url" 2>/dev/null; then
+        if tar -xzf "$tmp_d/ipsw.tar.gz" -C "$tmp_d/extract" 2>/dev/null; then
+          local found_bin=""
+          found_bin="$(find "$tmp_d/extract" -type f -name ipsw 2>/dev/null | head -n 1 || true)"
+          if [[ -n "$found_bin" && -f "$found_bin" ]]; then
+            cp -f "$found_bin" "$dst.tmp" && chmod 755 "$dst.tmp" && mv -f "$dst.tmp" "$dst"
+            rm -rf "$tmp_d"
+            if [[ ":$PATH:" != *":$dst_dir:"* ]]; then
+              export PATH="$dst_dir:$PATH"
+            fi
+            hash -r 2>/dev/null || true
+            echo "[+] Installed ipsw CLI to $dst"
+            return 0
+          fi
+        fi
+      fi
+    done
+  done
+
+  rm -rf "$tmp_d"
+  return 1
+}
+
 _refresh_linux_path() {
   local _p
   for _p in "$ROOT_DIR/tools/host_bin/linux-$HOST_ARCH" "$ROOT_DIR/tools/host_bin/linux-x86_64"; do
@@ -155,69 +263,131 @@ _collect_linux_missing() {
   local cmd_now="${TELEMETRY_CMD:-${CMD:-}}"
   local tgt_now="${RESOLVED_TARGET:-${TARGET:-}}"
   local is_a10_tgt=0
+  local is_ios26_tgt=0
   case "$tgt_now" in
     d10*|d11*|a10*|*_ios18|*_ios26|d111_ios18|d111_ios26) is_a10_tgt=1 ;;
   esac
+  case "$tgt_now" in
+    *_ios26) is_ios26_tgt=1 ;;
+  esac
+
+  local need_build_chain=1
   local need_hfs=1
   local need_7z=1
   local need_sshpass=1
+  local need_iproxy=1
+  local need_irecovery=1
+  local need_tar=1
+  local need_ipsw=0
+
   case "$cmd_now" in
-    boot|doctor|activate|panic-check|remove-jb|restore-jb|status|clean|install-app|install_app|patch|patch-all|patch_all|patch-pmu|patch_pmu|patch-sileo|patch_sileo|patch-thermal|patch_thermal|fix-sileo|fix_sileo)
+    boot)
+      need_build_chain=0
+      need_hfs=0
+      need_7z=0
+      need_sshpass=0
+      need_iproxy=0
+      need_tar=0
+      ;;
+    install|upgrade|upgrade-ios26|update-os)
+      need_build_chain=0
       need_hfs=0
       need_7z=0
       ;;
-  esac
-  case "$cmd_now" in
-    prepare|doctor|status|clean|activate|panic-check)
+    install-app|install_app|sideload|patch|patch-all|patch_all|patch-pmu|patch_pmu|patch-sileo|patch_sileo|patch-thermal|patch_thermal|fix-sileo|fix_sileo|remove-jb|restore-jb|panic-check|panic-send)
+      need_build_chain=0
+      need_hfs=0
+      need_7z=0
+      need_irecovery=0
+      need_tar=0
+      ;;
+    activate|doctor|status|clean)
+      need_build_chain=0
+      need_hfs=0
+      need_7z=0
+      need_sshpass=0
+      need_tar=0
+      [[ "$cmd_now" == "status" || "$cmd_now" == "clean" ]] && { need_iproxy=0; need_irecovery=0; }
+      ;;
+    prepare|"")
       need_sshpass=0
       ;;
   esac
+
   if (( is_a10_tgt == 1 )); then
     need_hfs=0
     need_7z=0
     case "$cmd_now" in
-      boot|install|prepare|doctor|upgrade|upgrade-ios26) need_sshpass=0 ;;
+      boot|install|prepare|doctor|upgrade|upgrade-ios26|update-os) need_sshpass=0 ;;
     esac
   fi
+  if (( is_ios26_tgt == 1 && need_build_chain == 1 )); then
+    need_ipsw=1
+  fi
+
   local tool
-  for tool in curl tar unzip ar python3 clang cc ld.lld llvm-otool zstd iproxy irecovery sshpass 7z mkfs.hfsplus fsck.hfsplus apfs-tool dmg ldid img4 arm64-apple-darwin-ld; do
-    if (( need_hfs == 0 )) && [[ "$tool" == "mkfs.hfsplus" || "$tool" == "fsck.hfsplus" ]]; then
-      continue
-    fi
-    if (( need_7z == 0 )) && [[ "$tool" == "7z" ]]; then
-      continue
-    fi
-    if (( need_sshpass == 0 )) && [[ "$tool" == "sshpass" ]]; then
-      continue
-    fi
-    if [[ "$tool" == "7z" ]]; then
-      command -v 7z >/dev/null 2>&1 || command -v 7zz >/dev/null 2>&1 || LINUX_MISSING+=("7z/7zz")
-      continue
-    fi
+  for tool in curl python3; do
     command -v "$tool" >/dev/null 2>&1 || LINUX_MISSING+=("$tool")
   done
-  if ! _find_libusb_linux; then
-    LINUX_MISSING+=("libusb-1.0")
+  if (( need_tar == 1 )); then
+    command -v tar >/dev/null 2>&1 || LINUX_MISSING+=("tar")
   fi
-  if ! _find_header_linux "openssl/sha.h"; then
-    LINUX_MISSING+=("openssl/sha.h(libssl-dev)")
+  if (( need_iproxy == 1 )); then
+    command -v iproxy >/dev/null 2>&1 || LINUX_MISSING+=("iproxy")
   fi
-  if ! _find_header_linux "zlib.h"; then
-    LINUX_MISSING+=("zlib.h(zlib1g-dev)")
+  if (( need_irecovery == 1 )); then
+    command -v irecovery >/dev/null 2>&1 || LINUX_MISSING+=("irecovery")
   fi
-  if command -v python3 >/dev/null 2>&1 && [[ ! -x "$VENV_DIR/bin/python3" ]]; then
-    if ! python3 -c "import venv, ensurepip" >/dev/null 2>&1; then
-      LINUX_MISSING+=("python3-venv")
+  if (( need_sshpass == 1 )); then
+    command -v sshpass >/dev/null 2>&1 || LINUX_MISSING+=("sshpass")
+  fi
+
+  if (( need_build_chain == 1 )); then
+    for tool in unzip ar clang cc ld.lld llvm-otool zstd apfs-tool dmg ldid img4 arm64-apple-darwin-ld; do
+      command -v "$tool" >/dev/null 2>&1 || LINUX_MISSING+=("$tool")
+    done
+    if (( need_7z == 1 )); then
+      command -v 7z >/dev/null 2>&1 || command -v 7zz >/dev/null 2>&1 || LINUX_MISSING+=("7z/7zz")
+    fi
+    if (( need_hfs == 1 )); then
+      command -v mkfs.hfsplus >/dev/null 2>&1 || LINUX_MISSING+=("mkfs.hfsplus")
+      command -v fsck.hfsplus >/dev/null 2>&1 || LINUX_MISSING+=("fsck.hfsplus")
+    fi
+    if ! _find_header_linux "openssl/sha.h"; then
+      LINUX_MISSING+=("openssl/sha.h(libssl-dev)")
+    fi
+    if ! _find_header_linux "zlib.h"; then
+      LINUX_MISSING+=("zlib.h(zlib1g-dev)")
+    fi
+    if command -v python3 >/dev/null 2>&1 && [[ ! -x "$VENV_DIR/bin/python3" ]]; then
+      if ! python3 -c "import venv, ensurepip" >/dev/null 2>&1; then
+        LINUX_MISSING+=("python3-venv")
+      fi
     fi
   fi
 
-  if command -v ldd >/dev/null 2>&1; then
-    local tool_path missing_libs=""
+  if (( need_ipsw == 1 )); then
+    _find_ipsw_bin || LINUX_MISSING+=("ipsw")
+  fi
+
+  if ! _find_libusb_linux; then
+    LINUX_MISSING+=("libusb-1.0")
+  fi
+
+  if (( need_build_chain == 1 )) && command -v ldd >/dev/null 2>&1; then
+    local tool_path ldd_out missing_libs=""
     for tool in arm64-apple-darwin-ld ldid apfs-tool dmg img4; do
       tool_path="$(command -v "$tool" 2>/dev/null || true)"
       [[ -n "$tool_path" && -x "$tool_path" ]] || continue
-      if ldd "$tool_path" 2>/dev/null | grep -q "not found"; then
-        missing_libs="$(ldd "$tool_path" 2>/dev/null | awk '/not found/ {print $1}' | paste -sd, -)"
+      ldd_out="$(ldd "$tool_path" 2>&1 || true)"
+      missing_libs="$(printf '%s\n' "$ldd_out" | awk '
+        /=>[[:space:]]+not found/ { print $1; next }
+        /version .* not found/ {
+          if (match($0, /GLIBC(XX)?_[0-9.]+/)) print substr($0, RSTART, RLENGTH)
+          else print "glibc-version"
+        }
+      ' | sort -u | paste -sd, -)"
+      if [[ -n "$missing_libs" ]]; then
         LINUX_MISSING+=("${tool}[missing:${missing_libs}]")
       fi
     done
@@ -524,8 +694,11 @@ $(_linux_udev_install_snippet)"
     local aur_pkgs=()
     command -v irecovery >/dev/null 2>&1 || aur_pkgs+=(libirecovery)
     local _need_hfs_aur=1
+    case "${RESOLVED_TARGET:-${TARGET:-}}" in
+      d10*|d11*|a10*|*_ios18|*_ios26|d111_ios18|d111_ios26) _need_hfs_aur=0 ;;
+    esac
     case "${TELEMETRY_CMD:-${CMD:-}}" in
-      boot|doctor|activate|panic-check|remove-jb|restore-jb|status|clean|install-app|install_app|patch|patch-all|patch_all|patch-pmu|patch_pmu|patch-sileo|patch_sileo|patch-thermal|patch_thermal|fix-sileo|fix_sileo) _need_hfs_aur=0 ;;
+      boot|install|upgrade|upgrade-ios26|update-os|doctor|activate|panic-check|panic-send|remove-jb|restore-jb|status|clean|install-app|install_app|sideload|patch|patch-all|patch_all|patch-pmu|patch_pmu|patch-sileo|patch_sileo|patch-thermal|patch_thermal|fix-sileo|fix_sileo) _need_hfs_aur=0 ;;
     esac
     if (( _need_hfs_aur == 1 )) && { ! command -v fsck.hfsplus >/dev/null 2>&1 || ! command -v mkfs.hfsplus >/dev/null 2>&1; }; then
       aur_pkgs+=(hfsprogs)
@@ -551,9 +724,18 @@ check_linux_cli_tools() {
   local LINUX_MISSING=()
   _collect_linux_missing
 
+  if [[ " ${LINUX_MISSING[*]-} " == *" ipsw "* ]]; then
+    _ensure_ipsw_cli_bin || true
+    _collect_linux_missing
+  fi
+
   if (( ${#LINUX_MISSING[@]} > 0 )); then
     if _auto_install_linux_deps; then
       _collect_linux_missing
+      if [[ " ${LINUX_MISSING[*]-} " == *" ipsw "* ]]; then
+        _ensure_ipsw_cli_bin || true
+        _collect_linux_missing
+      fi
       if (( ${#LINUX_MISSING[@]} == 0 )); then
         echo "[+] All Linux dependencies installed and verified."
         _ensure_linux_udev_rules
@@ -605,14 +787,20 @@ check_cli_tools() {
   local need_sshpass=0
   local need_ipsw=0
   local need_libusb=0
+  local cmd_now="${TELEMETRY_CMD:-${CMD:-}}"
 
   local bundled_mac="$ROOT_DIR/tools/host_bin/macos-universal"
   command -v zstd >/dev/null 2>&1 || [[ -x "$bundled_mac/zstd" ]] || [[ -x "/opt/homebrew/bin/zstd" ]] || [[ -x "/usr/local/bin/zstd" ]] || [[ -x "/opt/local/bin/zstd" ]] || { brew_missing+=("zstd"); brew_pkgs+=("zstd"); }
   command -v iproxy >/dev/null 2>&1 || [[ -x "$bundled_mac/iproxy" ]] || [[ -x "/opt/homebrew/bin/iproxy" ]] || [[ -x "/usr/local/bin/iproxy" ]] || [[ -x "/opt/local/bin/iproxy" ]] || { brew_missing+=("iproxy"); brew_pkgs+=("libimobiledevice"); }
   command -v irecovery >/dev/null 2>&1 || [[ -x "$bundled_mac/irecovery" ]] || [[ -x "/opt/homebrew/bin/irecovery" ]] || [[ -x "/usr/local/bin/irecovery" ]] || [[ -x "/opt/local/bin/irecovery" ]] || { brew_missing+=("irecovery"); brew_pkgs+=("libirecovery"); }
   command -v sshpass >/dev/null 2>&1 || [[ -x "$bundled_mac/sshpass" ]] || [[ -x "/opt/homebrew/bin/sshpass" ]] || [[ -x "/usr/local/bin/sshpass" ]] || [[ -x "/opt/local/bin/sshpass" ]] || { brew_missing+=("sshpass"); need_sshpass=1; }
-  if [[ "${RESOLVED_TARGET:-}" == *_ios26 ]]; then
-    command -v ipsw >/dev/null 2>&1 || [[ -x "$bundled_mac/ipsw" ]] || [[ -x "/opt/homebrew/bin/ipsw" ]] || [[ -x "/usr/local/bin/ipsw" ]] || [[ -x "/opt/local/bin/ipsw" ]] || { brew_missing+=("ipsw"); need_ipsw=1; }
+  if [[ "${RESOLVED_TARGET:-}" == *_ios26 && ( "$cmd_now" == "prepare" || -z "$cmd_now" ) ]]; then
+    if ! _find_ipsw_bin; then
+      if ! _ensure_ipsw_cli_bin; then
+        brew_missing+=("ipsw")
+        need_ipsw=1
+      fi
+    fi
   fi
 
   if [[ ! -f "$bundled_mac/libusb-1.0.dylib" && ! -f "/opt/homebrew/lib/libusb-1.0.dylib" && ! -f "/usr/local/lib/libusb-1.0.dylib" && ! -f "/opt/local/lib/libusb-1.0.dylib" ]]; then
@@ -674,6 +862,9 @@ check_cli_tools() {
       echo "    Then install required tools (or re-run yigitzra1n and it will install them automatically):" >&2
       echo "      brew install zstd libimobiledevice libirecovery libusb" >&2
       echo "      brew install hudochenkov/sshpass/sshpass" >&2
+      if (( need_ipsw == 1 )); then
+        echo "      brew install blacktop/tap/ipsw" >&2
+      fi
       if declare -F telemetry_send >/dev/null 2>&1; then
         telemetry_send "install_fail" "${TELEMETRY_CMD:-${CMD:-unknown}}" "${TELEMETRY_STEP:-ENV_CHECK}" "00_check_env.sh" "$LINENO" 1 "missing_homebrew" "Missing Homebrew and tools: ${brew_missing[*]}"
         telemetry_mark_reported
@@ -723,11 +914,14 @@ check_cli_tools() {
     local still_missing=()
     local t
     for t in zstd iproxy irecovery sshpass; do
-      if ! command -v "$t" >/dev/null 2>&1 && [[ ! -x "/opt/homebrew/bin/$t" ]] && [[ ! -x "/usr/local/bin/$t" ]]; then
+      if ! command -v "$t" >/dev/null 2>&1 && [[ ! -x "$bundled_mac/$t" ]] && [[ ! -x "/opt/homebrew/bin/$t" ]] && [[ ! -x "/usr/local/bin/$t" ]] && [[ ! -x "/opt/local/bin/$t" ]]; then
         still_missing+=("$t")
       fi
     done
-    if [[ ! -f "/opt/homebrew/lib/libusb-1.0.dylib" && ! -f "/usr/local/lib/libusb-1.0.dylib" ]]; then
+    if (( need_ipsw == 1 )) && ! _find_ipsw_bin; then
+      still_missing+=("ipsw")
+    fi
+    if [[ ! -f "$bundled_mac/libusb-1.0.dylib" && ! -f "/opt/homebrew/lib/libusb-1.0.dylib" && ! -f "/usr/local/lib/libusb-1.0.dylib" && ! -f "/opt/local/lib/libusb-1.0.dylib" ]]; then
       still_missing+=("libusb")
     fi
 
@@ -736,6 +930,9 @@ check_cli_tools() {
       echo "    Install them manually with:" >&2
       echo "      brew install zstd libimobiledevice libirecovery libusb" >&2
       echo "      brew install hudochenkov/sshpass/sshpass" >&2
+      if (( need_ipsw == 1 )); then
+        echo "      brew install blacktop/tap/ipsw" >&2
+      fi
       if declare -F telemetry_send >/dev/null 2>&1; then
         telemetry_send "install_fail" "${TELEMETRY_CMD:-${CMD:-unknown}}" "${TELEMETRY_STEP:-ENV_CHECK}" "00_check_env.sh" "$LINENO" 1 "missing_brew_tools" "Brew auto-install failed: ${still_missing[*]:-${brew_missing[*]}}"
         telemetry_mark_reported

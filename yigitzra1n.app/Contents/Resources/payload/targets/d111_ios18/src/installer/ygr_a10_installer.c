@@ -6,6 +6,7 @@
 #include <mach/mach.h>
 #include <net/if.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -607,7 +608,12 @@ static int handle_put(int cfd, const char *dst_path, uint64_t total) {
         *slash = '\0';
         mkdir_p(parent, 0755);
     }
-    int fd = open(dst_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    char tmp_path[1088];
+    int use_tmp = 0;
+    int tn = snprintf(tmp_path, sizeof(tmp_path), "%s.ygrtmp", dst_path);
+    if (tn > 0 && (size_t)tn < sizeof(tmp_path)) use_tmp = 1;
+    const char *open_path = use_tmp ? tmp_path : dst_path;
+    int fd = open(open_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) return -errno;
 
     static uint8_t chunk[262144];
@@ -616,11 +622,13 @@ static int handle_put(int cfd, const char *dst_path, uint64_t total) {
         size_t want = rem > sizeof(chunk) ? sizeof(chunk) : (size_t)rem;
         if (read_all(cfd, chunk, want) != 0) {
             close(fd);
+            if (use_tmp) unlink(tmp_path);
             return -EIO;
         }
         if (write_all(fd, chunk, want) != 0) {
             int e = errno;
             close(fd);
+            if (use_tmp) unlink(tmp_path);
             return -e;
         }
         rem -= want;
@@ -628,9 +636,19 @@ static int handle_put(int cfd, const char *dst_path, uint64_t total) {
     if (fsync(fd) != 0) {
         int e = errno;
         close(fd);
+        if (use_tmp) unlink(tmp_path);
         return -e;
     }
-    if (close(fd) != 0) return -errno;
+    if (close(fd) != 0) {
+        int e = errno;
+        if (use_tmp) unlink(tmp_path);
+        return -e;
+    }
+    if (use_tmp && rename(tmp_path, dst_path) != 0) {
+        int e = errno;
+        unlink(tmp_path);
+        return -e;
+    }
     return 0;
 }
 
@@ -833,6 +851,14 @@ static int extract_tar_native(const char *tar_path, const char *dest_dir, char *
         size_t clen = strlen(clean_rel);
         while (clen > 0 && clean_rel[clen - 1] == '/') clean_rel[--clen] = '\0';
 
+        if (!strcmp(clean_rel, "..") || !strncmp(clean_rel, "../", 3) ||
+            strstr(clean_rel, "/../") != NULL ||
+            (clen >= 3 && !strcmp(clean_rel + clen - 3, "/.."))) {
+            close(tfd);
+            snprintf(msg, msg_cap, "unsafe tar path traversal: %s", clean_rel);
+            return -EINVAL;
+        }
+
         char full[1400];
         snprintf(full, sizeof(full), "%s/%s", dest_dir, clean_rel);
 
@@ -841,7 +867,12 @@ static int extract_tar_native(const char *tar_path, const char *dest_dir, char *
         char *sl = strrchr(parent, '/');
         if (sl && sl != parent) {
             *sl = '\0';
-            mkdir_p(parent, 0755);
+            int pmrc = mkdir_p(parent, 0755);
+            if (pmrc != 0 && pmrc != -EEXIST) {
+                close(tfd);
+                snprintf(msg, msg_cap, "mkdir_p(%s): %s", parent, strerror(-pmrc));
+                return pmrc;
+            }
         }
 
         if (typeflag == '5') {
@@ -878,7 +909,10 @@ static int extract_tar_native(const char *tar_path, const char *dest_dir, char *
             count++;
         } else if (typeflag == '2') {
             struct stat st;
-            if (lstat(full, &st) == 0 && !S_ISDIR(st.st_mode)) unlink(full);
+            if (lstat(full, &st) == 0) {
+                if (S_ISDIR(st.st_mode)) rm_rf(full);
+                else unlink(full);
+            }
             if (symlink(linkname, full) != 0) {
                 int e = errno;
                 close(tfd);
@@ -897,10 +931,24 @@ static int extract_tar_native(const char *tar_path, const char *dest_dir, char *
             const char *lp = linkname;
             while (*lp == '.' && lp[1] == '/') lp += 2;
             while (*lp == '/') lp++;
+            if (!*lp || strcmp(lp, "..") == 0 || strncmp(lp, "../", 3) == 0 || strstr(lp, "/../") != NULL ||
+                (strlen(lp) >= 3 && strcmp(lp + strlen(lp) - 3, "/..") == 0)) {
+                close(tfd);
+                snprintf(msg, msg_cap, "unsafe hardlink path: %s", linkname);
+                return -EPERM;
+            }
             char lfull[1400];
-            snprintf(lfull, sizeof(lfull), "%s/%s", dest_dir, lp);
+            int ln = snprintf(lfull, sizeof(lfull), "%s/%s", dest_dir, lp);
+            if (ln < 0 || (size_t)ln >= sizeof(lfull)) {
+                close(tfd);
+                snprintf(msg, msg_cap, "hardlink path too long");
+                return -ENAMETOOLONG;
+            }
             struct stat st;
-            if (lstat(full, &st) == 0 && !S_ISDIR(st.st_mode)) unlink(full);
+            if (lstat(full, &st) == 0) {
+                if (S_ISDIR(st.st_mode)) rm_rf(full);
+                else unlink(full);
+            }
             if (link(lfull, full) != 0) {
                 int e = errno;
                 close(tfd);
@@ -911,7 +959,10 @@ static int extract_tar_native(const char *tar_path, const char *dest_dir, char *
             count++;
         } else if (typeflag == '0' || typeflag == '\0') {
             struct stat st;
-            if (lstat(full, &st) == 0 && !S_ISDIR(st.st_mode)) unlink(full);
+            if (lstat(full, &st) == 0) {
+                if (S_ISDIR(st.st_mode)) rm_rf(full);
+                else unlink(full);
+            }
             int ofd = open(full, O_WRONLY | O_CREAT | O_TRUNC, fmode ? (fmode & 0777) : 0644);
             if (ofd < 0) {
                 snprintf(msg, msg_cap, "create(%s): %s", full, strerror(errno));
@@ -1035,12 +1086,75 @@ static int delete_ygr_apfs_volume(const char *arg, char *out, size_t out_cap) {
     return 0;
 }
 
-static void handle_client(int cfd) {
+static int wait_client_ready(int cfd, int sfd4, int sfd6, int timeout_ms) {
+    struct pollfd p[3];
+    int n = 0;
+    p[n].fd = cfd;
+    p[n].events = POLLIN;
+    p[n].revents = 0;
+    n++;
+    int idx4 = -1, idx6 = -1;
+    if (sfd4 >= 0) {
+        idx4 = n;
+        p[n].fd = sfd4;
+        p[n].events = POLLIN;
+        p[n].revents = 0;
+        n++;
+    }
+    if (sfd6 >= 0) {
+        idx6 = n;
+        p[n].fd = sfd6;
+        p[n].events = POLLIN;
+        p[n].revents = 0;
+        n++;
+    }
+    for (;;) {
+        int pr = poll(p, n, timeout_ms);
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (pr == 0) return -1;
+        if (p[0].revents & POLLIN) return 0;
+        if (p[0].revents & (POLLERR | POLLHUP | POLLNVAL)) return -1;
+        if ((idx4 >= 0 && (p[idx4].revents & POLLIN)) ||
+            (idx6 >= 0 && (p[idx6].revents & POLLIN))) {
+            return -1;
+        }
+    }
+}
+
+static void configure_client_socket(int cfd) {
+    int one = 1;
+    setsockopt(cfd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one));
+#ifdef TCP_KEEPALIVE
+    int idle = 15;
+    setsockopt(cfd, IPPROTO_TCP, TCP_KEEPALIVE, &idle, sizeof(idle));
+#elif defined(TCP_KEEPIDLE)
+    int idle = 15;
+    setsockopt(cfd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+#endif
+#ifdef TCP_KEEPINTVL
+    int intvl = 5;
+    setsockopt(cfd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof(intvl));
+#endif
+#ifdef TCP_KEEPCNT
+    int cnt = 3;
+    setsockopt(cfd, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof(cnt));
+#endif
+    struct timeval tv = { 45, 0 };
+    setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+}
+
+static void handle_client(int cfd, int sfd4, int sfd6) {
     char argbuf[8192];
     char outbuf[32768];
     struct ygr_hdr h;
 
-    while (read_all(cfd, &h, sizeof(h)) == 0) {
+    configure_client_socket(cfd);
+
+    while (wait_client_ready(cfd, sfd4, sfd6, 60000) == 0 && read_all(cfd, &h, sizeof(h)) == 0) {
         if (h.magic != YGR_MAGIC || h.arg_len >= sizeof(argbuf) - 1) {
             send_reply(cfd, -EINVAL, "bad header");
             break;
@@ -1059,17 +1173,38 @@ static void handle_client(int cfd) {
             if (!d) {
                 send_reply(cfd, -errno, strerror(errno));
             } else {
+                const size_t max_cap = 1024u * 1024u;
+                size_t cap = 32768u;
                 size_t used = 0;
-                struct dirent *de;
-                while ((de = readdir(d)) != NULL) {
-                    if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
-                    int n = snprintf(outbuf + used, sizeof(outbuf) - used, "%s\n", de->d_name);
-                    if (n <= 0 || used + (size_t)n >= sizeof(outbuf)) break;
-                    used += (size_t)n;
+                char *lbuf = (char *)malloc(cap);
+                if (!lbuf) {
+                    closedir(d);
+                    send_reply(cfd, -ENOMEM, strerror(ENOMEM));
+                } else {
+                    struct dirent *de;
+                    while ((de = readdir(d)) != NULL) {
+                        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+                        size_t dlen = strlen(de->d_name);
+                        if (used + dlen + 2 > cap) {
+                            if (cap >= max_cap) break;
+                            size_t ncap = cap * 2;
+                            if (ncap > max_cap) ncap = max_cap;
+                            while (used + dlen + 2 > ncap && ncap < max_cap) ncap *= 2;
+                            if (used + dlen + 2 > ncap) break;
+                            char *nb = (char *)realloc(lbuf, ncap);
+                            if (!nb) break;
+                            lbuf = nb;
+                            cap = ncap;
+                        }
+                        memcpy(lbuf + used, de->d_name, dlen);
+                        used += dlen;
+                        lbuf[used++] = '\n';
+                    }
+                    closedir(d);
+                    lbuf[used] = '\0';
+                    send_reply_raw(cfd, 0, lbuf, used);
+                    free(lbuf);
                 }
-                closedir(d);
-                outbuf[used] = '\0';
-                send_reply(cfd, 0, outbuf);
             }
         } else if (h.op == OP_PUT) {
             int rc = handle_put(cfd, argbuf, h.data_len);
@@ -1405,7 +1540,7 @@ int main(int argc, char **argv) {
                 handle_preflight_client(cfd);
             } else {
                 accepted_ygr = 1;
-                handle_client(cfd);
+                handle_client(cfd, sfd4, sfd6);
             }
             close(cfd);
         }

@@ -579,6 +579,7 @@ typedef struct {
     ygr_id        all_elements;
     ygr_id        button_elements;
     ygr_u64       stamp_ns;
+    ygr_u8        stopping;
     ygr_spu_fsm_t fsm;
 } ygr_driver_ctx_t;
 
@@ -646,13 +647,11 @@ static void ygr_bind_hid_elements(ygr_driver_ctx_t *ctx, ygr_id elem_array) {
     }
 }
 
-static ygr_u32 ygr_maggie_published_cb(ygr_id target, ygr_id ref, ygr_id service, ygr_id notifier) {
-    (void)ref;
-    (void)service;
-    ygr_driver_ctx_t *ctx = ygr_ctx_acquire(target);
-    if (ctx && ctx->spu) {
+static ygr_u32 ygr_maggie_ready_gated(ygr_id self, ygr_id notifier) {
+    ygr_driver_ctx_t *ctx = ygr_ctx_acquire(self);
+    if (ctx && !__atomic_load_n(&ctx->stopping, __ATOMIC_ACQUIRE) && ctx->spu) {
         const ygr_u8 ready_byte = 1u;
-        ygr_stamp_property(target, &ctx->stamp_ns, "maggie_ready_ts");
+        ygr_stamp_property(self, &ctx->stamp_ns, "maggie_ready_ts");
         const ygr_u32 rc = ygr_abi.spu_set_prop_async(
             ctx->spu, YGR_SPU_PROP_MAGGIE_READY, &ready_byte, sizeof(ready_byte), 0, 0, 0u);
         if (rc != kIOReturnSuccess) {
@@ -662,6 +661,24 @@ static ygr_u32 ygr_maggie_published_cb(ygr_id target, ygr_id ref, ygr_id service
         }
     }
     if (notifier) {
+        ygr_vcall_notifier_disable(notifier);
+    }
+    return kIOReturnSuccess;
+}
+
+static ygr_u32 ygr_maggie_published_cb(ygr_id target, ygr_id ref, ygr_id service, ygr_id notifier) {
+    (void)ref;
+    (void)service;
+    if (!target) {
+        if (notifier) {
+            ygr_vcall_notifier_disable(notifier);
+        }
+        return 1u;
+    }
+    ygr_id gate = *(ygr_id *)((ygr_u8 *)target + ygr_abi.gate_offset);
+    if (gate) {
+        (void)ygr_vcall_gate_run(gate, (ygr_id)ygr_maggie_ready_gated, notifier, 0, 0, 0);
+    } else if (notifier) {
         ygr_vcall_notifier_disable(notifier);
     }
     return 1u;
@@ -875,20 +892,27 @@ ygr_u32 ygr_spu_handle_start(ygr_id self, ygr_id provider) {
         ygr_abi.meta_os_data);
     const char *dep_name = dep_data ? ygr_vcall_data_bytes(dep_data) : 0;
     if (dep_name && *dep_name) {
-        ctx->notifier = ygr_abi.add_matching_notif(
-            *ygr_abi.sym_first_publish,
-            ygr_abi.service_matching(dep_name, 0),
-            (ygr_id)ygr_maggie_published_cb,
-            self, 0, 0);
+        ygr_id matching = ygr_abi.service_matching(dep_name, 0);
+        if (matching) {
+            ctx->notifier = ygr_abi.add_matching_notif(
+                *ygr_abi.sym_first_publish,
+                matching,
+                (ygr_id)ygr_maggie_published_cb,
+                self, 0, 0);
+        }
     }
     return 1u;
 }
 
 void ygr_spu_handle_stop(ygr_id self, ygr_id provider) {
     ygr_driver_ctx_t *ctx = ygr_ctx_acquire(self);
-    if (ctx && ctx->notifier) {
-        ygr_vcall_notifier_remove(ctx->notifier);
-        ctx->notifier = 0;
+    if (ctx) {
+        __atomic_store_n(&ctx->stopping, 1u, __ATOMIC_RELEASE);
+        if (ctx->notifier) {
+            ygr_vcall_notifier_disable(ctx->notifier);
+            ygr_vcall_notifier_remove(ctx->notifier);
+            ctx->notifier = 0;
+        }
     }
     ygr_super_handle_stop(self, provider);
 }
@@ -1033,7 +1057,7 @@ ygr_id ygr_spu_copy_event(ygr_id self, ygr_u32 type, ygr_id match, ygr_u32 opts)
             ygr_vcall_array_at(ctx->button_elements, i),
             ygr_abi.meta_hid_elem);
         if (!elem) {
-            return 0;
+            continue;
         }
         if (ygr_vcall_elem_page(elem) == want_page && ygr_vcall_elem_usage(elem) == want_usage) {
             return ygr_abi.make_keyboard_ev(

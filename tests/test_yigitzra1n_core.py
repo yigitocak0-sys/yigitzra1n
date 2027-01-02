@@ -76,13 +76,13 @@ def make_minimal_macho64(sec_offset: int = 4096) -> bytes:
 class TestVersionAndParity(unittest.TestCase):
     def test_version_file_format(self):
         ver = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertRegex(ver, r"^\d+\.\d+\.\d+$")
+        self.assertRegex(ver, r"^\d+\.\d+(?:\.\d+)?$")
 
     def test_readme_matches_version(self):
         import os
         ver = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertRegex(readme, r"# yigitzra1n v\d+\.\d+\.\d+")
+        self.assertRegex(readme, r"# yigitzra1n v\d+\.\d+(?:\.\d+)?")
         if os.environ.get("YIGITZRA1N_RELEASE_CHECK") == "1":
             self.assertIn(f"# yigitzra1n v{ver}", readme)
             self.assertTrue(
@@ -797,11 +797,12 @@ class TestV611Fixes(unittest.TestCase):
         self.assertIn("CV3DSLAMCalibrationDetectRuntimeHardware", c_txt)
         pl = plistlib.loads(p_path.read_bytes())
         bundles = pl["Filter"]["Bundles"]
-        for bid in ("com.apple.coremotion", "com.apple.ARKit", "com.apple.AppleCV3D", "com.apple.compass", "com.apple.measure"):
+        self.assertNotIn("com.apple.coremotion", bundles)
+        for bid in ("com.apple.ARKit", "com.apple.AppleCV3D", "com.apple.compass", "com.apple.measure"):
             self.assertIn(bid, bundles)
         ota_src = (ROOT / "scripts/build_ota_release.py").read_text(encoding="utf-8")
         self.assertIn('"id": "a10_motion_ar_fix"', ota_src)
-        self.assertIn('"version": "1.0.2"', ota_src)
+        self.assertIn('"version": "1.1.0"', ota_src)
         helper_src = (ROOT / "src/yigitzra1n_app/yigitzra1n_helper.m").read_text(encoding="utf-8")
         self.assertIn("needsPhotoTNR", helper_src)
         self.assertIn("StereoFusionSupported", helper_src)
@@ -1310,9 +1311,14 @@ class TestV622Fixes(unittest.TestCase):
         sh_src = (ROOT / "yigitzra1n.sh").read_text(encoding="utf-8")
         self.assertIn('"$CMD" == "prepare" || "$CMD" == "upgrade" || "$CMD" == "boot"', sh_src)
         self.assertIn('id="whats-new-dialog"', html)
-        self.assertIn("ygr_whats_new_seen_v7.0.2", js)
+        self.assertIn("ygr_whats_new_seen_v7.5", js)
         self.assertIn('id="ios26-beta-close"', html)
-        self.assertIn("Experimental iOS 26 support for iPhone 7 series", html)
+        self.assertIn("iPhone 7 / 7 Plus call microphone", html)
+        wn_swift = (ROOT / "src" / "yigitzra1n_app" / "WhatsNewView.swift").read_text(encoding="utf-8")
+        self.assertIn('static let targetVersion = "7.5"', wn_swift)
+        self.assertIn("static let lockDurationSeconds = 5", wn_swift)
+        self.assertIn(".interactiveDismissDisabled(true)", wn_swift)
+        self.assertIn("DevicePlatform.isA10Hardware", wn_swift)
         self.assertNotIn("activeTarget(", js)
         self.assertIn("No command will run automatically.", js)
         self.assertIn('id="dfu-start-btn">Start Guided DFU</button>', html)
@@ -2152,8 +2158,20 @@ class TestIos18To26UpgradeAndSmartAuto(unittest.TestCase):
                 "donor_kc_sha256": rqc26._sha256_file(f_donor),
                 "relinker_sha256": rqc26._relinker_fingerprint(),
                 "out_im4p_sha256": rqc26._sha256_file(f_out),
+                "wx_clean": True,
+                "vtable_upgrade": True,
             }), encoding="utf-8")
             self.assertTrue(rqc26.verify_qc_stamp_manifest(f_st, f_intel, f_donor, f_out))
+            f_st.write_text(json.dumps({
+                "format": "qc_relink_v3_manifest",
+                "intel_kc_sha256": rqc26._sha256_file(f_intel),
+                "donor_kc_sha256": rqc26._sha256_file(f_donor),
+                "relinker_sha256": rqc26._relinker_fingerprint(),
+                "out_im4p_sha256": rqc26._sha256_file(f_out),
+                "wx_clean": False,
+                "vtable_upgrade": True,
+            }), encoding="utf-8")
+            self.assertFalse(rqc26.verify_qc_stamp_manifest(f_st, f_intel, f_donor, f_out))
             f_intel.write_bytes(b"intel_v2")
             self.assertFalse(rqc26.verify_qc_stamp_manifest(f_st, f_intel, f_donor, f_out))
 
@@ -2181,6 +2199,28 @@ class TestSyntaxChecks(unittest.TestCase):
                 continue
             r = subprocess.run(["bash", "-n", str(p)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, f"bash -n failed on {p}: {r.stderr}")
+
+
+    def test_a10_volte_call_mic_ota_and_patch_wiring(self):
+        helper = (ROOT / "src/yigitzra1n_app/yigitzra1n_helper.m").read_text(encoding="utf-8")
+        self.assertIn("generate_a10_d79_tunings", helper)
+        self.assertIn("restart_commcenter", helper)
+        ota = (ROOT / "scripts/build_ota_release.py").read_text(encoding="utf-8")
+        self.assertIn('"generate_a10_d79_tunings"', ota)
+        self.assertIn('"id": "a10_cellular_fix"', ota)
+        self.assertIn('"id": "a10_volte_carrier_fix"', ota)
+        pipe = (ROOT / "targets/d111_ios18/tools/a10_pipeline.py").read_text(encoding="utf-8")
+        self.assertIn("def cmd_patch(", pipe)
+        self.assertNotIn("get_board_meta(", pipe)
+        self.assertIn("bm = board_meta(board)", pipe)
+        self.assertIn("_tar_root_owner", pipe)
+        self.assertIn("/usr/local/share/yigitzra1n/patches.json", pipe)
+        self.assertIn('"patch"', pipe)
+        sh = (ROOT / "yigitzra1n.sh").read_text(encoding="utf-8")
+        self.assertIn("doctor|prepare|install|upgrade|boot|update-os|patch)", sh)
+        self.assertIn('TELEMETRY_STEP="A10_PATCH"', sh)
+        js = (ROOT / "gui/ui/app.js").read_text(encoding="utf-8")
+        self.assertIn("rowPatch.hidden = ios26", js)
 
 
 if __name__ == "__main__":

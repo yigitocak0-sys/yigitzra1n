@@ -38,7 +38,12 @@
     "com.apple.iosdiagnosticsd": "/System/Library/PrivateFrameworks/iOSDiagnostics.framework/iosdiagnosticsd",
     "com.apple.symptomsd-diag": "/usr/libexec/symptomsd-diag",
     "com.apple.tailspind": "/usr/libexec/tailspind",
-    "com.apple.tipsd": "/usr/libexec/tipsd"
+    "com.apple.tipsd": "/usr/libexec/tipsd",
+    "com.apple.naturallanguaged": "/usr/libexec/naturallanguaged",
+    "com.apple.webinspectord": "/System/Cryptexes/App/usr/libexec/webinspectord",
+    "com.apple.privatecloudcomputed": "/System/Library/PrivateFrameworks/PrivateCloudCompute.framework/privatecloudcomputed.app/privatecloudcomputed",
+    "com.apple.CloudTelemetryService": "/System/Library/PrivateFrameworks/CloudTelemetry.framework/XPCServices/CloudTelemetryService.xpc/CloudTelemetryService",
+    "com.apple.IntelligencePlatformComputeService": "/System/Library/PrivateFrameworks/IntelligencePlatformCompute.framework/XPCServices/IntelligencePlatformComputeService.xpc/IntelligencePlatformComputeService"
   },
   "ultra": {
     "com.apple.analyticsd": "/System/Library/PrivateFrameworks/CoreAnalytics.framework/Support/analyticsd",
@@ -66,7 +71,9 @@
     "com.apple.parsecd": "/System/Library/PrivateFrameworks/CoreParsec.framework/parsecd",
     "com.apple.suggestd": "/System/Library/PrivateFrameworks/CoreSuggestions.framework/suggestd",
     "com.apple.fitnesscoachingd": "/System/Library/PrivateFrameworks/FitnessCoachingServices.framework/fitnesscoachingd",
-    "com.apple.homeenergyd": "/System/Library/PrivateFrameworks/HomeEnergyDaemon.framework/Support/homeenergyd"
+    "com.apple.homeenergyd": "/System/Library/PrivateFrameworks/HomeEnergyDaemon.framework/Support/homeenergyd",
+    "com.apple.fitcored": "/System/Library/PrivateFrameworks/SeymourServices.framework/fitcored",
+    "com.apple.UsageTrackingAgent": "/System/Library/PrivateFrameworks/UsageTracking.framework/UsageTrackingAgent"
   },
   "limits_mb": {
     "Daemon": {

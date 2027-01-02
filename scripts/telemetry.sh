@@ -780,7 +780,15 @@ try:
 except Exception:
     sys.exit(10)
 
-dev_items = [it for it in (data.get("items") or []) if it.get("sender") == "dev" and (it.get("text") or "").strip()]
+if data.get("messaging_disabled"):
+    sys.exit(10)
+
+dev_items = [
+    it for it in (data.get("items") or [])
+    if it.get("sender") == "dev"
+    and (it.get("text") or "").strip()
+    and str(it.get("uid") or "") != "d-messaging-closed"
+]
 if not dev_items:
     for m in (data.get("messages") or []):
         rep = (m.get("reply") or "").strip()

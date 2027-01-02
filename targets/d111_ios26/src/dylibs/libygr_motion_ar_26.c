@@ -1,3 +1,4 @@
+#include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
 #include <objc/message.h>
@@ -64,7 +65,10 @@ typedef union {
     uint8_t raw[128];
 } ygr_motion_tls_buf_t;
 
-static _Thread_local ygr_motion_tls_buf_t t_motion_aop_buf;
+#define YGR_TLS_RING_SLOTS 16u
+
+static _Thread_local ygr_motion_tls_buf_t t_motion_aop_ring[YGR_TLS_RING_SLOTS];
+static _Thread_local uint32_t t_motion_aop_idx = 0;
 
 static ygr_mshook_fn g_ms_hook = NULL;
 static ygr_cv3d_hw_fn g_orig_cv3d_hw = NULL;
@@ -78,7 +82,8 @@ static bool ygr_aop_expand_report(const uint8_t *src, long src_len,
 
     if (src_len == (long)sizeof(ygr_aop15_pkt2_t) && src[0] == 2u) {
         const ygr_aop15_pkt2_t *in = (const ygr_aop15_pkt2_t *)src;
-        ygr_aop26_pkt2_t *out = &t_motion_aop_buf.pkt2;
+        ygr_motion_tls_buf_t *slot = &t_motion_aop_ring[t_motion_aop_idx++ & (YGR_TLS_RING_SLOTS - 1u)];
+        ygr_aop26_pkt2_t *out = &slot->pkt2;
         memcpy(out->body, in->body, sizeof(in->body));
         memset(out->pad, 0, sizeof(out->pad));
         *dst_out = (uint8_t *)out;
@@ -88,7 +93,8 @@ static bool ygr_aop_expand_report(const uint8_t *src, long src_len,
 
     if (src_len == (long)sizeof(ygr_aop15_pkt24_t) && src[0] == 24u) {
         const ygr_aop15_pkt24_t *in = (const ygr_aop15_pkt24_t *)src;
-        ygr_aop26_pkt24_t *out = &t_motion_aop_buf.pkt24;
+        ygr_motion_tls_buf_t *slot = &t_motion_aop_ring[t_motion_aop_idx++ & (YGR_TLS_RING_SLOTS - 1u)];
+        ygr_aop26_pkt24_t *out = &slot->pkt24;
         memcpy(out->head, in->head, sizeof(in->head));
         memset(out->pad, 0, sizeof(out->pad));
         memcpy(out->tail, in->tail, sizeof(in->tail));
@@ -153,12 +159,13 @@ typedef struct {
     id bridge_obj;
     id location_mgr;
     id accel_mgr;
-    id synth_motion;
     ygr_vec3_t gravity;
     double last_accel_ts;
     double magnetic_heading;
     bool has_heading;
+    bool start_scheduled;
     bool started;
+    bool accel_init_scheduled;
 } ygr_compass_bridge_t;
 
 static ygr_compass_bridge_t g_bridge = {
@@ -166,12 +173,13 @@ static ygr_compass_bridge_t g_bridge = {
     .bridge_obj = NULL,
     .location_mgr = NULL,
     .accel_mgr = NULL,
-    .synth_motion = NULL,
     .gravity = { 0.0, 0.0, -1.0 },
     .last_accel_ts = -1.0,
     .magnetic_heading = -1.0,
     .has_heading = false,
+    .start_scheduled = false,
     .started = false,
+    .accel_init_scheduled = false,
 };
 
 static IMP g_orig_cm_start_ref = NULL;
@@ -226,34 +234,37 @@ static BOOL bridge_suppress_calibration(id self, SEL _cmd, id manager) {
 }
 
 static Class ensure_bridge_class(void) {
-    Class cls = objc_getClass("YGRCompassSensorBridge");
-    if (cls) return cls;
-
-    Class ns_obj = objc_getClass("NSObject");
-    if (!ns_obj) return NULL;
-
-    cls = objc_allocateClassPair(ns_obj, "YGRCompassSensorBridge", 0);
-    if (!cls) return NULL;
-
-    class_addMethod(cls, sel_registerName("locationManager:didUpdateHeading:"),
-                    (IMP)bridge_on_heading, "v@:@@");
-    class_addMethod(cls, sel_registerName("locationManagerShouldDisplayHeadingCalibration:"),
-                    (IMP)bridge_suppress_calibration, "B@:@");
-    objc_registerClassPair(cls);
-    return cls;
+    static dispatch_once_t once_tok;
+    static Class s_cls = NULL;
+    dispatch_once(&once_tok, ^{
+        Class cls = objc_getClass("YGRCompassSensorBridge");
+        if (!cls) {
+            Class ns_obj = objc_getClass("NSObject");
+            if (ns_obj) {
+                cls = objc_allocateClassPair(ns_obj, "YGRCompassSensorBridge", 0);
+                if (cls) {
+                    class_addMethod(cls, sel_registerName("locationManager:didUpdateHeading:"),
+                                    (IMP)bridge_on_heading, "v@:@@");
+                    class_addMethod(cls, sel_registerName("locationManagerShouldDisplayHeadingCalibration:"),
+                                    (IMP)bridge_suppress_calibration, "B@:@");
+                    objc_registerClassPair(cls);
+                }
+            }
+        }
+        s_cls = cls;
+    });
+    return s_cls;
 }
 
-static void bridge_start_streams(void) {
-    os_unfair_lock_lock(&g_bridge.lock);
-    if (g_bridge.started) {
-        os_unfair_lock_unlock(&g_bridge.lock);
-        return;
-    }
-
+static void bridge_start_streams_on_main(void *unused) {
+    (void)unused;
+    /* All dlopen / ObjC runtime / CLLocationManager calls run on main RunLoop with NO lock held. */
     (void)dlopen("/System/Library/Frameworks/CoreLocation.framework/CoreLocation", RTLD_LAZY);
     Class cl_cls = objc_getClass("CLLocationManager");
     Class bridge_cls = ensure_bridge_class();
     if (!cl_cls || !bridge_cls) {
+        os_unfair_lock_lock(&g_bridge.lock);
+        g_bridge.start_scheduled = false;
         os_unfair_lock_unlock(&g_bridge.lock);
         return;
     }
@@ -263,34 +274,45 @@ static void bridge_start_streams(void) {
     id mgr_alloc = ((id (*)(id, SEL))objc_msgSend)((id)cl_cls, sel_registerName("alloc"));
     id mgr_obj = ((id (*)(id, SEL))objc_msgSend)(mgr_alloc, sel_registerName("init"));
     if (!del_obj || !mgr_obj) {
+        os_unfair_lock_lock(&g_bridge.lock);
+        g_bridge.start_scheduled = false;
         os_unfair_lock_unlock(&g_bridge.lock);
         return;
     }
 
+    ((void (*)(id, SEL, id))objc_msgSend)(mgr_obj, sel_registerName("setDelegate:"), del_obj);
+    ((void (*)(id, SEL, double))objc_msgSend)(mgr_obj, sel_registerName("setHeadingFilter:"), 0.5);
+    ((void (*)(id, SEL))objc_msgSend)(mgr_obj, sel_registerName("startUpdatingHeading"));
+
+    os_unfair_lock_lock(&g_bridge.lock);
     g_bridge.bridge_obj = del_obj;
     g_bridge.location_mgr = mgr_obj;
     g_bridge.started = true;
     os_unfair_lock_unlock(&g_bridge.lock);
-
-    ((void (*)(id, SEL, id))objc_msgSend)(mgr_obj, sel_registerName("setDelegate:"), del_obj);
-    ((void (*)(id, SEL, double))objc_msgSend)(mgr_obj, sel_registerName("setHeadingFilter:"), 0.5);
-    ((void (*)(id, SEL))objc_msgSend)(mgr_obj, sel_registerName("startUpdatingHeading"));
 }
 
-static bool bridge_ensure_motion_objects(void) {
-    if (g_bridge.synth_motion) return true;
-
-    Class test_dm_cls = objc_getClass("CompassTestDeviceMotion");
-    Class cm_mgr_cls = objc_getClass("CMMotionManager");
-    if (!test_dm_cls || !cm_mgr_cls) return false;
-    if (!class_getInstanceMethod(test_dm_cls, sel_registerName("setHeading:")) ||
-        !class_getInstanceMethod(test_dm_cls, sel_registerName("setGravity:"))) {
-        return false;
+static void bridge_start_streams(void) {
+    os_unfair_lock_lock(&g_bridge.lock);
+    if (g_bridge.started || g_bridge.start_scheduled) {
+        os_unfair_lock_unlock(&g_bridge.lock);
+        return;
     }
+    g_bridge.start_scheduled = true;
+    os_unfair_lock_unlock(&g_bridge.lock);
 
-    id dm_alloc = ((id (*)(id, SEL))objc_msgSend)((id)test_dm_cls, sel_registerName("alloc"));
-    id dm_obj = ((id (*)(id, SEL))objc_msgSend)(dm_alloc, sel_registerName("init"));
-    if (!dm_obj) return false;
+    /* Always create & start CLLocationManager on the main queue so its RunLoop delivers heading callbacks. */
+    dispatch_async_f(dispatch_get_main_queue(), NULL, bridge_start_streams_on_main);
+}
+
+static void bridge_init_accel_on_main(void *unused) {
+    (void)unused;
+    Class cm_mgr_cls = objc_getClass("CMMotionManager");
+    if (!cm_mgr_cls) {
+        os_unfair_lock_lock(&g_bridge.lock);
+        g_bridge.accel_init_scheduled = false;
+        os_unfair_lock_unlock(&g_bridge.lock);
+        return;
+    }
 
     id acc_alloc = ((id (*)(id, SEL))objc_msgSend)((id)cm_mgr_cls, sel_registerName("alloc"));
     id acc_obj = ((id (*)(id, SEL))objc_msgSend)(acc_alloc, sel_registerName("init"));
@@ -301,44 +323,60 @@ static bool bridge_ensure_motion_objects(void) {
         ((void (*)(id, SEL))objc_msgSend)(acc_obj, sel_registerName("startAccelerometerUpdates"));
     }
 
-    g_bridge.synth_motion = dm_obj;
+    os_unfair_lock_lock(&g_bridge.lock);
     g_bridge.accel_mgr = acc_obj;
-    g_bridge.gravity.x = 0.0;
-    g_bridge.gravity.y = 0.0;
-    g_bridge.gravity.z = -1.0;
-    g_bridge.last_accel_ts = -1.0;
-    return true;
+    if (!acc_obj) {
+        g_bridge.accel_init_scheduled = false;
+    }
+    os_unfair_lock_unlock(&g_bridge.lock);
 }
 
 static id bridge_synthesize_motion(void) {
     os_unfair_lock_lock(&g_bridge.lock);
-    if (!g_bridge.has_heading) {
-        os_unfair_lock_unlock(&g_bridge.lock);
-        return NULL;
-    }
+    bool has_heading = g_bridge.has_heading;
     double heading = g_bridge.magnetic_heading;
-    if (!bridge_ensure_motion_objects()) {
-        os_unfair_lock_unlock(&g_bridge.lock);
-        return NULL;
+    id acc_mgr = g_bridge.accel_mgr;
+    bool need_accel = (!acc_mgr && !g_bridge.accel_init_scheduled);
+    if (need_accel) {
+        g_bridge.accel_init_scheduled = true;
+    }
+    ygr_vec3_t gravity = g_bridge.gravity;
+    os_unfair_lock_unlock(&g_bridge.lock);
+
+    if (!has_heading) return NULL;
+    if (need_accel) {
+        dispatch_async_f(dispatch_get_main_queue(), NULL, bridge_init_accel_on_main);
     }
 
-    id acc_mgr = g_bridge.accel_mgr;
-    id synth = g_bridge.synth_motion;
+    /* Read accelerometer outside g_bridge.lock to prevent lock-order inversion with CoreMotion. */
     if (acc_mgr) {
         id sample = ((id (*)(id, SEL))objc_msgSend)(acc_mgr, sel_registerName("accelerometerData"));
         if (sample) {
             ygr_vec3_t accel = ((ygr_vec3_t (*)(id, SEL))objc_msgSend)(sample,
                                                                        sel_registerName("acceleration"));
             double ts = ((double (*)(id, SEL))objc_msgSend)(sample, sel_registerName("timestamp"));
+            os_unfair_lock_lock(&g_bridge.lock);
             ygr_update_gravity_lpf(accel, ts);
+            gravity = g_bridge.gravity;
+            os_unfair_lock_unlock(&g_bridge.lock);
         }
     }
-    ygr_vec3_t gravity = g_bridge.gravity;
-    os_unfair_lock_unlock(&g_bridge.lock);
+
+    Class test_dm_cls = objc_getClass("CompassTestDeviceMotion");
+    if (!test_dm_cls) return NULL;
+    if (!class_getInstanceMethod(test_dm_cls, sel_registerName("setHeading:")) ||
+        !class_getInstanceMethod(test_dm_cls, sel_registerName("setGravity:"))) {
+        return NULL;
+    }
+
+    /* Allocate a fresh autoreleased snapshot per call to eliminate concurrent mutation races. */
+    id dm_alloc = ((id (*)(id, SEL))objc_msgSend)((id)test_dm_cls, sel_registerName("alloc"));
+    id synth = ((id (*)(id, SEL))objc_msgSend)(dm_alloc, sel_registerName("init"));
+    if (!synth) return NULL;
 
     ((void (*)(id, SEL, double))objc_msgSend)(synth, sel_registerName("setHeading:"), heading);
     ((void (*)(id, SEL, ygr_vec3_t))objc_msgSend)(synth, sel_registerName("setGravity:"), gravity);
-    return synth;
+    return ((id (*)(id, SEL))objc_msgSend)(synth, sel_registerName("autorelease"));
 }
 
 static inline unsigned long normalize_reference_frame(unsigned long frame) {
@@ -446,15 +484,12 @@ static void ygr_motion_ar_init(void) {
     size_t sz = sizeof(hw_model);
     if (sysctlbyname("hw.model", hw_model, &sz, NULL, 0) != 0) return;
 
-    if (strcmp(hw_model, "D101AP") == 0) {
+    if (strcmp(hw_model, "D101AP") == 0 || strcmp(hw_model, "D10AP") == 0) {
         g_is_a10 = true;
         g_target_cv3d_hw = 6;
-    } else if (strcmp(hw_model, "D111AP") == 0) {
+    } else if (strcmp(hw_model, "D111AP") == 0 || strcmp(hw_model, "D11AP") == 0) {
         g_is_a10 = true;
         g_target_cv3d_hw = 7;
-    } else if (strcmp(hw_model, "D10AP") == 0 || strcmp(hw_model, "D11AP") == 0) {
-        g_is_a10 = true;
-        g_target_cv3d_hw = -1;
     } else {
         return;
     }

@@ -271,7 +271,7 @@ final class HelperBridge {
     }
 
     func userspaceReboot() -> HelperResult {
-        if DevicePlatform.isA10Ios18 {
+        if DevicePlatform.isA10Hardware {
             return HelperResult(
                 ok: false,
                 error: "Userspace reboot is disabled on iPhone 7/7 Plus because BCM4355 Wi-Fi cannot restart without a kernel reset. Run Tethered Boot from your computer instead."

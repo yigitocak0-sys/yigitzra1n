@@ -368,6 +368,7 @@ def options(stage):
         parser.add_argument('--raw-dir', type=Path, default=RAW)
         parser.add_argument('--bindings', type=Path, default=None)
         parser.add_argument('--out', type=Path, default=None)
+        parser.add_argument('--qc', action='store_true', help='Verify Qualcomm relinked kernelcache invariants')
         args = parser.parse_args()
         if args.image is None:
             args.image = args.out if args.out is not None else (OUTPUT if OUTPUT.exists() else DRAFT)

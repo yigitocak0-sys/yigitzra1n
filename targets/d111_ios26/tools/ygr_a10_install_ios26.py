@@ -49,22 +49,35 @@ export PATH="/cores/binpack/usr/bin:/cores/binpack/bin:/usr/bin:/bin:/sbin:/usr/
 /sbin/mount -uw / 2>/dev/null || true
 rm -f /private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt*.plist 2>/dev/null || true
 rm -rf /private/var/containers/Shared/SystemGroup/systemgroup.com.apple.lsd.iconscache/Library/Caches/com.apple.IconsCache 2>/dev/null || true
-rm -f /private/var/mobile/Library/Caches/com.apple.LaunchServices-*.csstore 2>/dev/null || true
 rm -f /private/var/db/lsd/com.apple.lsdidentifiers.plist 2>/dev/null || true
 rm -rf /private/var/staged_system_apps 2>/dev/null || true
-rm -rf /private/var/mobile/Library/Caches/com.apple.UIStatusBar 2>/dev/null || true
-rm -rf /private/var/mobile/Library/Caches/com.apple.IconsCache 2>/dev/null || true
-rm -f /private/var/mobile/Library/Caches/com.apple.SpringBoard.iconStateCache* 2>/dev/null || true
 if [ -d /usr/local/procursus ]; then
+  if [ -d /var/jb ] && [ ! -L /var/jb ]; then
+    rmdir /var/jb 2>/dev/null || true
+  fi
   if [ -L /var/jb ] || [ ! -e /var/jb ]; then
     ln -sfn /usr/local/procursus /var/jb 2>/dev/null || true
   fi
 fi
 mkdir -p /usr/local/share/yigitzra1n 2>/dev/null || true
 echo "upgraded_from=18.7.12" > /usr/local/share/yigitzra1n/upgraded_from_ios18.stamp 2>/dev/null || true
-rm -f /private/etc/rc.d/00_ygr_upgrade_18_to_26.sh 2>/dev/null || true
+# Class C mobile caches may be locked during BFU on passcode-enabled devices.
+# Only remove this one-shot hook once /private/var/mobile/Library/Caches is readable.
+if [ -d /private/var/mobile/Library/Caches ] && ls /private/var/mobile/Library/Caches >/dev/null 2>&1; then
+  rm -f /private/var/mobile/Library/Caches/com.apple.LaunchServices-*.csstore 2>/dev/null || true
+  rm -rf /private/var/mobile/Library/Caches/com.apple.UIStatusBar 2>/dev/null || true
+  rm -rf /private/var/mobile/Library/Caches/com.apple.IconsCache 2>/dev/null || true
+  rm -f /private/var/mobile/Library/Caches/com.apple.SpringBoard.iconStateCache* 2>/dev/null || true
+  rm -f /private/etc/rc.d/00_ygr_upgrade_18_to_26.sh 2>/dev/null || true
+fi
 exit 0
 """
+
+
+def _dev_path(dev: str) -> str:
+    if not dev:
+        return ""
+    return dev if dev.startswith("/dev/") else f"/dev/{dev}"
 
 
 def _extract_overlay_direct_apps(overlay_tar: str) -> list[str]:
@@ -232,9 +245,18 @@ def install_a10_ios26(
                 "Use 'Upgrade to iOS 26.7.5 (Keep Data)' instead, or restore clean stock iOS 15.8.8 for a fresh Install."
             )
         if existing_yg:
-            raise RuntimeError(
-                f"Existing {VOLUME_NAME} volume(s) detected ({existing_yg}). Restore clean stock iOS 15.8.8 before retrying."
-            )
+            user_vols_check = vols.get("User", [])
+            if len(existing_yg) == 1 and not user_vols_check:
+                print(
+                    f"  [!] Incomplete {VOLUME_NAME} (/dev/{existing_yg[0]}) from an interrupted fresh install detected "
+                    "(no User split volume yet); removing cleanly via OP_APFS_DELETE...",
+                    flush=True,
+                )
+                _apfs_delete_volume(cli, existing_yg[0], VOLUME_NAME)
+            else:
+                raise RuntimeError(
+                    f"Existing {VOLUME_NAME} volume(s) detected ({existing_yg}). Restore clean stock iOS 15.8.8 before retrying."
+                )
 
         vol_re = re.compile(rf"^{re.escape(dev_prefix)}(\d+)$")
         before = sorted(d for d in cli.listdir("/dev") if vol_re.match(d))
@@ -395,6 +417,13 @@ def install_a10_ios26(
             cli.rename(f"{kc_base}/kernelcache", f"{kc_base}/kernelcache.ios15.bak")
         finally:
             cli.exec(["/sbin/umount", "/mnt6"], check=True)
+
+        # Remove the in-progress marker ONLY after NVRAM rootdev & Preboot kernelcache commit succeed.
+        cli.exec(["/sbin/mount_apfs", _dev_path(new_vol), "/mnt8"])
+        try:
+            cli.rm(UPGRADE_IN_PROGRESS_MARKER, check=False)
+        finally:
+            cli.exec(["/sbin/umount", "/mnt8"], check=True)
         s1_mark = os.path.join(boot_dir, ".stage1_done")
         if os.path.exists(s1_mark):
             os.remove(s1_mark)
@@ -526,26 +555,37 @@ def upgrade_a10_18_to_26(
                 "Use fresh Install from stock iOS 15.8.8 instead."
             )
 
+        preboot_dev = _dev_path(preboot_vols[0])
+        hw_dev = _dev_path(hw_vols[0])
+        data_dev = _dev_path(data_vols[0])
+        xart_dev = _dev_path(xart_vols[0]) if len(xart_vols) == 1 else ""
+
         delete_slice = ""
         delete_label = ""
         if len(yg18_vols) == 1 and not yg26_vols:
             delete_slice = yg18_vols[0]
             delete_label = IOS18_VOLUME_NAME
         elif not yg18_vols and len(yg26_vols) == 1:
-            # Allow resuming ONLY if an earlier upgrade crashed mid-way (marker present or no /Applications).
+            # Allow resuming ONLY on positive proof that an earlier upgrade crashed mid-way
+            # (marker present, missing /Applications, or NVRAM explicitly points elsewhere).
+            # Fail-closed when NVRAM cannot be read so a completed YGRoot26 is never wiped.
             cand26 = yg26_vols[0]
             resumable = False
-            rc_m26, _ = cli.exec(["/sbin/mount_apfs", "-o", "ro", f"/dev/{cand26}", "/mnt8"], check=False, timeout=30.0)
-            if rc_m26 == 0:
-                try:
-                    top_entries = set(cli.listdir("/mnt8", check=False) or [])
-                    app_entries = [e for e in (cli.listdir("/mnt8/Applications", check=False) or []) if e.endswith(".app")]
-                    if ".ygr_upgrade_in_progress" in top_entries or not app_entries:
-                        resumable = True
-                finally:
-                    cli.exec(["/sbin/umount", "/mnt8"], check=False)
-            else:
-                resumable = True
+            rc_nv, out_nv = cli.exec(["/usr/sbin/nvram", "p1-fakefs-rootdev"], check=False, timeout=15.0)
+            nv_val = (out_nv or "").strip()
+            if rc_nv == 0 and nv_val:
+                if not re.search(rf"(?<![A-Za-z0-9]){re.escape(cand26)}(?![A-Za-z0-9])", nv_val):
+                    resumable = True
+            if not resumable:
+                rc_m26, _ = cli.exec(["/sbin/mount_apfs", "-o", "ro", _dev_path(cand26), "/mnt8"], check=False, timeout=30.0)
+                if rc_m26 == 0:
+                    try:
+                        top_entries = set(cli.listdir("/mnt8", check=False) or [])
+                        app_entries = [e for e in (cli.listdir("/mnt8/Applications", check=False) or []) if e.endswith(".app")]
+                        if ".ygr_upgrade_in_progress" in top_entries or not app_entries:
+                            resumable = True
+                    finally:
+                        cli.exec(["/sbin/umount", "/mnt8"], check=False)
             if not resumable:
                 raise RuntimeError(
                     f"Device already has a completed {VOLUME_NAME} (iOS 26.7.5) volume (/dev/{cand26}). "
@@ -559,16 +599,34 @@ def upgrade_a10_18_to_26(
                 f"Both {IOS18_VOLUME_NAME} ({yg18_vols}) and {VOLUME_NAME} ({yg26_vols}) exist; refusing to guess."
             )
         else:
-            raise RuntimeError(
-                f"No {IOS18_VOLUME_NAME} volume found on this device. "
-                "Keep-Data upgrade requires an existing yigitzra1n iOS 18 installation. "
-                "Use fresh Install from stock iOS 15.8.8 instead."
+            # Handle interrupted upgrade where YGRoot18 was already deleted before newfs_apfs created YGRoot26.
+            # User + Data volumes exist; verify Preboot has kernelcache.ios15.bak proving an existing yigitzra1n install.
+            has_ios15_bak = False
+            rc_pchk, _ = cli.exec(["/sbin/mount_apfs", "-o", "ro", preboot_dev, "/mnt6"], check=False, timeout=30.0)
+            if rc_pchk == 0:
+                try:
+                    pb_act = (cli.readfile("/mnt6/active") or "").strip()
+                    if pb_act and "/" not in pb_act:
+                        kc_list = set(cli.listdir(f"/mnt6/{pb_act}/System/Library/Caches/com.apple.kernelcaches", check=False) or [])
+                        if "kernelcache.ios15.bak" in kc_list:
+                            has_ios15_bak = True
+                except Exception:
+                    pass
+                finally:
+                    cli.exec(["/sbin/umount", "/mnt6"], check=False)
+            if not has_ios15_bak:
+                raise RuntimeError(
+                    f"No {IOS18_VOLUME_NAME} volume found on this device. "
+                    "Keep-Data upgrade requires an existing yigitzra1n iOS 18 installation. "
+                    "Use fresh Install from stock iOS 15.8.8 instead."
+                )
+            print(
+                f"  [!] Resuming interrupted upgrade: {IOS18_VOLUME_NAME} was already deleted "
+                "(Data + User + kernelcache.ios15.bak intact); creating fresh YGRoot26...",
+                flush=True,
             )
-
-        preboot_dev = f"/dev/{preboot_vols[0]}"
-        hw_dev = f"/dev/{hw_vols[0]}"
-        data_dev = f"/dev/{data_vols[0]}"
-        xart_dev = f"/dev/{xart_vols[0]}" if len(xart_vols) == 1 else ""
+            delete_slice = ""
+            delete_label = "(already deleted)"
 
         bb_label = "Qualcomm Mav16" if is_qc else "Intel ICE16"
         src_sub = "Mav16" if is_qc else "ICE16"
@@ -653,8 +711,20 @@ def upgrade_a10_18_to_26(
         finally:
             cli.exec(["/sbin/umount", "/mnt5"], check=False)
 
-        print(f"[3/7] Replacing {delete_label} (/dev/{delete_slice}) with fresh {VOLUME_NAME} (Data & User untouched)...", flush=True)
-        _apfs_delete_volume(cli, delete_slice, delete_label)
+        if delete_slice:
+            print(f"[3/7] Replacing {delete_label} (/dev/{delete_slice}) with fresh {VOLUME_NAME} (Data & User untouched)...", flush=True)
+            _apfs_delete_volume(cli, delete_slice, delete_label)
+        else:
+            print(f"[3/7] Creating fresh {VOLUME_NAME} (Data & User untouched; previous root already removed)...", flush=True)
+
+        # Free ~4.5 GB of stale iOS 18 Preboot cryptexes BEFORE streaming root.dmg / apfs_invert
+        # to prevent ENOSPC on 32 GB devices during APFS inversion.
+        cli.exec(["/sbin/mount_apfs", preboot_dev, "/mnt6"])
+        try:
+            cli.rm("/mnt6/cryptex1/current", check=False)
+            print("  [+] Cleared stale iOS 18 Preboot cryptex1/current before apfs_invert", flush=True)
+        finally:
+            cli.exec(["/sbin/umount", "/mnt6"], check=False)
 
         vol_re = re.compile(rf"^{re.escape(dev_prefix)}(\d+)$")
         before = sorted(d for d in cli.listdir("/dev") if vol_re.match(d))
@@ -761,7 +831,7 @@ def upgrade_a10_18_to_26(
                 cli.mkdir("/mnt8/yigitzra1n")
                 _install_rc_script(cli, "private/etc/rc.d/00_ygr_upgrade_18_to_26.sh", UPGRADE_18_TO_26_RC_SH)
                 print("  [+] Staged first-boot cache migration hook (/private/etc/rc.d/00_ygr_upgrade_18_to_26.sh)", flush=True)
-                cli.rm(UPGRADE_IN_PROGRESS_MARKER, check=False)
+                _write_remote_marker(cli, UPGRADE_IN_PROGRESS_MARKER, f"ecid={resolved_ecid}\nboard={board}\nstage=pre_commit\n")
             finally:
                 cli.exec(["/sbin/umount", "/mnt8"], check=False)
         finally:
@@ -807,6 +877,13 @@ def upgrade_a10_18_to_26(
         finally:
             cli.exec(["/sbin/umount", "/mnt6"], check=True)
 
+        # Remove the in-progress marker ONLY after NVRAM rootdev & Preboot kernelcache commit succeed.
+        cli.exec(["/sbin/mount_apfs", _dev_path(new_vol), "/mnt8"])
+        try:
+            cli.rm(UPGRADE_IN_PROGRESS_MARKER, check=False)
+        finally:
+            cli.exec(["/sbin/umount", "/mnt8"], check=True)
+
         s1_mark = os.path.join(boot_dir, ".stage1_done")
         if os.path.exists(s1_mark):
             os.remove(s1_mark)
@@ -843,9 +920,9 @@ def upgrade_a10_18_to_26(
 def _dump_user_crash_summary(cli, vols) -> None:
     import collections, json
     user_list = vols.get("User") or []
-    user_dev = user_list[0] if isinstance(user_list, list) and user_list else user_list
+    user_dev = _dev_path(user_list[0] if isinstance(user_list, list) and user_list else user_list)
     xart_list = vols.get("xART") or []
-    xart_dev = xart_list[0] if isinstance(xart_list, list) and xart_list else xart_list
+    xart_dev = _dev_path(xart_list[0] if isinstance(xart_list, list) and xart_list else xart_list)
     if not user_dev:
         return
     if xart_dev:
@@ -908,7 +985,7 @@ def update_os_only_ios26(build_dir: str, iproxy: str = "iproxy") -> None:
         _, _, vols = base_inst.discover_apfs_volumes(cli)
         _dump_user_crash_summary(cli, vols)
         preboot_list = vols.get("Preboot") or []
-        preboot_dev = preboot_list[0] if isinstance(preboot_list, list) and preboot_list else preboot_list
+        preboot_dev = _dev_path(preboot_list[0] if isinstance(preboot_list, list) and preboot_list else preboot_list)
         if not preboot_dev:
             raise RuntimeError(f"Preboot volume not found: {vols}")
         print(f"[2/3] Updating /mnt6/cryptex1/current/os.dmg ({os.path.getsize(os_dmg) / (1024*1024):.1f} MB)...", flush=True)
@@ -919,6 +996,7 @@ def update_os_only_ios26(build_dir: str, iproxy: str = "iproxy") -> None:
             cli.put(os_dmg, "/mnt6/cryptex1/current/os.dmg")
         finally:
             cli.exec(["/sbin/umount", "/mnt6"], check=True)
+
         print("[3/3] os.dmg updated! Rebooting for tethered boot...", flush=True)
         cli.reboot()
     finally:
@@ -1015,13 +1093,13 @@ def fix_perms_only_ios26(build_dir: str, board: str = "d111ap", iproxy: str = "i
             print("[1/4] Discovering APFS volumes & reading CrashReporter logs (Gigalocker)...", flush=True)
             _, _, vols = base_inst.discover_apfs_volumes(cli)
             root_list = vols.get(VOLUME_NAME) or []
-            root_dev = root_list[0] if isinstance(root_list, list) and root_list else root_list
+            root_dev = _dev_path(root_list[0] if isinstance(root_list, list) and root_list else root_list)
             if not root_dev:
                 raise RuntimeError(f"{VOLUME_NAME} volume not found: {vols}")
             data_list = vols.get("Data") or []
-            data_dev = data_list[0] if isinstance(data_list, list) and data_list else data_list
+            data_dev = _dev_path(data_list[0] if isinstance(data_list, list) and data_list else data_list)
             xart_list = vols.get("xART") or []
-            xart_dev = xart_list[0] if isinstance(xart_list, list) and xart_list else xart_list
+            xart_dev = _dev_path(xart_list[0] if isinstance(xart_list, list) and xart_list else xart_list)
             if data_dev and xart_dev:
                 cli.exec(["/sbin/mount_apfs", xart_dev, "/mnt7"], check=False, timeout=20.0)
                 cli.exec(["/usr/libexec/seputil", "--gigalocker-init"], check=False, timeout=30.0)
@@ -1072,11 +1150,11 @@ def diag_crashes_ios26(iproxy: str = "iproxy", no_reboot: bool = False) -> None:
         print("[1/2] Discovering APFS volumes & initializing SEP Gigalocker...", flush=True)
         _, _, vols = base_inst.discover_apfs_volumes(cli)
         data_list = vols.get("Data") or []
-        data_dev = data_list[0] if isinstance(data_list, list) and data_list else data_list
+        data_dev = _dev_path(data_list[0] if isinstance(data_list, list) and data_list else data_list)
         user_list = vols.get("User") or []
-        user_dev = user_list[0] if isinstance(user_list, list) and user_list else user_list
+        user_dev = _dev_path(user_list[0] if isinstance(user_list, list) and user_list else user_list)
         xart_list = vols.get("xART") or []
-        xart_dev = xart_list[0] if isinstance(xart_list, list) and xart_list else xart_list
+        xart_dev = _dev_path(xart_list[0] if isinstance(xart_list, list) and xart_list else xart_list)
         if xart_dev:
             cli.exec(["/sbin/mount_apfs", xart_dev, "/mnt7"], check=False, timeout=20.0)
             cli.exec(["/usr/libexec/seputil", "--gigalocker-init"], check=False, timeout=30.0)

@@ -539,8 +539,8 @@ rm -rf "$MNT_R16/System/Cryptexes/OS" "$MNT_R16/System/Cryptexes/App"
 mkdir -p "$MNT_R16/System/Cryptexes/OS" "$MNT_R16/System/Cryptexes/App"
 chown root:wheel "$MNT_R16/System/Cryptexes/OS" "$MNT_R16/System/Cryptexes/App"
 chmod 755 "$MNT_R16/System/Cryptexes/OS" "$MNT_R16/System/Cryptexes/App"
-ditto "$MNT_SYS/" "$MNT_R16/System/Cryptexes/OS/"
-ditto "$MNT_APP/" "$MNT_R16/System/Cryptexes/App/"
+ditto --norsrc --noextattr --noacl --noqtn "$MNT_SYS/" "$MNT_R16/System/Cryptexes/OS/"
+ditto --norsrc --noextattr --noacl --noqtn "$MNT_APP/" "$MNT_R16/System/Cryptexes/App/"
 
 detach_if_mounted "$MNT_SYS"
 detach_if_mounted "$MNT_APP"
@@ -584,7 +584,7 @@ copy_if_exists() {
   local dst="$2"
   if [[ -e "$src" ]]; then
     mkdir -p "$(dirname "$dst")"
-    ditto "$src" "$dst"
+    ditto --norsrc --noextattr --noacl --noqtn "$src" "$dst"
   fi
 }
 
@@ -857,17 +857,51 @@ done
 echo "  [*] Replacing iPad-only (~ipad) .loctable files & Cellular UI assets with iPhone 8 16.7.16 versions..."
 "$VENV_PY" "$ROOT_DIR/scripts/fix_loctables_iphone.py" "$MNT_IP8" "$MNT_R16"
 
-echo "  [*] Upgrading ${MODEL_A}/${MODEL_B} PosterKit jetsam limits (preserving clean iOS 16.7.16 Carrier Bundle signatures)..."
+echo "  [*] Upgrading ${MODEL_A}/${MODEL_B}/J71s/J71t PosterKit & daemon jetsam limits (preserving clean iOS 16.7.16 Carrier Bundle signatures)..."
 "$VENV_PY" - "$MNT_R15" "$MNT_IP8" "$MNT_R16" "$MODEL_A" "$MODEL_B" "$JETSAM_DONOR_BASE" <<'PY'
 import os, pathlib, plistlib, sys
 
 m15, mip8, m16 = map(pathlib.Path, sys.argv[1:4])
 model_a, model_b, donor_base = sys.argv[4], sys.argv[5], sys.argv[6]
 
+EXTRA_JETSAM_UPGRADES = {
+    "Daemon": {
+        "com.apple.contacts.donation-agent": {
+            "ActiveHardMemoryLimit": 24,
+            "ActiveSoftMemoryLimit": 24,
+            "InactiveHardMemoryLimit": 16,
+        },
+        "com.apple.assetsd": {
+            "InactiveHardMemoryLimit": 40,
+        },
+        "com.apple.biometrickitd.mesa": {
+            "InactiveHardMemoryLimit": 12,
+        },
+        "com.apple.security.TrustedPeersHelper": {
+            "ActiveSoftMemoryLimit": 32,
+            "InactiveHardMemoryLimit": 24,
+        },
+    },
+    "Extension": {
+        "com.apple.PridePoster.PridePosterExtension": {
+            "ActiveHardMemoryLimit": 80,
+            "InactiveHardMemoryLimit": 48,
+        },
+        "com.apple.WatchFacesWallpaperSupport.ExtragalacticPoster": {
+            "ActiveHardMemoryLimit": 80,
+            "InactiveHardMemoryLimit": 48,
+        },
+    },
+}
+
 d_base_p = mip8 / f"System/Library/LaunchDaemons/com.apple.jetsamproperties.{donor_base}.plist"
 if not d_base_p.is_file():
     d_base_p = mip8 / "System/Library/LaunchDaemons/com.apple.jetsamproperties.D20.plist"
 j72_p = m16 / "System/Library/LaunchDaemons/com.apple.jetsamproperties.J72t.plist"
+target_models = []
+for m in (model_a, model_b, "J71s", "J71t"):
+    if m not in target_models:
+        target_models.append(m)
 if d_base_p.is_file():
     base_j = plistlib.loads(d_base_p.read_bytes())
     v4_base = base_j.setdefault("Version4", {})
@@ -879,7 +913,7 @@ if d_base_p.is_file():
             for k, v in j_ovr.items():
                 if k not in b_ovr:
                     b_ovr[k] = v
-    for model in (model_a, model_b):
+    for model in target_models:
         jp = m16 / f"System/Library/LaunchDaemons/com.apple.jetsamproperties.{model}.plist"
         merged = plistlib.loads(plistlib.dumps(base_j, fmt=plistlib.FMT_BINARY))
         v4_m = merged.setdefault("Version4", {})
@@ -895,14 +929,28 @@ if d_base_p.is_file():
                         if isinstance(pr, int) and 1 <= pr <= 21:
                             entry["JetsamPriority"] = pr * 10
                         m_ovr[k] = entry
+        for sec, entries in EXTRA_JETSAM_UPGRADES.items():
+            m_ovr = v4_m.setdefault(sec, {}).setdefault("Override", {})
+            for proc_id, limits in entries.items():
+                cur = m_ovr.get(proc_id)
+                if not isinstance(cur, dict):
+                    cur = {}
+                    m_ovr[proc_id] = cur
+                for lk, target in limits.items():
+                    old = cur.get(lk)
+                    if isinstance(old, int) and (old < 0 or old >= target):
+                        continue
+                    cur[lk] = target
         jp.write_bytes(plistlib.dumps(merged, fmt=plistlib.FMT_BINARY))
         os.chown(jp, 0, 0)
         os.chmod(jp, 0o644)
-print(f"[+] Upgraded {model_a}/{model_b} jetsam plists to iOS 16.7.16 {d_base_p.stem.split('.')[-1]}+J72t base")
+print(f"[+] Upgraded {'/'.join(target_models)} jetsam plists to iOS 16.7.16 {d_base_p.stem.split('.')[-1]}+J72t base")
 PY
 "$VENV_PY" "$ROOT_DIR/scripts/patch_jetsam_stability.py" \
   "$MNT_R16/System/Library/LaunchDaemons/com.apple.jetsamproperties.${MODEL_A}.plist" \
-  "$MNT_R16/System/Library/LaunchDaemons/com.apple.jetsamproperties.${MODEL_B}.plist"
+  "$MNT_R16/System/Library/LaunchDaemons/com.apple.jetsamproperties.${MODEL_B}.plist" \
+  "$MNT_R16/System/Library/LaunchDaemons/com.apple.jetsamproperties.J71s.plist" \
+  "$MNT_R16/System/Library/LaunchDaemons/com.apple.jetsamproperties.J71t.plist"
 
 "$VENV_PY" - "$MNT_IP8/System/Library/xpc/launchd.plist" "$TMP_WORK/ip8_poster_appex.plist" <<'PY'
 import plistlib, sys
@@ -998,7 +1046,7 @@ fi
 
 if [[ -d "$BUILD_DIR/yigitzra1n.app" && -f "$BUILD_DIR/yigitzra1n.app/yigitzra1n" ]]; then
   rm -rf "$MNT_R16/Applications/yigitzra1n.app"
-  ditto "$BUILD_DIR/yigitzra1n.app" "$MNT_R16/Applications/yigitzra1n.app"
+  ditto --norsrc --noextattr --noacl --noqtn "$BUILD_DIR/yigitzra1n.app" "$MNT_R16/Applications/yigitzra1n.app"
   chown -R root:wheel "$MNT_R16/Applications/yigitzra1n.app"
   chmod 755 "$MNT_R16/Applications/yigitzra1n.app" "$MNT_R16/Applications/yigitzra1n.app/yigitzra1n" "$MNT_R16/Applications/yigitzra1n.app/yigitzra1n-helper"
   echo "[+] Installed yigitzra1n.app into /Applications/yigitzra1n.app"
@@ -1212,7 +1260,7 @@ if [[ -f "$BS_ZST" ]]; then
 
     if [[ -d "$SSH_STAGE/var/jb/Applications/Sileo.app" ]]; then
       rm -rf "$MNT_R16/Applications/Sileo.app"
-      ditto "$SSH_STAGE/var/jb/Applications/Sileo.app" "$MNT_R16/Applications/Sileo.app"
+      ditto --norsrc --noextattr --noacl --noqtn "$SSH_STAGE/var/jb/Applications/Sileo.app" "$MNT_R16/Applications/Sileo.app"
       chown -R root:wheel "$MNT_R16/Applications/Sileo.app"
       chmod 755 "$MNT_R16/Applications/Sileo.app" "$MNT_R16/Applications/Sileo.app/Sileo" 2>/dev/null || true
       if [[ -f "$BIN_DIR/yigitzra1n_givemeroot" ]]; then
@@ -1229,7 +1277,23 @@ if [[ -f "$BS_ZST" ]]; then
 
     rm -rf "$MNT_R16/usr/local/procursus"
     mkdir -p "$MNT_R16/usr/local/procursus"
-    ditto "$SSH_STAGE/var/jb" "$MNT_R16/usr/local/procursus"
+    ditto --norsrc --noextattr --noacl --noqtn "$SSH_STAGE/var/jb" "$MNT_R16/usr/local/procursus"
+    rm -f "$MNT_R16/usr/local/procursus/Library/LaunchDaemons/com.openssh.sshd.plist"
+    mkdir -p "$MNT_R16/usr/local/procursus/etc/ssh"
+    cat > "$MNT_R16/usr/local/procursus/etc/ssh/sshd_config_ios16" <<'SSHCFG'
+Port 22
+ListenAddress 127.0.0.1
+ListenAddress ::1
+HostKey /var/jb/etc/ssh/ssh_host_rsa_key
+HostKey /var/jb/etc/ssh/ssh_host_ecdsa_key
+HostKey /var/jb/etc/ssh/ssh_host_ed25519_key
+PermitRootLogin yes
+PasswordAuthentication yes
+UsePAM no
+StrictModes no
+Subsystem sftp /var/jb/usr/libexec/sftp-server
+SSHCFG
+    chmod 644 "$MNT_R16/usr/local/procursus/etc/ssh/sshd_config_ios16"
     chown -R root:wheel "$MNT_R16/usr/local/procursus"
     mkdir -p "$MNT_R16/usr/local/procursus/var/mobile/Library/Caches" "$MNT_R16/usr/local/procursus/var/mobile/Library/Preferences" "$MNT_R16/usr/local/procursus/etc/apt/sources.list.d"
     cat > "$MNT_R16/usr/local/procursus/etc/apt/sources.list.d/sileo.sources" <<'SRCS'
@@ -1321,11 +1385,14 @@ PROF
   fi
 fi
 
+rm -f \
+  "$MNT_R16/System/Library/LaunchDaemons/com.apple.CommCenter-noncellular.plist" \
+  "$MNT_R16/System/Library/LaunchDaemons/com.apple.dietapplecamerad.plist"
 cp -p "$MNT_R16/System/Library/xpc/launchd.plist" "$MNT_R16/usr/local/share/backups/launchd.plist.orig"
-"$VENV_PY" - "$MNT_R16/System/Library/xpc/launchd.plist" "$MNT_R16/System/Library/LaunchDaemons/com.openssh.sshd.plist" "$TMP_WORK/ip8_poster_appex.plist" <<'PY'
-import os, plistlib, sys
+"$VENV_PY" - "$MNT_R16/System/Library/xpc/launchd.plist" "$MNT_R16/System/Library/LaunchDaemons/com.openssh.sshd.plist" "$TMP_WORK/ip8_poster_appex.plist" "$MNT_R16" <<'PY'
+import os, pathlib, plistlib, sys
 
-ld_path, ssh_path, extra_appex_path = sys.argv[1], sys.argv[2], sys.argv[3]
+ld_path, ssh_path, extra_appex_path, mnt_root = sys.argv[1], sys.argv[2], sys.argv[3], pathlib.Path(sys.argv[4])
 with open(ld_path, "rb") as f:
     d = plistlib.load(f)
 
@@ -1337,6 +1404,42 @@ if os.path.isfile(extra_appex_path):
         print(f"[+] Registered {len(extra_exts)} poster AppExtension(s) in launchd.plist")
 
 daemons = d.setdefault("LaunchDaemons", {})
+
+for ck_rel in (
+    "/System/Library/LaunchDaemons/com.apple.CarPlayApp.plist",
+    "/System/Library/LaunchDaemons/com.apple.carkitd.plist",
+):
+    ck_file = mnt_root / ck_rel.lstrip("/")
+    if ck_file.is_file() and ck_rel not in daemons:
+        try:
+            ck_obj = plistlib.loads(ck_file.read_bytes())
+            if isinstance(ck_obj, dict) and ck_obj.get("Label"):
+                daemons[ck_rel] = ck_obj
+                print(f"[+] Registered {ck_obj['Label']} in launchd.plist")
+        except Exception:
+            pass
+
+for stale_key in (
+    "/System/Library/LaunchDaemons/com.apple.CommCenter-noncellular.plist",
+    "/System/Library/LaunchDaemons/com.apple.dietapplecamerad.plist",
+):
+    daemons.pop(stale_key, None)
+
+for sec_name in ("LaunchDaemons", "LaunchAgents"):
+    sec_map = d.get(sec_name)
+    if not isinstance(sec_map, dict):
+        continue
+    for k, entry in sec_map.items():
+        if not isinstance(entry, dict):
+            continue
+        lbl = str(entry.get("Label") or "")
+        if lbl == "com.apple.webinspectord" or k.endswith("/com.apple.webinspectord.plist"):
+            entry["Disabled"] = True
+            entry["ThrottleInterval"] = 300
+            entry.pop("KeepAlive", None)
+        elif lbl == "com.apple.proximitycontrold" or k.endswith("/com.apple.proximitycontrold.plist"):
+            entry["Disabled"] = True
+            entry.pop("KeepAlive", None)
 
 sshd_dict = {
     "Label": "com.openssh.sshd",

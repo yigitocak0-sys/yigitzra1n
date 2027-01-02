@@ -137,7 +137,7 @@ static bool init_guard_and_check_allowed(void) {
     memset(&rec, 0, sizeof(rec));
     bool have_prev = false;
 
-    int rfd = open(YGR_CC_GUARD_PATH, O_RDONLY);
+    int rfd = open(YGR_CC_GUARD_PATH, O_RDONLY | O_NOFOLLOW);
     if (rfd >= 0) {
         ssize_t n = read(rfd, &rec, sizeof(rec));
         close(rfd);
@@ -159,7 +159,7 @@ static bool init_guard_and_check_allowed(void) {
         rec.last_ts = now_sec;
     }
 
-    int wfd = open(YGR_CC_GUARD_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    int wfd = open(YGR_CC_GUARD_PATH, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
     if (wfd >= 0) {
         (void)write(wfd, &rec, sizeof(rec));
         (void)fsync(wfd);
@@ -574,6 +574,66 @@ static int encode_b26(uint64_t pc, uint64_t target, uint32_t *out_word) {
     return 0;
 }
 
+static size_t find_func_size_from_starts(const ygr_img_t *img, uintptr_t func_va) {
+    if (!img || !img->mh || !img->text_ptr) return 0;
+    uintptr_t text_base = (uintptr_t)img->mh;
+    const uint8_t *le_base = NULL;
+    uint64_t le_fileoff = 0;
+    uint32_t fs_off = 0, fs_sz = 0;
+
+    const uint8_t *p = (const uint8_t *)(img->mh + 1);
+    for (uint32_t c = 0; c < img->mh->ncmds; c++) {
+        const struct load_command *lc = (const struct load_command *)p;
+        if (lc->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64 *sg = (const struct segment_command_64 *)lc;
+            if (strncmp(sg->segname, "__LINKEDIT", 16) == 0) {
+                le_base = (const uint8_t *)((uintptr_t)sg->vmaddr + (uintptr_t)img->slide);
+                le_fileoff = sg->fileoff;
+            }
+        } else if (lc->cmd == LC_FUNCTION_STARTS) {
+            const struct linkedit_data_command *ldc = (const struct linkedit_data_command *)lc;
+            fs_off = ldc->dataoff;
+            fs_sz = ldc->datasize;
+        }
+        p += lc->cmdsize;
+    }
+    if (!le_base || fs_sz == 0 || fs_off < le_fileoff) return 0;
+
+    const uint8_t *cur = le_base + (fs_off - le_fileoff);
+    const uint8_t *end = cur + fs_sz;
+    uintptr_t addr = text_base;
+    bool found = false;
+    while (cur < end) {
+        uint64_t delta = 0;
+        unsigned shift = 0;
+        while (cur < end) {
+            uint8_t byte = *cur++;
+            delta |= (uint64_t)(byte & 0x7fu) << shift;
+            if ((byte & 0x80u) == 0) break;
+            shift += 7;
+            if (shift >= 64) return 0;
+        }
+        if (delta == 0 && found) break;
+        addr += (uintptr_t)delta;
+        if (found) {
+            return (addr > func_va) ? (size_t)(addr - func_va) : 0;
+        }
+        if (addr == func_va) {
+            found = true;
+        } else if (addr > func_va) {
+            /* func_va did not match an exact LC_FUNCTION_STARTS entry. */
+            return 0;
+        }
+    }
+    if (found) {
+        uintptr_t text_end = (uintptr_t)img->text_ptr + img->text_len;
+        if (text_end > func_va) {
+            return (size_t)(text_end - func_va);
+        }
+    }
+    return 0;
+}
+
 static void patch_bbupdater_26_and_bridge(bool is_qc) {
     (void)is_qc;
     void *bbu26 = dlopen("/usr/lib/libBBUpdaterDynamic.dylib", RTLD_NOW);
@@ -582,6 +642,12 @@ static void patch_bbupdater_26_and_bridge(bool is_qc) {
         const char *err = dlerror();
         cell_log_warn("BBUpdater18 bridge dlopen failed", err ? err : "unknown", "/usr/lib/18/BBUpdaterDynamic.dylib");
         cell_status_note("BBUpdater18 dlopen failed", bbu18 ? 1 : 0);
+        return;
+    }
+
+    ygr_img_t img;
+    if (!find_image_info("/libBBUpdaterDynamic.dylib", &img) || !img.mh || !img.text_ptr) {
+        cell_status_note("BBUpdater26 image lookup failed", 0);
         return;
     }
 
@@ -615,42 +681,69 @@ static void patch_bbupdater_26_and_bridge(bool is_qc) {
         NULL,
     };
 
-    /* Carve 16-byte far-jump trampoline slots inside BBUpdaterExtremeCreate's dead body
-     * (+16..+512) so every 4-byte/8-byte neighboring entrypoint only needs a single 4-byte B. */
     uint32_t *pool_base = (uint32_t *)dlsym(bbu26, "BBUpdaterExtremeCreate");
     void *pool_dst = dlsym(bbu18, "BBUpdaterExtremeCreate");
     if (!pool_base || !pool_dst || pool_base == pool_dst) {
         cell_status_note("BBUpdaterExtremeCreate anchor missing", 0);
         return;
     }
+
+    /* Strictly verify BBUpdaterExtremeCreate's exact body size from LC_FUNCTION_STARTS
+     * and verify no neighboring exported symbol falls inside the carved trampoline range. */
+    size_t anchor_size = find_func_size_from_starts(&img, (uintptr_t)pool_base);
+    if (anchor_size < 16) {
+        cell_status_note("BBUpdaterExtremeCreate LC_FUNCTION_STARTS bounds unverified", (long)anchor_size);
+        return;
+    }
+    uintptr_t pool_lo = (uintptr_t)pool_base;
+    uintptr_t pool_limit = pool_lo + anchor_size;
+    for (int i = 1; kAllBbuSyms[i]; i++) {
+        uintptr_t s_va = (uintptr_t)dlsym(bbu26, kAllBbuSyms[i]);
+        if (s_va > pool_lo && s_va < pool_limit) {
+            pool_limit = s_va;
+        }
+    }
+    size_t safe_body_bytes = (pool_limit > pool_lo) ? (size_t)(pool_limit - pool_lo) : 0;
+    size_t max_inbody_slots = (safe_body_bytes >= 16) ? ((safe_body_bytes - 16) / 16) : 0;
+
     if (replace_function(pool_base, pool_dst) != 0) {
         cell_status_note("BBUpdaterExtremeCreate root redirect failed", -1);
         return;
     }
 
     long bridged = 1;
+    size_t used_slots = 0;
     uint32_t *slot = pool_base + 4; /* 16 bytes past BBUpdaterExtremeCreate entry */
     for (int i = 1; kAllBbuSyms[i]; i++) {
         uint32_t *src = (uint32_t *)dlsym(bbu26, kAllBbuSyms[i]);
         void *dst = dlsym(bbu18, kAllBbuSyms[i]);
         if (!src || !dst || (void *)src == dst) continue;
-        uint32_t jmp[4];
-        encode_far_jump(jmp, dst);
-        uint32_t bword = 0;
-        if (encode_b26((uint64_t)(uintptr_t)src, (uint64_t)(uintptr_t)slot, &bword) == 0 &&
-            patch_words(slot, jmp, 4) == 0 &&
-            patch_words(src, &bword, 1) == 0) {
-            slot += 4;
+
+        /* Skip if src somehow overlaps the anchor trampoline pool itself. */
+        if ((uintptr_t)src >= pool_lo && (uintptr_t)src < pool_limit) continue;
+
+        if (used_slots < max_inbody_slots) {
+            uint32_t jmp[4];
+            encode_far_jump(jmp, dst);
+            uint32_t bword = 0;
+            if (encode_b26((uint64_t)(uintptr_t)src, (uint64_t)(uintptr_t)slot, &bword) == 0 &&
+                patch_words(slot, jmp, 4) == 0 &&
+                patch_words(src, &bword, 1) == 0) {
+                slot += 4;
+                used_slots++;
+                bridged++;
+                continue;
+            }
+        }
+        /* Safe fallback: only inline-replace src directly if its own verified function size >= 16 B. */
+        if (find_func_size_from_starts(&img, (uintptr_t)src) >= 16 &&
+            replace_function(src, dst) == 0) {
             bridged++;
         }
     }
     cell_status_note("BBUpdater18 functions bridged", bridged);
 
     /* Redirect BBUPartitionManager::getPartitionRoot(2) + "/bbfs/" to "/var/wireless/baseband_data/bbfs/". */
-    ygr_img_t img;
-    if (!find_image_info("/libBBUpdaterDynamic.dylib", &img) || !img.mh || !img.text_ptr) {
-        return;
-    }
     const char *want = "/var/wireless/baseband_data/bbfs/";
     size_t want_len = strlen(want);
     const uint8_t *str_va = NULL;

@@ -22,7 +22,7 @@
           </div>
         </div>
         <div class="sb-meta mono">
-          <button type="button" class="sb-ver-btn" id="app-ver" title="What's new in v7.0.2">v7.0.2</button>
+          <button type="button" class="sb-ver-btn" id="app-ver" title="What's new in v7.5">v7.5</button>
           <span id="app-plat"></span>
         </div>
       </div>
@@ -652,34 +652,16 @@
   <dialog id="whats-new-dialog" class="modal whatsnew-modal" aria-labelledby="whats-new-title">
     <form method="dialog" class="modal-box whatsnew-box">
       <div class="whatsnew-head">
-        <h2 id="whats-new-title">What's new in v7.0.2</h2>
+        <h2 id="whats-new-title">What's new in v7.5</h2>
       </div>
       <ul class="whatsnew-list">
         <li>
           <span class="whatsnew-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M12 18h.01"/></svg>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
           </span>
           <div class="whatsnew-copy">
-            <strong>Experimental iOS 26 support for iPhone 7 series</strong>
-            <span>iOS 26.7.5 (Beta). I still recommend iOS 18.7.12 for daily use.</span>
-          </div>
-        </li>
-        <li>
-          <span class="whatsnew-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
-          </span>
-          <div class="whatsnew-copy">
-            <strong>Performance upgrades for iPhone 7 (iOS 18)</strong>
-            <span>Balanced profile by default, switchable in yigitzra1n.app.</span>
-          </div>
-        </li>
-        <li>
-          <span class="whatsnew-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-          </span>
-          <div class="whatsnew-copy">
-            <strong>Faster prepare steps</strong>
-            <span>Cut Linux iOS 26 prepare time from 58m to 26m, with live download progress.</span>
+            <strong>iPhone 7 / 7 Plus call microphone &amp; VoLTE</strong>
+            <span>Restored D79 VPV5 voice tunings and intact SE 2 Carrier Bundles for clear calls and VoLTE.</span>
           </div>
         </li>
         <li>
@@ -687,8 +669,26 @@
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4"/><path d="M12 16V8"/></svg>
           </span>
           <div class="whatsnew-copy">
-            <strong>Direct update to iOS 26</strong>
-            <span>Move from yigitzra1n iOS 18 without wiping your data.</span>
+            <strong>One-step A10 Patch (keep data)</strong>
+            <span>Push VoLTE, call audio, sensors, and yigitzra1n.app over USB without reinstalling.</span>
+          </div>
+        </li>
+        <li>
+          <span class="whatsnew-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>
+          </span>
+          <div class="whatsnew-copy">
+            <strong>iPhone 6s / 6s Plus Jetsam &amp; CPU fixes</strong>
+            <span>Patched active J71/J72 Jetsam plists and stopped crash-looping webinspectord.</span>
+          </div>
+        </li>
+        <li>
+          <span class="whatsnew-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>
+          </span>
+          <div class="whatsnew-copy">
+            <strong>App compatibility &amp; DFU reliability</strong>
+            <span>Removed global CoreMotion injection, fixed Guided DFU/Pongo timeouts, and hardened Sileo.</span>
           </div>
         </li>
         <li>
@@ -696,12 +696,13 @@
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
           </span>
           <div class="whatsnew-copy">
-            <strong>Redesigned yigitzra1n.app</strong>
+            <strong>Updated yigitzra1n.app &amp; OTA notes</strong>
+            <span>Device-specific What's New screen, plain TR/EN update notes, and Light Mode fixes.</span>
           </div>
         </li>
       </ul>
       <div class="modal-actions whatsnew-actions">
-        <span class="whatsnew-foot muted">On v6.2.3? Just run Update.</span>
+        <span class="whatsnew-foot muted">iPhone 7: run Patch. iPhone 6s: update via OTA.</span>
         <button type="submit" value="ok" class="btn btn-accent" id="whats-new-close" autofocus>Continue</button>
       </div>
     </form>

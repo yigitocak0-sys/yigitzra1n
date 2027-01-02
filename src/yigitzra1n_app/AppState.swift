@@ -79,6 +79,14 @@ final class AppState: ObservableObject {
         }
     }
 
+    var isIos26: Bool {
+        status?.isIos26 ?? DevicePlatform.isIos26
+    }
+
+    var isA10Hardware: Bool {
+        status?.isA10Hardware ?? DevicePlatform.isA10Hardware
+    }
+
     var isA10Ios18: Bool {
         status?.isA10Ios18 ?? DevicePlatform.isA10Ios18
     }
@@ -287,7 +295,7 @@ final class AppState: ObservableObject {
     func applyChanges(respringAfter: Bool) {
         guard !savingPerformance, !isApplying else { return }
         let cfg = tweaks
-        let a10 = isA10Ios18
+        let a10 = isA10Hardware
         let needsFullBoot = a10 && needsBackboardRestart
         let needBB = !a10 && needsBackboardRestart
         isApplying = true
@@ -375,10 +383,21 @@ final class AppState: ObservableObject {
 
     func performSelfUpdate(release: GitHubRelease, asset: GitHubAsset, auto: Bool = false) {
         guard !isUpdatingApp else { return }
+        let cleanTag = release.tagName.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
+        let manifestSha = (otaManifest?.yigitzra1nVersion == cleanTag) ? (otaManifest?.appZipSha256 ?? "") : ""
+        let expectedSha = asset.sha256Hex ?? manifestSha
+        guard expectedSha.count == 64 else {
+            if !auto {
+                releasesError = YGText.t("Uygulama paketi için SHA-256 doğrulama özeti bulunamadı.", "Missing SHA-256 checksum for app update archive.")
+            }
+            return
+        }
         let stamp = assetStamp(release: release, asset: asset)
         isUpdatingApp = true
         releasesError = nil
-        updateStatusText = auto ? "Updating yigitzra1n (\(release.tagName))..." : "Downloading update..."
+        updateStatusText = auto
+            ? YGText.t("yigitzra1n (\(release.tagName)) güncelleniyor...", "Updating yigitzra1n (\(release.tagName))...")
+            : YGText.t("Güncelleme indiriliyor...", "Downloading update...")
         infoBanner = updateStatusText
         NetworkService.shared.downloadFile(from: asset.browserDownloadUrl) { result in
             switch result {
@@ -395,20 +414,20 @@ final class AppState: ObservableObject {
                 }
             case .success(let localUrl):
                 DispatchQueue.main.async {
-                    self.updateStatusText = "Installing update..."
-                    self.infoBanner = "Installing update..."
+                    self.updateStatusText = YGText.t("Güncelleme kuruluyor...", "Installing update...")
+                    self.infoBanner = self.updateStatusText
                 }
                 DispatchQueue.global(qos: .userInitiated).async {
                     UserDefaults.standard.set(stamp, forKey: Self.appliedAssetKey)
                     UserDefaults.standard.synchronize()
-                    let res = HelperBridge.shared.selfUpdate(zipPath: localUrl.path, autoRelaunch: true)
+                    let res = HelperBridge.shared.selfUpdate(zipPath: localUrl.path, expectedSha: expectedSha, autoRelaunch: true)
                     try? FileManager.default.removeItem(at: localUrl)
                     DispatchQueue.main.async {
                         if res.ok {
                             self.isUpdatingApp = false
                             self.pendingRestartVersion = release.tagName
-                            self.updateStatusText = "Update \(release.tagName) installed. Reopening..."
-                            self.infoBanner = "Update \(release.tagName) installed. Reopening..."
+                            self.updateStatusText = YGText.t("Güncelleme \(release.tagName) kuruldu. Yeniden açılıyor...", "Update \(release.tagName) installed. Reopening...")
+                            self.infoBanner = self.updateStatusText
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                                 exit(0)
                             }
@@ -418,7 +437,7 @@ final class AppState: ObservableObject {
                             self.updateStatusText = nil
                             self.infoBanner = nil
                             if !auto {
-                                self.releasesError = res.error ?? "Failed to install update"
+                                self.releasesError = res.error ?? YGText.t("Güncelleme kurulamadı", "Failed to install update")
                             }
                         }
                     }
@@ -884,8 +903,18 @@ final class AppState: ObservableObject {
     }
 
     func loadOtaManifestFromReleases(_ list: [GitHubRelease]) {
-        let wantManifest = isA10Ios18 ? "yigitzra1n-ota-manifest-d111.json" : "yigitzra1n-ota-manifest.json"
-        let wantZip = isA10Ios18 ? "yigitzra1n-ota-patches-d111.zip" : "yigitzra1n-ota-patches.zip"
+        let wantManifest: String
+        let wantZip: String
+        if isIos26 {
+            wantManifest = "yigitzra1n-ota-manifest-d111-ios26.json"
+            wantZip = "yigitzra1n-ota-patches-d111-ios26.zip"
+        } else if isA10Ios18 {
+            wantManifest = "yigitzra1n-ota-manifest-d111.json"
+            wantZip = "yigitzra1n-ota-patches-d111.zip"
+        } else {
+            wantManifest = "yigitzra1n-ota-manifest.json"
+            wantZip = "yigitzra1n-ota-patches.zip"
+        }
         var foundManifest: GitHubAsset?
         var foundZip: GitHubAsset?
         for rel in list {
@@ -927,12 +956,12 @@ final class AppState: ObservableObject {
                 self.isRunningJbAction = false
                 if res.ok {
                     self.needsUserspaceReboot = true
-                    self.infoBanner = self.isA10Ios18
-                        ? "Jailbreak removed. Run Tethered Boot from your computer to finish unloading ElleKit (do not use Userspace Reboot on A10)."
-                        : "Jailbreak removed. Tap Reboot Userspace below to finish unloading ElleKit."
+                    self.infoBanner = self.isA10Hardware
+                        ? YGText.t("Jailbreak gizlendi. ElleKit'i kapatmak için bilgisayardan Tethered Boot çalıştır.", "Jailbreak removed. Run Tethered Boot from your computer to finish unloading ElleKit (do not use Userspace Reboot on A10).")
+                        : YGText.t("Jailbreak gizlendi. ElleKit'i kapatmak için aşağıdan Userspace Reboot çalıştır.", "Jailbreak removed. Tap Reboot Userspace below to finish unloading ElleKit.")
                     self.refreshStatus()
                 } else {
-                    self.errorMessage = res.error ?? "Failed to remove jailbreak"
+                    self.errorMessage = res.error ?? YGText.t("Jailbreak kaldırılamadı", "Failed to remove jailbreak")
                 }
             }
         }
@@ -949,12 +978,12 @@ final class AppState: ObservableObject {
                 self.isRunningJbAction = false
                 if res.ok {
                     self.needsUserspaceReboot = true
-                    self.infoBanner = self.isA10Ios18
-                        ? "Jailbreak restored. Run Tethered Boot from your computer to re-enable ElleKit and SSH (do not use Userspace Reboot on A10)."
-                        : "Jailbreak restored. Tap Reboot Userspace below to re-enable ElleKit and SSH."
+                    self.infoBanner = self.isA10Hardware
+                        ? YGText.t("Jailbreak geri yüklendi. ElleKit ve SSH için bilgisayardan Tethered Boot çalıştır.", "Jailbreak restored. Run Tethered Boot from your computer to re-enable ElleKit and SSH (do not use Userspace Reboot on A10).")
+                        : YGText.t("Jailbreak geri yüklendi. ElleKit ve SSH için aşağıdan Userspace Reboot çalıştır.", "Jailbreak restored. Tap Reboot Userspace below to re-enable ElleKit and SSH.")
                     self.refreshStatus()
                 } else {
-                    self.errorMessage = res.error ?? "Failed to restore jailbreak"
+                    self.errorMessage = res.error ?? YGText.t("Jailbreak geri yüklenemedi", "Failed to restore jailbreak")
                 }
             }
         }
@@ -962,30 +991,37 @@ final class AppState: ObservableObject {
 
     func triggerUserspaceReboot() {
         guard !isApplying && !isRunningJbAction else { return }
-        if isA10Ios18 {
-            errorMessage = "Userspace reboot is disabled on iPhone 7/7 Plus because BCM4355 Wi-Fi cannot restart without a kernel reset. Run Tethered Boot from your computer instead."
+        if isA10Hardware {
+            errorMessage = YGText.t("BCM4355 Wi-Fi çekirdek sıfırlaması gerektirdiği için iPhone 7/7 Plus'ta Userspace Reboot kapalı. Bilgisayardan Tethered Boot çalıştır.", "Userspace reboot is disabled on iPhone 7/7 Plus because BCM4355 Wi-Fi cannot restart without a kernel reset. Run Tethered Boot from your computer instead.")
             return
         }
         isRunningJbAction = true
         errorMessage = nil
-        infoBanner = "Restarting userspace..."
+        infoBanner = YGText.t("Userspace yeniden başlatılıyor...", "Restarting userspace...")
         DispatchQueue.global(qos: .userInitiated).async {
             let res = HelperBridge.shared.userspaceReboot()
             if !res.ok {
                 DispatchQueue.main.async {
                     self.isRunningJbAction = false
                     self.infoBanner = nil
-                    self.errorMessage = res.error ?? "Userspace reboot failed"
+                    self.errorMessage = res.error ?? YGText.t("Userspace reboot başarısız", "Userspace reboot failed")
                 }
             }
         }
     }
 
+    func localizedPatchTitle(for id: String) -> String {
+        if let found = otaManifest?.patches.first(where: { $0.id == id }) {
+            return found.localizedTitle
+        }
+        return OtaPatchCatalog.fallbackTitle(for: id)
+    }
+
     func applyOtaPatch(patchId: String = "all") {
         if hasPendingAppUpdate {
             otaError = pendingRestartVersion != nil
-                ? "Restart yigitzra1n.app to finish the app update before applying OTA patches."
-                : "Update & restart yigitzra1n.app first before applying the latest OTA patches."
+                ? YGText.t("OTA yamalarını uygulamadan önce yukarıdan yigitzra1n uygulamasını yeniden başlat.", "Restart yigitzra1n.app to finish the app update before applying OTA patches.")
+                : YGText.t("Son OTA yamaları için önce yigitzra1n uygulamasını güncelleyip yeniden başlat.", "Update & restart yigitzra1n.app first before applying the latest OTA patches.")
             return
         }
         guard !isApplyingOta, let zipAsset = otaZipAsset else { return }
@@ -993,7 +1029,7 @@ final class AppState: ObservableObject {
         isApplyingOta = true
         otaError = nil
         otaWarnings = []
-        otaStatusText = "Downloading OTA patches..."
+        otaStatusText = YGText.t("OTA yamaları indiriliyor...", "Downloading OTA patches...")
         NetworkService.shared.downloadFile(from: zipAsset.browserDownloadUrl) { result in
             switch result {
             case .failure(let err):
@@ -1018,11 +1054,12 @@ final class AppState: ObservableObject {
             case .success(let localUrl):
                 DispatchQueue.main.async {
                     if patchId == "force-all" {
-                        self.otaStatusText = "Force re-applying all OTA patches..."
+                        self.otaStatusText = YGText.t("Tüm OTA yamaları yeniden uygulanıyor...", "Force re-applying all OTA patches...")
                     } else if patchId == "all" {
-                        self.otaStatusText = "Applying OTA patches..."
+                        self.otaStatusText = YGText.t("OTA yamaları uygulanıyor...", "Applying OTA patches...")
                     } else {
-                        self.otaStatusText = "Applying \(patchId)..."
+                        let label = self.localizedPatchTitle(for: patchId)
+                        self.otaStatusText = YGText.t("\(label) uygulanıyor...", "Applying \(label)...")
                     }
                 }
                 DispatchQueue.global(qos: .userInitiated).async {
@@ -1030,12 +1067,12 @@ final class AppState: ObservableObject {
                     try? FileManager.default.removeItem(at: localUrl)
                     DispatchQueue.main.async {
                         self.isApplyingOta = false
+                        if let updatedMap = res.installedPatches, var curSt = self.status {
+                            curSt.installedPatches = updatedMap
+                            self.status = curSt
+                        }
                         if res.ok {
                             let appliedList = res.applied ?? []
-                            if let updatedMap = res.installedPatches, var curSt = self.status {
-                                curSt.installedPatches = updatedMap
-                                self.status = curSt
-                            }
                             if res.needsRespring == true {
                                 self.otaNeedsRespring = true
                             }
@@ -1044,9 +1081,13 @@ final class AppState: ObservableObject {
                             }
                             self.otaWarnings = res.warnings ?? []
                             if appliedList.isEmpty {
-                                self.otaStatusText = "All OTA patches are already up to date."
+                                self.otaStatusText = YGText.t("Tüm OTA yamaları zaten güncel.", "All OTA patches are already up to date.")
                             } else {
-                                self.otaStatusText = "Applied \(appliedList.count) patch(es): \(appliedList.joined(separator: ", "))"
+                                let names = appliedList.map { self.localizedPatchTitle(for: $0) }
+                                self.otaStatusText = YGText.t(
+                                    "\(appliedList.count) yama uygulandı: \(names.joined(separator: ", "))",
+                                    "Applied \(appliedList.count) patch(es): \(names.joined(separator: ", "))"
+                                )
                             }
                             if let st = self.status {
                                 NetworkService.shared.sendTelemetryEvent(
@@ -1063,7 +1104,7 @@ final class AppState: ObservableObject {
                             self.refreshStatus()
                         } else {
                             self.otaStatusText = nil
-                            let errStr = res.error ?? "Failed to apply OTA patch"
+                            let errStr = res.error ?? YGText.t("OTA yaması uygulanamadı", "Failed to apply OTA patch")
                             self.otaError = errStr
                             if let st = self.status {
                                 NetworkService.shared.sendTelemetryEvent(

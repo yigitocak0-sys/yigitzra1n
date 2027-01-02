@@ -518,7 +518,13 @@
         : `Tethered boot ${devNm} into iOS 16.7.16.`;
     }
     const rowPatch = document.getElementById("row-patch");
-    if (rowPatch) rowPatch.hidden = a10;
+    if (rowPatch) rowPatch.hidden = ios26;
+    const descPatch = document.getElementById("desc-patch");
+    if (descPatch) {
+      descPatch.textContent = a10
+        ? "Apply VoLTE, call mic, Carrier Bundles, and system fixes over USB (keeps all data)."
+        : "Apply kernel, DeviceTree, and system fixes over USB SSH.";
+    }
     const rowUpgrade = document.getElementById("row-upgrade");
     if (rowUpgrade) rowUpgrade.hidden = !a10;
     const ssvWrap = document.getElementById("opt-ssv-wrap");
@@ -2214,7 +2220,7 @@
 
   const whatsNewDlg = document.getElementById("whats-new-dialog");
   const appVerBtn = document.getElementById("app-ver");
-  const WHATS_NEW_KEY = "ygr_whats_new_seen_v7.0.2";
+  const WHATS_NEW_KEY = "ygr_whats_new_seen_v7.5";
   const markWhatsNewSeen = () => {
     try { localStorage.setItem(WHATS_NEW_KEY, "1"); } catch {}
   };

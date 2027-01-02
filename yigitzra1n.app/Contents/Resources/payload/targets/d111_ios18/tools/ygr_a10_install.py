@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 import argparse
+import errno
 import os
 import plistlib
 import re
+import select
 import socket
 import struct
 import subprocess
@@ -27,20 +29,60 @@ YGR_PORT = 41818
     OP_READFILE,
     OP_MKDIR,
     OP_REBOOT,
-) = range(1, 13)
+    OP_APFS_DELETE,
+) = range(1, 14)
 
-def _usbmux_recv_exact(sock: socket.socket, n: int) -> bytes:
+def _sock_recv_exact(sock: socket.socket, n: int, timeout: float | None = None, closed_msg: str = "socket closed") -> bytes:
+    to = timeout if timeout is not None else sock.gettimeout()
+    deadline = (time.monotonic() + to) if (to is not None and to > 0) else None
     buf = bytearray()
     while len(buf) < n:
-        chunk = sock.recv(n - len(buf))
+        try:
+            chunk = sock.recv(n - len(buf))
+        except (BlockingIOError, InterruptedError) as exc:
+            if isinstance(exc, BlockingIOError) or getattr(exc, "errno", None) in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EINTR):
+                rem = (deadline - time.monotonic()) if deadline is not None else 5.0
+                if rem <= 0:
+                    raise TimeoutError("Timed out reading from USB stream") from exc
+                r, _, _ = select.select([sock], [], [], min(1.0, rem))
+                if not r and deadline is not None and time.monotonic() >= deadline:
+                    raise TimeoutError("Timed out reading from USB stream") from exc
+                continue
+            raise
         if not chunk:
-            raise ConnectionError("usbmuxd closed socket")
+            raise ConnectionError(closed_msg)
         buf.extend(chunk)
     return bytes(buf)
 
+def _sock_send_all(sock: socket.socket, data: bytes | memoryview, timeout: float | None = None) -> None:
+    view = memoryview(data)
+    total = len(view)
+    sent = 0
+    to = timeout if timeout is not None else sock.gettimeout()
+    deadline = (time.monotonic() + to) if (to is not None and to > 0) else None
+    while sent < total:
+        try:
+            n = sock.send(view[sent:])
+        except (BlockingIOError, InterruptedError) as exc:
+            if isinstance(exc, BlockingIOError) or getattr(exc, "errno", None) in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EINTR):
+                rem = (deadline - time.monotonic()) if deadline is not None else 5.0
+                if rem <= 0:
+                    raise TimeoutError("Timed out writing to USB stream") from exc
+                _, w, _ = select.select([], [sock], [], min(1.0, rem))
+                if not w and deadline is not None and time.monotonic() >= deadline:
+                    raise TimeoutError("Timed out writing to USB stream") from exc
+                continue
+            raise
+        if n <= 0:
+            raise ConnectionError("YGR1 stream closed during send")
+        sent += n
+
+def _usbmux_recv_exact(sock: socket.socket, n: int) -> bytes:
+    return _sock_recv_exact(sock, n, closed_msg="usbmuxd closed socket")
+
 def _usbmux_rpc(sock: socket.socket, payload: dict, tag: int = 1) -> dict:
     body = plistlib.dumps(payload)
-    sock.sendall(struct.pack("<IIII", 16 + len(body), 1, 8, tag) + body)
+    _sock_send_all(sock, struct.pack("<IIII", 16 + len(body), 1, 8, tag) + body)
     rlen, rver, rmsg, rtag = struct.unpack("<IIII", _usbmux_recv_exact(sock, 16))
     if rver != 1 or rmsg != 8 or rtag != tag:
         raise RuntimeError(f"bad usbmuxd reply header ver={rver} msg={rmsg} tag={rtag} want_tag={tag}")
@@ -524,7 +566,7 @@ class YgrStreamClient:
                                 f"  [!] Linux usbmuxd is {mux_state} while iPhone USB is attached; run: sudo systemctl restart usbmuxd",
                                 flush=True,
                             )
-                    if use_direct and (sys.platform.startswith("linux") or direct_failures < 90):
+                    if use_direct and (not self.iproxy_bin or direct_failures < (12 if sys.platform.startswith("linux") else 90)):
                         sleep_s = min(0.8, max(0.0, deadline - time.monotonic()))
                         if sleep_s > 0:
                             time.sleep(sleep_s)
@@ -601,23 +643,17 @@ class YgrStreamClient:
             self.sock = None
         self._close_proxy()
 
-    def _recv_exact(self, n: int) -> bytes:
+    def _recv_exact(self, n: int, timeout: float | None = None) -> bytes:
         assert self.sock is not None
-        out = bytearray()
-        while len(out) < n:
-            chunk = self.sock.recv(n - len(out))
-            if not chunk:
-                raise ConnectionError("YGR1 stream closed unexpectedly")
-            out.extend(chunk)
-        return bytes(out)
+        return _sock_recv_exact(self.sock, n, timeout=timeout, closed_msg="YGR1 stream closed unexpectedly")
 
     def _rpc_raw(self, op: int, arg: bytes, file_path: str | None = None, timeout: float = 120.0) -> tuple[int, bytes]:
         assert self.sock is not None
         self.sock.settimeout(timeout)
         flen = os.path.getsize(file_path) if file_path else 0
-        self.sock.sendall(struct.pack("<IIQQ", YGR_MAGIC, op, len(arg), flen))
+        _sock_send_all(self.sock, struct.pack("<IIQQ", YGR_MAGIC, op, len(arg), flen), timeout=timeout)
         if arg:
-            self.sock.sendall(arg)
+            _sock_send_all(self.sock, arg, timeout=timeout)
         if file_path:
             sent = 0
             last_pct = -5
@@ -626,26 +662,42 @@ class YgrStreamClient:
                     buf = f.read(262144)
                     if not buf:
                         break
-                    self.sock.sendall(buf)
+                    _sock_send_all(self.sock, buf, timeout=timeout)
                     sent += len(buf)
                     if flen > 0:
                         pct = int(sent * 100 / flen)
                         if pct >= last_pct + 5 or sent == flen:
                             last_pct = pct
                             print(f"  [YGR1] {os.path.basename(file_path)}: {pct}% ({sent/1048576:.1f}/{flen/1048576:.1f} MB)", flush=True)
-        hdr = self._recv_exact(16)
+        hdr = self._recv_exact(16, timeout=timeout)
         magic, status, rlen = struct.unpack("<IiQ", hdr)
         if magic != YGR_MAGIC:
             raise RuntimeError(f"Bad YGR1 reply magic: {hex(magic)}")
-        raw = self._recv_exact(rlen) if rlen else b""
+        raw = self._recv_exact(rlen, timeout=timeout) if rlen else b""
         return status, raw
+
+    def _rpc_raw_retry(self, op: int, arg: bytes, timeout: float = 120.0, max_retries: int = 2) -> tuple[int, bytes]:
+        last_exc: Exception | None = None
+        for attempt in range(max_retries + 1):
+            try:
+                return self._rpc_raw(op, arg, timeout=timeout)
+            except (BrokenPipeError, ConnectionError, TimeoutError, BlockingIOError, OSError) as exc:
+                last_exc = exc
+                if attempt >= max_retries:
+                    raise
+                self.close()
+                time.sleep(min(2.0, 0.8 * (attempt + 1)))
+                self.connect(timeout_sec=45.0)
+        assert last_exc is not None
+        raise last_exc
 
     def _rpc(self, op: int, arg: bytes, file_path: str | None = None, timeout: float = 120.0) -> tuple[int, str]:
         status, raw = self._rpc_raw(op, arg, file_path=file_path, timeout=timeout)
         return status, raw.decode("utf-8", errors="replace")
 
     def listdir(self, path: str, check: bool = True) -> list[str]:
-        rc, body = self._rpc(OP_LISTDIR, path.encode("utf-8"), timeout=30.0)
+        rc, raw = self._rpc_raw_retry(OP_LISTDIR, path.encode("utf-8"), timeout=30.0)
+        body = raw.decode("utf-8", errors="replace")
         if rc != 0:
             if check:
                 raise RuntimeError(f"LISTDIR {path} failed ({rc}): {body}")
@@ -727,21 +779,27 @@ class YgrStreamClient:
         return rc
 
     def readfile(self, path: str) -> str:
-        rc, body = self._rpc(OP_READFILE, path.encode("utf-8"), timeout=30.0)
+        rc, raw = self._rpc_raw_retry(OP_READFILE, path.encode("utf-8"), timeout=30.0)
+        body = raw.decode("utf-8", errors="replace")
         if rc != 0:
             raise RuntimeError(f"READFILE {path} failed ({rc}): {body}")
         return body
 
     def readfile_bytes(self, path: str) -> bytes:
-        rc, raw = self._rpc_raw(OP_READFILE, path.encode("utf-8"), timeout=30.0)
+        rc, raw = self._rpc_raw_retry(OP_READFILE, path.encode("utf-8"), timeout=30.0)
         if rc != 0:
             raise RuntimeError(f"READFILE {path} failed ({rc}): {raw.decode('utf-8', 'replace')}")
         return raw
 
     def mkdir(self, path: str) -> None:
-        rc, body = self._rpc(OP_MKDIR, path.encode("utf-8"), timeout=30.0)
+        rc, raw = self._rpc_raw_retry(OP_MKDIR, path.encode("utf-8"), timeout=30.0)
+        body = raw.decode("utf-8", errors="replace")
         if rc != 0:
             raise RuntimeError(f"MKDIR {path} failed ({rc}): {body}")
+
+    def apfs_delete(self, dev_path: str) -> tuple[int, str]:
+        rc, raw = self._rpc_raw(OP_APFS_DELETE, dev_path.encode("utf-8"), timeout=120.0)
+        return rc, raw.decode("utf-8", errors="replace")
 
     def reboot(self) -> None:
         try:
@@ -867,10 +925,25 @@ def install_a10(build_dir: str, boot_dir: str, overlay_tar: str, iproxy_bin: str
         hw_dev = f"/dev/{hw_vols[0]}"
 
         if existing_yg:
-            raise RuntimeError(
-                f"Existing YGRoot18 volume(s) detected ({existing_yg}). "
-                "The Update Ramdisk has no APFS volume-delete tool; restore clean stock iOS 15.8.8 before running a fresh install."
-            )
+            user_vols = vols.get("User", [])
+            if not user_vols:
+                print(f"[!] Leftover incomplete YGRoot18 volume(s) detected ({existing_yg}) with no User split — cleaning via APFSVolumeDelete...", flush=True)
+                for yg_sl in existing_yg:
+                    drc, dout = cli.apfs_delete(f"/dev/{yg_sl}")
+                    if drc != 0:
+                        raise RuntimeError(
+                            f"Failed deleting leftover YGRoot18 (/dev/{yg_sl}, rc={drc}: {dout}). "
+                            "Restore clean stock iOS 15.8.8 before running a fresh install."
+                        )
+                    print(f"  [+] Deleted leftover /dev/{yg_sl}: {dout}", flush=True)
+                time.sleep(2.0)
+                dev_prefix, c_dev, vols = discover_apfs_volumes(cli)
+                existing_yg = vols.get("YGRoot18", [])
+            if existing_yg:
+                raise RuntimeError(
+                    f"Existing YGRoot18 volume(s) detected ({existing_yg}). "
+                    "Restore clean stock iOS 15.8.8 before running a fresh install."
+                )
 
         vol_re = re.compile(rf"^{re.escape(dev_prefix)}(\d+)$")
         before = sorted(d for d in cli.listdir("/dev") if vol_re.match(d))

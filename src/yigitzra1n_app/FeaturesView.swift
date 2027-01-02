@@ -7,6 +7,7 @@ enum YGTheme {
     static let cardElevated = Color(uiColor: .tertiarySystemGroupedBackground)
     static let border = Color(uiColor: .separator)
     static let primary = Color.primary
+    static let onPrimary = Color(uiColor: .systemBackground)
     static let secondary = Color.secondary
     static let accent = Color.primary
     static let blue = Color.primary
@@ -90,10 +91,10 @@ struct FeaturesView: View {
         Binding(
             get: { isDynamicIslandEnabled },
             set: { enabled in
-                let isIos18 = state.isA10Ios18
+                let isA10 = state.isA10Hardware
                 withAnimation(.easeInOut(duration: 0.2)) {
                     if enabled {
-                        state.tweaks.dynamicIslandSubtype = (isIos18 && DevicePlatform.isPlusA10) ? 2796 : 2556
+                        state.tweaks.dynamicIslandSubtype = (isA10 && DevicePlatform.isPlusA10) ? 2796 : 2556
                         state.tweaks.fixDiCorners = true
                         state.tweaks.compactDi = true
                         state.tweaks.homeSafeArea = true
@@ -137,7 +138,7 @@ struct FeaturesView: View {
                         Picker(YGText.t("Profil", "Profile"), selection: $state.tweaks.dynamicIslandSubtype) {
                             Text("14 Pro / 15 Pro (2556)").tag(2556)
                             Text("14 Pro Max / 15 Pro Max (2796)").tag(2796)
-                            if state.isA10Ios18 {
+                            if state.isA10Hardware {
                                 Text("16 Pro (2622)").tag(2622)
                                 Text("16 Pro Max (2868)").tag(2868)
                             }
@@ -159,78 +160,78 @@ struct FeaturesView: View {
                 .tint(YGTheme.accent)
 
                 Section(YGText.t("Donanım ve Güç", "Hardware & Power")) {
-                    if state.isA10Ios18 {
+                    if state.isA10Hardware {
                         Toggle(isOn: $state.tweaks.chargeLimit) {
-                            Label("Şarj Sınırı (80–95%)", systemImage: "battery.75percent")
+                            Label(YGText.t("Şarj Sınırı (80–95%)", "Charge Limit (80–95%)"), systemImage: "battery.75percent")
                         }
                         Toggle(isOn: $state.tweaks.bootChime) {
-                            Label("Açılış / Kapanış Sesi", systemImage: "speaker.wave.2")
+                            Label(YGText.t("Açılış / Kapanış Sesi", "Boot / Shutdown Chime"), systemImage: "speaker.wave.2")
                         }
                         Toggle(isOn: $state.tweaks.actionButton) {
-                            Label("Eylem Düğmesi Menüsü", systemImage: "button.vertical.left.press")
+                            Label(YGText.t("Eylem Düğmesi Menüsü", "Action Button Menu"), systemImage: "button.vertical.left.press")
                         }
                     }
 
                     Toggle(isOn: $state.tweaks.ipadApps) {
-                        Label("iPad Uygulamaları Desteği", systemImage: "ipad")
+                        Label(YGText.t("iPad Uygulamaları Desteği", "iPad Apps Support"), systemImage: "ipad")
                     }
                     Toggle(isOn: $state.tweaks.disableShutter) {
-                        Label("Kamera Deklanşör Sesini Kapat", systemImage: "speaker.slash")
+                        Label(YGText.t("Kamera Deklanşör Sesini Kapat", "Disable Camera Shutter Sound"), systemImage: "speaker.slash")
                     }
                     Toggle(isOn: $state.tweaks.dontDimOnAc) {
-                        Label("Şarjda Ekranı Kısma", systemImage: "bolt")
+                        Label(YGText.t("Şarjda Ekranı Kısma", "Don't Dim Screen While Charging"), systemImage: "bolt")
                     }
                     Toggle(isOn: $state.tweaks.hideLowPowerAlerts) {
-                        Label("Düşük Pil Uyarılarını Gizle", systemImage: "battery.25")
+                        Label(YGText.t("Düşük Pil Uyarılarını Gizle", "Hide Low Battery Alerts"), systemImage: "battery.25")
                     }
                     Toggle(isOn: $state.tweaks.disableThermalThrottling) {
-                        Label("Termal Kısıtlamayı Kapat", systemImage: "flame")
+                        Label(YGText.t("Termal Kısıtlamayı Kapat", "Disable Thermal Throttling"), systemImage: "flame")
                     }
                     .tint(YGTheme.warn)
                 }
                 .tint(YGTheme.accent)
 
-                Section("Durum Çubuğu ve Kilit Ekranı") {
+                Section(YGText.t("Durum Çubuğu ve Kilit Ekranı", "Status Bar & Lock Screen")) {
                     HStack {
-                        Label("Kilit Alt Yazısı", systemImage: "text.alignleft")
-                        TextField("Kapalı", text: $state.tweaks.lockscreenFootnote)
+                        Label(YGText.t("Kilit Alt Yazısı", "Lock Screen Footnote"), systemImage: "text.alignleft")
+                        TextField(YGText.t("Kapalı", "Off"), text: $state.tweaks.lockscreenFootnote)
                             .multilineTextAlignment(.trailing)
                             .foregroundColor(.secondary)
                     }
                     HStack {
-                        Label("Model Adı", systemImage: "iphone")
+                        Label(YGText.t("Model Adı", "Model Name"), systemImage: "iphone")
                         TextField(state.tweaks.origModelName, text: $state.tweaks.modelName)
                             .multilineTextAlignment(.trailing)
                             .foregroundColor(.secondary)
                     }
                     Toggle(isOn: $state.tweaks.showBuildNumber) {
-                        Label("Durum Çubuğunda Derleme No", systemImage: "number")
+                        Label(YGText.t("Durum Çubuğunda Derleme No", "Show Build Number in Status Bar"), systemImage: "number")
                     }
                     if state.status?.hasSim == true {
                         Toggle(isOn: $state.tweaks.showRealCarrier) {
-                            Label("Gerçek Operatör Adını Göster", systemImage: "antenna.radiowaves.left.and.right")
+                            Label(YGText.t("Gerçek Operatör Adını Göster", "Show Real Carrier Name"), systemImage: "antenna.radiowaves.left.and.right")
                         }
                     }
                 }
                 .tint(YGTheme.accent)
 
-                Section("Sistem") {
+                Section(YGText.t("Sistem", "System")) {
                     Toggle(isOn: $state.tweaks.disableOta) {
-                        Label("Apple OTA Güncellemelerini Engelle", systemImage: "shield.lefthalf.filled")
+                        Label(YGText.t("Apple OTA Güncellemelerini Engelle", "Block Apple OTA Updates"), systemImage: "shield.lefthalf.filled")
                     }
                     Toggle(isOn: $state.tweaks.dontLockAfterRespring) {
-                        Label("Respring Sonrası Kilitleme", systemImage: "lock.open")
+                        Label(YGText.t("Respring Sonrası Kilitleme", "Don't Lock After Respring"), systemImage: "lock.open")
                     }
                 }
                 .tint(YGTheme.accent)
 
-                Section("İşlemler") {
+                Section(YGText.t("İşlemler", "Actions")) {
                     if state.status?.jbRemoved == true {
                         Button {
                             YGHaptics.impact(.medium)
                             state.restoreJailbreak()
                         } label: {
-                            Label("Jailbreak Geri Yükle", systemImage: "arrow.uturn.up.circle")
+                            Label(YGText.t("Jailbreak Geri Yükle", "Restore Jailbreak"), systemImage: "arrow.uturn.up.circle")
                                 .foregroundColor(YGTheme.accent)
                         }
                         .disabled(state.isApplying || state.isRunningJbAction || state.status?.jbStashReady == false)
@@ -239,12 +240,12 @@ struct FeaturesView: View {
                             YGHaptics.notify(.warning)
                             showRemoveJbAlert = true
                         } label: {
-                            Label("Jailbreak Kaldır (Gizle)", systemImage: "shield.slash")
+                            Label(YGText.t("Jailbreak Kaldır (Gizle)", "Remove (Hide) Jailbreak"), systemImage: "shield.slash")
                         }
                         .disabled(state.isApplying || state.isRunningJbAction)
                     }
 
-                    if !state.isA10Ios18 {
+                    if !state.isA10Hardware {
                         Button {
                             YGHaptics.impact(.medium)
                             showUserspaceRebootAlert = true
@@ -258,7 +259,7 @@ struct FeaturesView: View {
                         YGHaptics.notify(.warning)
                         showResetAlert = true
                     } label: {
-                        Label("Tüm Ayarları Varsayılana Sıfırla", systemImage: "arrow.counterclockwise")
+                        Label(YGText.t("Tüm Ayarları Varsayılana Sıfırla", "Reset All Settings to Defaults"), systemImage: "arrow.counterclockwise")
                     }
                 }
 
@@ -268,7 +269,7 @@ struct FeaturesView: View {
             }
             .listStyle(.insetGrouped)
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("Özellikler")
+            .navigationTitle(YGText.t("Özellikler", "Features"))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -277,11 +278,11 @@ struct FeaturesView: View {
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
-                    .accessibilityLabel("Yenile")
+                    .accessibilityLabel(YGText.t("Yenile", "Refresh"))
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
-                    Button("Bitti") { dismissKeyboard() }
+                    Button(YGText.t("Bitti", "Done")) { dismissKeyboard() }
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -290,34 +291,37 @@ struct FeaturesView: View {
             .refreshable {
                 state.refreshStatus(force: true)
             }
-            .alert("Varsayılana Sıfırla", isPresented: $showResetAlert) {
-                Button("İptal", role: .cancel) {}
-                Button("Sıfırla ve Respring", role: .destructive) {
+            .alert(YGText.t("Varsayılana Sıfırla", "Reset to Defaults"), isPresented: $showResetAlert) {
+                Button(YGText.t("İptal", "Cancel"), role: .cancel) {}
+                Button(YGText.t("Sıfırla ve Respring", "Reset & Respring"), role: .destructive) {
                     YGHaptics.notify(.warning)
                     state.resetAllAndRespring()
                 }
             } message: {
-                Text("Orijinal MobileGestalt yedeğini geri yükleyip tüm özel ayarları kaldıracağım.")
+                Text(YGText.t(
+                    "Orijinal MobileGestalt yedeğini geri yükleyip tüm özel ayarları kaldıracağım.",
+                    "I will restore the original MobileGestalt backup and remove all custom tweaks."
+                ))
             }
-            .alert("Jailbreak Kaldır", isPresented: $showRemoveJbAlert) {
-                Button("İptal", role: .cancel) {}
-                Button("Kaldır", role: .destructive) {
+            .alert(YGText.t("Jailbreak Kaldır", "Remove Jailbreak"), isPresented: $showRemoveJbAlert) {
+                Button(YGText.t("İptal", "Cancel"), role: .cancel) {}
+                Button(YGText.t("Kaldır", "Remove"), role: .destructive) {
                     YGHaptics.notify(.warning)
                     state.removeJailbreak()
                 }
             } message: {
-                Text(state.isA10Ios18
-                     ? "Sileo, ElleKit, /var/jb ve SSH gizlenecek; yigitzra1n çalışmaya devam edecek. Ardından bilgisayardan Tethered Boot çalıştır."
-                     : "Sileo, ElleKit, /var/jb ve SSH gizlenecek; yigitzra1n çalışmaya devam edecek. Ardından Userspace Reboot çalıştır.")
+                Text(state.isA10Hardware
+                     ? YGText.t("Sileo, ElleKit, /var/jb ve SSH gizlenecek; yigitzra1n çalışmaya devam edecek. Ardından bilgisayardan Tethered Boot çalıştır.", "Sileo, ElleKit, /var/jb, and SSH will be hidden while yigitzra1n keeps working. Run Tethered Boot from your computer afterward.")
+                     : YGText.t("Sileo, ElleKit, /var/jb ve SSH gizlenecek; yigitzra1n çalışmaya devam edecek. Ardından Userspace Reboot çalıştır.", "Sileo, ElleKit, /var/jb, and SSH will be hidden while yigitzra1n keeps working. Run Userspace Reboot afterward."))
             }
             .alert("Userspace Reboot", isPresented: $showUserspaceRebootAlert) {
-                Button("İptal", role: .cancel) {}
-                Button("Yeniden Başlat") {
+                Button(YGText.t("İptal", "Cancel"), role: .cancel) {}
+                Button(YGText.t("Yeniden Başlat", "Restart")) {
                     YGHaptics.impact(.medium)
                     state.triggerUserspaceReboot()
                 }
             } message: {
-                Text("Çekirdeği kapatmadan launchd ve uygulamaları yeniden başlatacağım.")
+                Text(YGText.t("Çekirdeği kapatmadan launchd ve uygulamaları yeniden başlatacağım.", "I will restart launchd and apps without shutting down the kernel."))
             }
         }
     }

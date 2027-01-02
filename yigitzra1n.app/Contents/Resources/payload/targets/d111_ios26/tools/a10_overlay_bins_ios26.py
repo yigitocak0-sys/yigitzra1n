@@ -40,8 +40,10 @@ class Arm64PatternRule:
     replacement: int
     required_bytes: Optional[bytes] = None
     extra_words: Tuple[Tuple[int, int], ...] = ()
+    masks: Tuple[int, ...] = ()
+    dynamic_cbz_to_b: bool = False
     description: str = ""
-    source_baseline: str = "ios18_ref_verify_for_23h250"
+    source_baseline: str = "ios26_23h250"
 
 
 @dataclass
@@ -72,6 +74,7 @@ class BinaryTarget:
     set_exec: bool = False
     remove_entitlements: Tuple[str, ...] = ()
     string_replacements: Tuple[Tuple[bytes, bytes, str], ...] = ()
+    optional: bool = False
     notes: str = ""
 
 
@@ -177,10 +180,11 @@ TARGETS: Dict[str, BinaryTarget] = {
         rules=(
             Arm64PatternRule(
                 name="lockdownd_trust",
-                words=(0xF94047E8, 0x52808089, 0xF9000D09),
+                words=(0xF94003E8, 0x52808089, 0xF9000D09),
+                masks=(0xFFC003FF, 0xFFFFFFFF, 0xFFFFFFFF),
                 target_idx=1,
                 replacement=0x52800049,
-                description="lockdownd trust evaluation candidate (re-verify for 23H250)",
+                description="lockdownd trust evaluation mov w9, #0x404 -> mov w9, #2 (stack-offset resilient)",
             ),
         ),
     ),
@@ -228,10 +232,11 @@ TARGETS: Dict[str, BinaryTarget] = {
         rules=(
             Arm64PatternRule(
                 name="batteryusageui_status",
-                words=(0x14000003, 0x12800014, 0x94010CEF),
+                words=(0x14000003, 0x12800014, 0x94000000),
+                masks=(0xFFFFFFFF, 0xFFFFFFFF, 0xFC000000),
                 target_idx=1,
                 replacement=0x52800014,
-                description="BatteryUsageUI status candidate (re-verify for 23H250)",
+                description="BatteryUsageUI status mov w20, #-1 -> mov w20, #0 (BL-offset resilient)",
             ),
         ),
     ),
@@ -240,24 +245,27 @@ TARGETS: Dict[str, BinaryTarget] = {
         rel_path="usr/libexec/thermalmonitord",
         bundle_id="com.apple.thermalmonitord",
         set_exec=True,
+        optional=True,
         rules=(
             Arm64PatternRule(
                 name="thermal_case_adrp",
                 words=(0x14000006, 0xD0000368, 0x91024108),
                 target_idx=1,
                 replacement=0xD0000368,
+                required_bytes=b"tm1999e121298b648399d013196e64b976",
                 extra_words=((1, 0x9101A108),),
-                description="thermalmonitord case table adrp (re-verify for 23H250; keeps stock throttling enabled)",
+                description="thermalmonitord J171 case table adrp (optional on J317 23H250 where board plist is staged)",
             ),
             Arm64PatternRule(
                 name="thermal_d101_d111_leaf",
                 words=(0x6B09011F, 0x54003821, 0xD0000368),
                 target_idx=1,
                 replacement=0x540036E1,
-                description="thermalmonitord D101/D111 leaf (re-verify for 23H250)",
+                required_bytes=b"tm1999e121298b648399d013196e64b976",
+                description="thermalmonitord J171 D101/D111 leaf (optional on J317 23H250)",
             ),
         ),
-        notes="Stock thermal throttling stays ENABLED; only board-profile lookup is targeted.",
+        notes="Stock thermal throttling stays ENABLED; J317 23H250 uses staged D10/D101/D11/D111AP-Info.plist.",
     ),
     "corespeechd": BinaryTarget(
         key="corespeechd",
@@ -276,17 +284,20 @@ TARGETS: Dict[str, BinaryTarget] = {
         rules=(
             Arm64PatternRule(
                 name="mobilephone_pill_hidden",
-                words=(0x1E204100, 0xD2800002, 0x9405CFDF),
+                words=(0x1E204100, 0xD2800002, 0x94000000),
+                masks=(0xFFFFFFFF, 0xFFFFFFFF, 0xFC000000),
                 target_idx=1,
                 replacement=0xD2800022,
-                description="MobilePhone pillView hidden=1 candidate (SE 2 23G90)",
+                description="MobilePhone pillView hidden=1 (SE 2 23G90, BL-offset resilient)",
             ),
             Arm64PatternRule(
                 name="mobilephone_sender_identity_hide",
-                words=(0xAA0003F4, 0xB4000215, 0x52800002),
+                words=(0xAA0003F4, 0xB4000015, 0x52800002),
+                masks=(0xFFFFFFFF, 0xFF00001F, 0xFFFFFFFF),
                 target_idx=1,
                 replacement=0x14000010,
-                description="MobilePhone senderIdentity hide candidate (SE 2 23G90)",
+                dynamic_cbz_to_b=True,
+                description="MobilePhone senderIdentity cbz x21 -> b target (SE 2 23G90, branch-offset resilient)",
             ),
         ),
         notes="SE 2 iOS 26.6.2 (23G90) donor binary; staged directly into Applications/MobilePhone.app.",
@@ -331,12 +342,66 @@ def _find_all_offsets(buf: bytes, needle: bytes) -> List[int]:
     return offs
 
 
+def _find_all_masked_offsets(buf: bytes, words: Sequence[int], masks: Sequence[int]) -> List[int]:
+    n = len(words)
+    if n == 0 or len(buf) < n * 4:
+        return []
+    # Anchor search on the first fully-exact word for fast scanning.
+    anchor_idx = -1
+    for i, m in enumerate(masks):
+        if m == 0xFFFFFFFF:
+            anchor_idx = i
+            break
+    if anchor_idx < 0:
+        anchor_idx = 0
+    offs: List[int] = []
+    if masks[anchor_idx] == 0xFFFFFFFF:
+        anchor_bytes = struct.pack("<I", words[anchor_idx])
+        pos = 0
+        while True:
+            idx = buf.find(anchor_bytes, pos)
+            if idx < 0:
+                break
+            base = idx - anchor_idx * 4
+            if base >= 0 and (base & 3) == 0 and base + n * 4 <= len(buf):
+                ok = True
+                for k in range(n):
+                    w = struct.unpack_from("<I", buf, base + k * 4)[0]
+                    if (w & masks[k]) != (words[k] & masks[k]):
+                        ok = False
+                        break
+                if ok:
+                    offs.append(base)
+            pos = idx + 1
+        return offs
+    for base in range(0, len(buf) - n * 4 + 1, 4):
+        ok = True
+        for k in range(n):
+            w = struct.unpack_from("<I", buf, base + k * 4)[0]
+            if (w & masks[k]) != (words[k] & masks[k]):
+                ok = False
+                break
+        if ok:
+            offs.append(base)
+    return offs
+
+
+def _cbz_to_uncond_b(cbz_word: int) -> int:
+    imm19 = (cbz_word >> 5) & 0x7FFFF
+    if imm19 & (1 << 18):
+        imm19 -= 1 << 19
+    return 0x14000000 | (imm19 & 0x03FFFFFF)
+
+
 def verify_rule(buf: bytes, rule: Arm64PatternRule) -> RuleResult:
     if rule.required_bytes is not None and rule.required_bytes not in buf:
         return RuleResult(rule.name, "guard_mismatch", None, "required guard bytes missing")
 
-    needle = struct.pack(f"<{len(rule.words)}I", *rule.words)
-    hits = _find_all_offsets(buf, needle)
+    if rule.masks and len(rule.masks) == len(rule.words):
+        hits = _find_all_masked_offsets(buf, rule.words, rule.masks)
+    else:
+        needle = struct.pack(f"<{len(rule.words)}I", *rule.words)
+        hits = _find_all_offsets(buf, needle)
     if len(hits) == 1:
         off = hits[0] + rule.target_idx * 4
         return RuleResult(rule.name, "matched", off, rule.source_baseline)
@@ -345,13 +410,23 @@ def verify_rule(buf: bytes, rule: Arm64PatternRule) -> RuleResult:
         return RuleResult(rule.name, "ambiguous", hits[0] + rule.target_idx * 4, f"{len(hits)} hits: {sample}")
 
     patched = list(rule.words)
-    patched[rule.target_idx] = rule.replacement
+    patched_masks = list(rule.masks) if (rule.masks and len(rule.masks) == len(rule.words)) else [0xFFFFFFFF] * len(rule.words)
+    if rule.dynamic_cbz_to_b:
+        patched[rule.target_idx] = 0x14000000
+        patched_masks[rule.target_idx] = 0xFC000000
+    else:
+        patched[rule.target_idx] = rule.replacement
+        patched_masks[rule.target_idx] = 0xFFFFFFFF
     for rel_word, val in rule.extra_words:
         idx = rule.target_idx + rel_word
         if 0 <= idx < len(patched):
             patched[idx] = val
-    done_needle = struct.pack(f"<{len(patched)}I", *patched)
-    done_hits = _find_all_offsets(buf, done_needle)
+            patched_masks[idx] = 0xFFFFFFFF
+    if any(m != 0xFFFFFFFF for m in patched_masks):
+        done_hits = _find_all_masked_offsets(buf, patched, patched_masks)
+    else:
+        done_needle = struct.pack(f"<{len(patched)}I", *patched)
+        done_hits = _find_all_offsets(buf, done_needle)
     if len(done_hits) == 1:
         return RuleResult(rule.name, "already_patched", done_hits[0] + rule.target_idx * 4, "already patched")
 
@@ -364,7 +439,11 @@ def apply_rule(buf: bytearray, rule: Arm64PatternRule) -> RuleResult:
         return res
     if res.status != "matched" or res.offset is None:
         return res
-    struct.pack_into("<I", buf, res.offset, rule.replacement)
+    repl = rule.replacement
+    if rule.dynamic_cbz_to_b:
+        orig_w = struct.unpack_from("<I", buf, res.offset)[0]
+        repl = _cbz_to_uncond_b(orig_w)
+    struct.pack_into("<I", buf, res.offset, repl)
     for rel_word, val in rule.extra_words:
         struct.pack_into("<I", buf, res.offset + rel_word * 4, val)
     return RuleResult(rule.name, "matched", res.offset, "patched")
@@ -495,17 +574,20 @@ def run_audit(
         "mode": "apply" if apply_changes else "verify",
         "targets": {},
         "unmatched_targets": [],
+        "optional_unmatched_targets": [],
         "missing_targets": [],
     }
     for key in selected:
         target = TARGETS[key]
         src = _resolve_binary_path(target, root26_mount, se2_dir, ios15_dir)
         if src is None:
-            report["missing_targets"].append(key)  # type: ignore[union-attr]
+            if not target.optional:
+                report["missing_targets"].append(key)  # type: ignore[union-attr]
             report["targets"][key] = {  # type: ignore[index]
                 "key": key,
                 "rel_path": target.rel_path,
                 "source_kind": target.source_kind,
+                "optional": target.optional,
                 "status": "missing",
             }
             print(f"  [missing] {key} ({target.rel_path})")
@@ -513,9 +595,13 @@ def run_audit(
         dst_rel = target.out_rel_path or target.rel_path
         dst = (out_dir / dst_rel) if (apply_changes and out_dir is not None) else None
         res = inspect_or_patch_target(target, src, apply_changes=apply_changes, out_path=dst)
+        res["optional"] = target.optional
         report["targets"][key] = res  # type: ignore[index]
         if res["status"] == "needs_reverification":
-            report["unmatched_targets"].append(key)  # type: ignore[union-attr]
+            if target.optional:
+                report["optional_unmatched_targets"].append(key)  # type: ignore[union-attr]
+            else:
+                report["unmatched_targets"].append(key)  # type: ignore[union-attr]
     return report
 
 

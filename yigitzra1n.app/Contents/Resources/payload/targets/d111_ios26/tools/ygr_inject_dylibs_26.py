@@ -65,6 +65,9 @@ DYLIB_SPECS: Tuple[Dict[str, object], ...] = (
         ],
         "target_rel": "Applications/Compass.app/Compass",
         "target_ident": "com.apple.compass",
+        "extra_targets": (
+            ("Applications/Measure.app/Measure", "com.apple.measure"),
+        ),
     },
     {
         "name": "libygr_camera.dylib",
@@ -227,30 +230,35 @@ def inject_overlay_targets(
         name = str(spec["name"])
         if not (dylib_root / name).is_file():
             continue
-        target_rel = str(spec["target_rel"])
-        target = stage_dir / target_rel
-        copied_from_root = False
-        if not target.is_file():
-            if (
-                not target_rel.startswith("Applications/")
-                and root26_mount is not None
-                and (root26_mount / target_rel).is_file()
-            ):
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(root26_mount / target_rel, target)
-                os.chmod(target, 0o755)
-                copied_from_root = True
-            else:
-                continue
-        if copied_from_root:
-            if retarget_mod is None:
-                if str(TOOLS_DIR) not in sys.path:
-                    sys.path.insert(0, str(TOOLS_DIR))
-                import ygr_arm64_retarget_26 as _ret26  # type: ignore
+        target_pairs: List[Tuple[str, str]] = [
+            (str(spec["target_rel"]), str(spec["target_ident"])),
+        ]
+        for extra_rel, extra_ident in spec.get("extra_targets", ()):  # type: ignore[union-attr]
+            target_pairs.append((str(extra_rel), str(extra_ident)))
+        for target_rel, target_ident in target_pairs:
+            target = stage_dir / target_rel
+            copied_from_root = False
+            if not target.is_file():
+                if (
+                    not target_rel.startswith("Applications/")
+                    and root26_mount is not None
+                    and (root26_mount / target_rel).is_file()
+                ):
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(root26_mount / target_rel, target)
+                    os.chmod(target, 0o755)
+                    copied_from_root = True
+                else:
+                    continue
+            if copied_from_root:
+                if retarget_mod is None:
+                    if str(TOOLS_DIR) not in sys.path:
+                        sys.path.insert(0, str(TOOLS_DIR))
+                    import ygr_arm64_retarget_26 as _ret26  # type: ignore
 
-                retarget_mod = _ret26
-            retarget_mod.retarget_binary(str(target), str(spec["target_ident"]), None)
-        results.append(inject_target(target, target, f"/usr/lib/{name}", str(spec["target_ident"])))
+                    retarget_mod = _ret26
+                retarget_mod.retarget_binary(str(target), target_ident, None)
+            results.append(inject_target(target, target, f"/usr/lib/{name}", target_ident))
     if results:
         verify_script = TOOLS_DIR / "verify_arm64_clean.py"
         if verify_script.is_file():

@@ -52,6 +52,13 @@ static bool unlock_pages(void *addr, size_t len) {
                       0, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) == KERN_SUCCESS;
 }
 
+static void relock_pages(void *addr, size_t len) {
+    uintptr_t lo = (uintptr_t)addr & ~(uintptr_t)0x3fff;
+    uintptr_t hi = ((uintptr_t)addr + len + 0x3fff) & ~(uintptr_t)0x3fff;
+    (void)vm_protect(mach_task_self(), (vm_address_t)lo, (vm_size_t)(hi - lo),
+                     0, VM_PROT_READ);
+}
+
 static void apply_ios26_d79_profile(uintptr_t *entry, uint8_t *row) {
     /* iOS 26.7.5 AVFCapture / CMCapture D79 profile (0x1c0 bytes):
      * +0x140 = 240 (1080p slomo max fps -> 120 on A10)
@@ -65,6 +72,8 @@ static void apply_ios26_d79_profile(uintptr_t *entry, uint8_t *row) {
             *(int64_t *)(row + 0x110) = 120;
             *(int64_t *)(row + 0x140) = 30;
             entry[0] = (uintptr_t)kA10WideGroup;
+            relock_pages(row, 0x190u);
+            relock_pages(entry, 16);
         }
         return;
     }
@@ -72,7 +81,12 @@ static void apply_ios26_d79_profile(uintptr_t *entry, uint8_t *row) {
     *(int64_t *)(row + 0x140) = 120;
     *(int64_t *)(row + 0x168) = 30;
     *(int64_t *)(row + 0x170) = 30;
+    if (*(int64_t *)(row + 0x178) == 60) {
+        *(int64_t *)(row + 0x178) = 30;
+    }
     entry[0] = (uintptr_t)kA10WideGroup;
+    relock_pages(row, YGR_AV_PROFILE_BYTES);
+    relock_pages(entry, 16);
 }
 
 static void on_avf_image(const struct mach_header *raw_mh, intptr_t slide) {

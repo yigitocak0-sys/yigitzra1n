@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+from __future__ import annotations
 import concurrent.futures
 import os
 import plistlib
@@ -135,183 +136,234 @@ def fetch_member(url: str, entries: dict, name: str, dst: str) -> None:
     except Exception:
         _ygr_dl = None
 
-    if csize > 32 * 1024 * 1024:
-        chunk_sz = 32 * 1024 * 1024
-        n_chunks = (csize + chunk_sz - 1) // chunk_sz
-        done_log = tmp + ".done"
-        completed: set[int] = set()
-        if os.path.exists(tmp) and os.path.getsize(tmp) == csize and os.path.exists(done_log):
+    for dl_try in range(2):
+        if csize > 32 * 1024 * 1024:
+            chunk_sz = 32 * 1024 * 1024
+            n_chunks = (csize + chunk_sz - 1) // chunk_sz
+            done_log = tmp + ".done"
+            meta_hdr = f"#meta|{url}|{data_off}|{csize}|{crc32_exp}"
+            completed: set[int] = set()
+            if os.path.exists(tmp) and os.path.getsize(tmp) == csize and os.path.exists(done_log):
+                try:
+                    with open(done_log, "r", encoding="utf-8") as _df:
+                        lines = [ln.strip() for ln in _df if ln.strip()]
+                    if lines and lines[0] == meta_hdr:
+                        completed = {int(x) for x in lines[1:] if x.isdigit()}
+                    else:
+                        completed = set()
+                except Exception:
+                    completed = set()
+            if not completed:
+                with open(tmp, "wb") as f:
+                    f.truncate(csize)
+                    f.flush()
+                    os.fsync(f.fileno())
+                with open(done_log, "w", encoding="utf-8") as _df:
+                    _df.write(meta_hdr + "\n")
+                    _df.flush()
+                    os.fsync(_df.fileno())
+            done = [len(completed)]
+            done_bytes = [sum(min(chunk_sz, csize - idx * chunk_sz) for idx in completed if 0 <= idx < n_chunks)]
+            active_parts: dict[int, str] = {}
+            lock = threading.Lock()
+            stop_mon = threading.Event()
+            if done[0] > 0:
+                print(f"  [resume] {done[0]}/{n_chunks} chunks already saved in {os.path.basename(tmp)}", flush=True)
+            if _ygr_dl is not None:
+                _ygr_dl.emit_dl_progress(_dl_label, done_bytes[0], csize, _dl_t0, force=True)
+
+            def _mon_chunks():
+                if _ygr_dl is None:
+                    return
+                while not stop_mon.wait(0.6):
+                    with lock:
+                        inflight = 0
+                        for pp in active_parts.values():
+                            try:
+                                inflight += os.path.getsize(pp)
+                            except OSError:
+                                pass
+                        cur_b = min(csize, done_bytes[0] + inflight)
+                    _ygr_dl.emit_dl_progress(_dl_label, cur_b, csize, _dl_t0)
+
+            mon_thr = threading.Thread(target=_mon_chunks, daemon=True)
+            mon_thr.start()
+
+            def dl_chunk(idx: int):
+                if idx in completed:
+                    return
+                rel_s = idx * chunk_sz
+                rel_e = min(rel_s + chunk_sz - 1, csize - 1)
+                part_file = f"{tmp}.c{idx:04d}"
+                expected = rel_e - rel_s + 1
+                with lock:
+                    active_parts[idx] = part_file
+                try:
+                    if not (os.path.exists(part_file) and os.path.getsize(part_file) == expected):
+                        for attempt in range(12):
+                            cmd = [
+                                "curl", "-fsSL", "--speed-limit", "4096", "--speed-time", "45",
+                                "--connect-timeout", "25", "--retry", "2", "--retry-delay", "2",
+                                "--retry-connrefused",
+                                "-r", f"{data_off + rel_s}-{data_off + rel_e}",
+                                "-w", "%{http_code}",
+                                "-o", part_file, url,
+                            ]
+                            if attempt % 2 == 1:
+                                cmd.insert(1, "--http1.1")
+                            if attempt >= 2:
+                                cmd.insert(1, "-4")
+                            r_c = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                            http_code = (r_c.stdout or "").strip()
+                            if (
+                                r_c.returncode == 0
+                                and http_code == "206"
+                                and os.path.exists(part_file)
+                                and os.path.getsize(part_file) == expected
+                            ):
+                                break
+                            if os.path.exists(part_file):
+                                try:
+                                    os.remove(part_file)
+                                except OSError:
+                                    pass
+                            time.sleep(min(12, 2 + attempt))
+                        else:
+                            raise RuntimeError(f"Chunk {idx} failed after retries")
+                    with lock:
+                        try:
+                            with open(part_file, "rb") as pf, open(tmp, "r+b") as out:
+                                out.seek(rel_s)
+                                while True:
+                                    b = pf.read(4 * 1024 * 1024)
+                                    if not b:
+                                        break
+                                    out.write(b)
+                                out.flush()
+                                os.fsync(out.fileno())
+                        except OSError as exc:
+                            raise RuntimeError(
+                                f"Local disk I/O error writing {tmp} (errno={exc.errno}: {exc.strerror}). "
+                                "Check free space and avoid NTFS/FAT or unstable external drives."
+                            ) from exc
+                        os.remove(part_file)
+                        active_parts.pop(idx, None)
+                        with open(done_log, "a", encoding="utf-8") as df:
+                            df.write(f"{idx}\n")
+                            df.flush()
+                            os.fsync(df.fileno())
+                        done[0] += 1
+                        done_bytes[0] = min(csize, done_bytes[0] + expected)
+                        if _ygr_dl is not None:
+                            _ygr_dl.emit_dl_progress(_dl_label, done_bytes[0], csize, _dl_t0)
+                        elif done[0] % 8 == 0 or done[0] == n_chunks:
+                            print(f"  [{done[0]}/{n_chunks}] {min(done[0]*chunk_sz, csize)/1048576:.0f}/{csize/1048576:.0f} MB", flush=True)
+                finally:
+                    with lock:
+                        active_parts.pop(idx, None)
+
             try:
-                completed = {int(x) for x in open(done_log).read().split() if x.isdigit()}
-            except Exception:
-                completed = set()
-        else:
-            with open(tmp, "wb") as f:
-                f.truncate(csize)
+                with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+                    futs = [ex.submit(dl_chunk, i) for i in range(n_chunks)]
+                    for f in futs:
+                        f.result()
+            finally:
+                stop_mon.set()
+                mon_thr.join(timeout=1.5)
+            if _ygr_dl is not None:
+                _ygr_dl.emit_dl_progress(_dl_label, csize, csize, _dl_t0, done=True, force=True)
             if os.path.exists(done_log):
                 os.remove(done_log)
-        done = [len(completed)]
-        done_bytes = [sum(min(chunk_sz, csize - idx * chunk_sz) for idx in completed if 0 <= idx < n_chunks)]
-        active_parts: dict[int, str] = {}
-        lock = threading.Lock()
-        stop_mon = threading.Event()
-        if done[0] > 0:
-            print(f"  [resume] {done[0]}/{n_chunks} chunks already saved in {os.path.basename(tmp)}", flush=True)
-        if _ygr_dl is not None:
-            _ygr_dl.emit_dl_progress(_dl_label, done_bytes[0], csize, _dl_t0, force=True)
-
-        def _mon_chunks():
-            if _ygr_dl is None:
-                return
-            while not stop_mon.wait(0.6):
-                with lock:
-                    inflight = 0
-                    for pp in active_parts.values():
-                        try:
-                            inflight += os.path.getsize(pp)
-                        except OSError:
-                            pass
-                    cur_b = min(csize, done_bytes[0] + inflight)
-                _ygr_dl.emit_dl_progress(_dl_label, cur_b, csize, _dl_t0)
-
-        mon_thr = threading.Thread(target=_mon_chunks, daemon=True)
-        mon_thr.start()
-
-        def dl_chunk(idx: int):
-            if idx in completed:
-                return
-            rel_s = idx * chunk_sz
-            rel_e = min(rel_s + chunk_sz - 1, csize - 1)
-            part_file = f"{tmp}.c{idx:04d}"
-            expected = rel_e - rel_s + 1
-            with lock:
-                active_parts[idx] = part_file
-            try:
-                if not (os.path.exists(part_file) and os.path.getsize(part_file) == expected):
-                    for attempt in range(12):
-                        cmd = [
-                            "curl", "-fsSL", "--speed-limit", "4096", "--speed-time", "45",
-                            "--connect-timeout", "25", "--retry", "2", "--retry-delay", "2",
-                            "--retry-connrefused",
-                            "-r", f"{data_off + rel_s}-{data_off + rel_e}",
-                            "-o", part_file, url,
-                        ]
-                        if attempt % 2 == 1:
-                            cmd.insert(1, "--http1.1")
-                        if attempt >= 2:
-                            cmd.insert(1, "-4")
-                        rc = subprocess.call(cmd, stderr=subprocess.DEVNULL)
-                        if rc == 0 and os.path.exists(part_file) and os.path.getsize(part_file) == expected:
-                            break
-                        time.sleep(min(12, 2 + attempt))
-                    else:
-                        raise RuntimeError(f"Chunk {idx} failed after retries")
-                with lock:
-                    try:
-                        with open(part_file, "rb") as pf, open(tmp, "r+b") as out:
-                            out.seek(rel_s)
-                            while True:
-                                b = pf.read(4 * 1024 * 1024)
-                                if not b:
-                                    break
-                                out.write(b)
-                            out.flush()
-                    except OSError as exc:
-                        raise RuntimeError(
-                            f"Local disk I/O error writing {tmp} (errno={exc.errno}: {exc.strerror}). "
-                            "Check free space and avoid NTFS/FAT or unstable external drives."
-                        ) from exc
-                    os.remove(part_file)
-                    active_parts.pop(idx, None)
-                    with open(done_log, "a") as df:
-                        df.write(f"{idx}\n")
-                    done[0] += 1
-                    done_bytes[0] = min(csize, done_bytes[0] + expected)
-                    if _ygr_dl is not None:
-                        _ygr_dl.emit_dl_progress(_dl_label, done_bytes[0], csize, _dl_t0)
-                    elif done[0] % 8 == 0 or done[0] == n_chunks:
-                        print(f"  [{done[0]}/{n_chunks}] {min(done[0]*chunk_sz, csize)/1048576:.0f}/{csize/1048576:.0f} MB", flush=True)
-            finally:
-                with lock:
-                    active_parts.pop(idx, None)
-
-        try:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
-                futs = [ex.submit(dl_chunk, i) for i in range(n_chunks)]
-                for f in futs:
-                    f.result()
-        finally:
-            stop_mon.set()
-            mon_thr.join(timeout=1.5)
-        if _ygr_dl is not None:
-            _ygr_dl.emit_dl_progress(_dl_label, csize, csize, _dl_t0, done=True, force=True)
-        if os.path.exists(done_log):
-            os.remove(done_log)
-    else:
-        for attempt in range(5):
-            cmd = [
-                "curl", "--http1.1", "-fsSL", "--retry", "5", "--retry-delay", "1",
-                "--retry-all-errors", "--retry-connrefused", "--connect-timeout", "25",
-                "-r", f"{data_off}-{data_off + csize - 1}", "-o", tmp, url,
-            ]
-            if attempt >= 1:
-                cmd.insert(1, "-4")
-            if subprocess.call(cmd, stderr=subprocess.DEVNULL) == 0 and os.path.exists(tmp) and os.path.getsize(tmp) == csize:
-                break
-            time.sleep(min(8, 1 + attempt))
         else:
-            raise RuntimeError(f"Download failed for {name}")
-    if method == 0:
-        calc_crc = 0
-        calc_sz = 0
-        with open(tmp, "rb") as fin:
-            while True:
-                chunk = fin.read(4 * 1024 * 1024)
-                if not chunk:
+            for attempt in range(5):
+                cmd = [
+                    "curl", "--http1.1", "-fsSL", "--retry", "5", "--retry-delay", "1",
+                    "--retry-all-errors", "--retry-connrefused", "--connect-timeout", "25",
+                    "-r", f"{data_off}-{data_off + csize - 1}",
+                    "-w", "%{http_code}",
+                    "-o", tmp, url,
+                ]
+                if attempt >= 1:
+                    cmd.insert(1, "-4")
+                r_s = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                http_code = (r_s.stdout or "").strip()
+                if r_s.returncode == 0 and http_code == "206" and os.path.exists(tmp) and os.path.getsize(tmp) == csize:
                     break
-                calc_crc = zlib.crc32(chunk, calc_crc)
-                calc_sz += len(chunk)
-        if calc_sz != usize or (crc32_exp and (calc_crc & 0xFFFFFFFF) != crc32_exp):
-            os.remove(tmp)
-            raise RuntimeError(f"Integrity check failed for {name} (size {calc_sz}/{usize}, crc {calc_crc & 0xFFFFFFFF:#x}/{crc32_exp:#x})")
-        os.replace(tmp, dst)
-    elif method == 8:
-        dec_tmp = dst + ".dec"
-        calc_crc = 0
-        calc_sz = 0
-        try:
-            with open(tmp, "rb") as fin, open(dec_tmp, "wb") as fout:
-                dec = zlib.decompressobj(-15)
+                time.sleep(min(8, 1 + attempt))
+            else:
+                raise RuntimeError(f"Download failed for {name}")
+        if method == 0:
+            calc_crc = 0
+            calc_sz = 0
+            with open(tmp, "rb") as fin:
                 while True:
                     chunk = fin.read(4 * 1024 * 1024)
                     if not chunk:
                         break
-                    out_b = dec.decompress(chunk)
-                    if out_b:
-                        fout.write(out_b)
-                        calc_crc = zlib.crc32(out_b, calc_crc)
-                        calc_sz += len(out_b)
-                tail_b = dec.flush()
-                if tail_b:
-                    fout.write(tail_b)
-                    calc_crc = zlib.crc32(tail_b, calc_crc)
-                    calc_sz += len(tail_b)
-                if not dec.eof:
-                    raise RuntimeError(f"Truncated deflate stream for {name}")
-        except Exception:
-            for p_rm in (tmp, dec_tmp):
-                if os.path.exists(p_rm):
-                    os.remove(p_rm)
-            raise
-        if calc_sz != usize or (crc32_exp and (calc_crc & 0xFFFFFFFF) != crc32_exp):
-            for p_rm in (tmp, dec_tmp):
-                if os.path.exists(p_rm):
-                    os.remove(p_rm)
-            raise RuntimeError(f"Integrity check failed for {name} (size {calc_sz}/{usize}, crc {calc_crc & 0xFFFFFFFF:#x}/{crc32_exp:#x})")
-        os.remove(tmp)
-        os.replace(dec_tmp, dst)
-    else:
-        raise RuntimeError(f"Unsupported zip method {method}")
+                    calc_crc = zlib.crc32(chunk, calc_crc)
+                    calc_sz += len(chunk)
+            if calc_sz != usize or (crc32_exp and (calc_crc & 0xFFFFFFFF) != crc32_exp):
+                for p_rm in (tmp, tmp + ".done"):
+                    if os.path.exists(p_rm):
+                        os.remove(p_rm)
+                if dl_try == 0:
+                    print(
+                        f"  [!] Integrity check failed for {name} "
+                        f"(size {calc_sz}/{usize}, crc {calc_crc & 0xFFFFFFFF:#x}/{crc32_exp:#x}) — cleaning and retrying once...",
+                        flush=True,
+                    )
+                    continue
+                raise RuntimeError(f"Integrity check failed for {name} (size {calc_sz}/{usize}, crc {calc_crc & 0xFFFFFFFF:#x}/{crc32_exp:#x})")
+            os.replace(tmp, dst)
+            break
+        elif method == 8:
+            dec_tmp = dst + ".dec"
+            calc_crc = 0
+            calc_sz = 0
+            try:
+                with open(tmp, "rb") as fin, open(dec_tmp, "wb") as fout:
+                    dec = zlib.decompressobj(-15)
+                    while True:
+                        chunk = fin.read(4 * 1024 * 1024)
+                        if not chunk:
+                            break
+                        out_b = dec.decompress(chunk)
+                        if out_b:
+                            fout.write(out_b)
+                            calc_crc = zlib.crc32(out_b, calc_crc)
+                            calc_sz += len(out_b)
+                    tail_b = dec.flush()
+                    if tail_b:
+                        fout.write(tail_b)
+                        calc_crc = zlib.crc32(tail_b, calc_crc)
+                        calc_sz += len(tail_b)
+                    if not dec.eof:
+                        raise RuntimeError(f"Truncated deflate stream for {name}")
+            except Exception:
+                for p_rm in (tmp, tmp + ".done", dec_tmp):
+                    if os.path.exists(p_rm):
+                        os.remove(p_rm)
+                if dl_try == 0:
+                    print(f"  [!] Deflate stream error for {name} — cleaning and retrying once...", flush=True)
+                    continue
+                raise
+            if calc_sz != usize or (crc32_exp and (calc_crc & 0xFFFFFFFF) != crc32_exp):
+                for p_rm in (tmp, tmp + ".done", dec_tmp):
+                    if os.path.exists(p_rm):
+                        os.remove(p_rm)
+                if dl_try == 0:
+                    print(
+                        f"  [!] Integrity check failed for {name} "
+                        f"(size {calc_sz}/{usize}, crc {calc_crc & 0xFFFFFFFF:#x}/{crc32_exp:#x}) — cleaning and retrying once...",
+                        flush=True,
+                    )
+                    continue
+                raise RuntimeError(f"Integrity check failed for {name} (size {calc_sz}/{usize}, crc {calc_crc & 0xFFFFFFFF:#x}/{crc32_exp:#x})")
+            os.remove(tmp)
+            os.replace(dec_tmp, dst)
+            break
+        else:
+            raise RuntimeError(f"Unsupported zip method {method}")
     print(f"OK   {os.path.relpath(dst, BASE)} ({os.path.getsize(dst)/1048576:.2f} MB)", flush=True)
 
 def manifest_path(bm: dict, board: str, behavior: str, key: str):
@@ -390,11 +442,43 @@ def _remove_aea_cache(aea_path: str) -> None:
             pass
 
 
+def _is_transient_fcs_key_err(msg: str) -> bool:
+    low = (msg or "").lower()
+    for tok in (
+        "fcs-key",
+        "dial tcp",
+        "tls",
+        "x509",
+        "timeout",
+        "timed out",
+        "eof",
+        "connection reset",
+        "connection refused",
+        "no such host",
+        "temporary failure",
+        "network is unreachable",
+        "i/o timeout",
+    ):
+        if tok in low:
+            return True
+    return False
+
+
 def _decrypt_aea_once(ipsw_bin: str, aea: str, out_dir: str, dst: str) -> None:
     shutil.rmtree(out_dir, ignore_errors=True)
     os.makedirs(out_dir, exist_ok=True)
     try:
-        subprocess.check_call([ipsw_bin, "fw", "aea", "-o", out_dir, aea], env=a10_host.tool_env())
+        r = subprocess.run(
+            [ipsw_bin, "fw", "aea", "-o", out_dir, aea],
+            env=a10_host.tool_env(),
+            capture_output=True,
+            text=True,
+        )
+        if r.returncode != 0:
+            detail = (r.stderr or r.stdout or "").strip()
+            if detail:
+                sys.stderr.write(detail + "\n")
+            raise RuntimeError(f"ipsw fw aea exited {r.returncode}: {detail[-400:]}")
         found = []
         for root_d, _, fnames in os.walk(out_dir):
             for fn in fnames:
@@ -417,25 +501,42 @@ def _decrypt_aea_once(ipsw_bin: str, aea: str, out_dir: str, dst: str) -> None:
 
 def _decrypt_aea_with_retry(ipsw_bin: str, aea: str, out_dir: str, dst: str, redownload_fn) -> None:
     for attempt in range(2):
-        print(f"DEC  {os.path.basename(aea)} via ipsw fw aea...", flush=True)
-        try:
-            _decrypt_aea_once(ipsw_bin, aea, out_dir, dst)
-            _remove_aea_cache(aea)
-            return
-        except (subprocess.CalledProcessError, RuntimeError, OSError) as exc:
-            _remove_aea_cache(aea)
-            if attempt == 0:
-                print(
-                    f"[!] AEA decryption failed for {os.path.basename(aea)} ({exc}). "
-                    "Deleted corrupt cache and re-downloading once...",
-                    flush=True,
-                )
-                redownload_fn()
-            else:
-                raise RuntimeError(
-                    f"AEA decryption failed for {os.path.basename(aea)} even after fresh re-download ({exc}). "
-                    "Corrupt .aea cache was removed; check network stability, RAM, and free disk space, then retry prepare."
-                ) from exc
+        last_exc: Exception | None = None
+        for fcs_try in range(4):
+            print(f"DEC  {os.path.basename(aea)} via ipsw fw aea{'' if fcs_try == 0 else f' (fcs-key retry {fcs_try}/3)'}...", flush=True)
+            try:
+                _decrypt_aea_once(ipsw_bin, aea, out_dir, dst)
+                _remove_aea_cache(aea)
+                return
+            except (subprocess.CalledProcessError, RuntimeError, OSError) as exc:
+                last_exc = exc
+                if _is_transient_fcs_key_err(str(exc)):
+                    if fcs_try < 3:
+                        wait_s = min(15, 3 * (fcs_try + 1))
+                        print(
+                            f"[!] Transient fcs-key/network error decrypting {os.path.basename(aea)} — keeping cached .aea and retrying in {wait_s}s...",
+                            flush=True,
+                        )
+                        time.sleep(wait_s)
+                        continue
+                    raise RuntimeError(
+                        f"AEA fcs-key fetch failed for {os.path.basename(aea)} after 4 attempts ({exc}). "
+                        "Cached .aea archive was preserved — check internet/DNS/firewall and retry prepare."
+                    ) from exc
+                break
+        _remove_aea_cache(aea)
+        if attempt == 0:
+            print(
+                f"[!] AEA decryption failed for {os.path.basename(aea)} ({last_exc}). "
+                "Deleted corrupt cache and re-downloading once...",
+                flush=True,
+            )
+            redownload_fn()
+        else:
+            raise RuntimeError(
+                f"AEA decryption failed for {os.path.basename(aea)} even after fresh re-download ({last_exc}). "
+                "Corrupt .aea cache was removed; check network stability, RAM, and free disk space, then retry prepare."
+            ) from last_exc
 
 
 def cmd_18images():
@@ -494,7 +595,7 @@ def cmd_15files(board: str = "d111ap"):
     )
     pat2 = re.compile(
         r"^System/Library/Carrier Bundles/iPhone/("
-        r"[^/]+\.bundle/(Info\.plist|overrides_D101_D111\.(der\.pri|plist)|signatures/overrides_D101_D111\.plist)|"
+        r"[^/]+\.bundle/(Info\.plist|overrides_(D101_D111|D10_D11)\.(der\.pri|plist)|signatures/overrides_(D101_D111|D10_D11)\.plist)|"
         r"Default\.bundle/(global_setting_[A-Z]\.gri|signatures/common\.plist))$"
     )
     if a10_host.IS_LINUX:

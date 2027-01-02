@@ -189,7 +189,7 @@ struct MessagesView: View {
                             Spacer()
                         }
                     }
-                    .disabled(isPosting || titleText.trimmingCharacters(in: .whitespaces).count < 6 || bodyText.trimmingCharacters(in: .whitespaces).count < 10)
+                    .disabled(isPosting || titleText.trimmingCharacters(in: .whitespacesAndNewlines).count < 6 || bodyText.trimmingCharacters(in: .whitespacesAndNewlines).count < 10)
                 } header: {
                     Text(YGText.t("Foruma konu aç", "Open a forum topic"))
                 } footer: {
@@ -301,22 +301,31 @@ struct MessagesView: View {
             .onAppear {
                 loadTopics(silent: true)
             }
+            .onChange(of: state.status?.deviceClientId) { cid in
+                if let cid = cid, !cid.isEmpty, topics.isEmpty {
+                    loadTopics(silent: true)
+                }
+            }
             .onChange(of: selectedPhotoItem) { item in
                 guard let item = item else { return }
                 Task {
-                    if let raw = try? await item.loadTransferable(type: Data.self),
-                       let img = UIImage(data: raw),
-                       let jpg = img.jpegData(compressionQuality: 0.8),
-                       jpg.count <= 5 * 1024 * 1024 {
-                        await MainActor.run {
-                            if attachments.count < 5 {
-                                attachments.append(ForumTopicUploadFile(
-                                    name: "photo-\(attachments.count + 1).jpg",
-                                    contentType: "image/jpeg",
-                                    data: jpg
-                                ))
-                            }
-                            selectedPhotoItem = nil
+                    let loaded = try? await item.loadTransferable(type: Data.self)
+                    await MainActor.run {
+                        selectedPhotoItem = nil
+                        guard let raw = loaded, let img = UIImage(data: raw), let jpg = img.jpegData(compressionQuality: 0.8) else {
+                            errorMsg = YGText.t("Seçilen fotoğraf okunamadı.", "Could not process selected photo.")
+                            return
+                        }
+                        if jpg.count > 5 * 1024 * 1024 {
+                            errorMsg = YGText.t("Fotoğraf 5 MB sınırını aşıyor.", "Photo exceeds the 5 MB limit.")
+                            return
+                        }
+                        if attachments.count < 5 {
+                            attachments.append(ForumTopicUploadFile(
+                                name: "photo-\(attachments.count + 1).jpg",
+                                contentType: "image/jpeg",
+                                data: jpg
+                            ))
                         }
                     }
                 }
@@ -381,9 +390,12 @@ struct MessagesView: View {
                         }
                         .disabled(state.isCreatingForumAccount)
                     } else {
-                        Button(YGText.t("Forum ve Verilerim'i Aç", "Open Forum & My Data")) {
+                        Button(state.isOpeningForum
+                               ? YGText.t("Açılıyor...", "Opening...")
+                               : YGText.t("Forum ve Verilerim'i Aç", "Open Forum & My Data")) {
                             state.openInForum()
                         }
+                        .disabled(state.isOpeningForum)
                     }
                 }
             }

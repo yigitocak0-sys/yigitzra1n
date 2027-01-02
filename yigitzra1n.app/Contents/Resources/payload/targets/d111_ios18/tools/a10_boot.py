@@ -134,13 +134,23 @@ def _restore_linux_usb_env() -> None:
             except Exception:
                 pass
         if restarted_mux:
-            deadline = time.monotonic() + 3.0
-            while time.monotonic() < deadline and not os.path.exists("/var/run/usbmuxd"):
+            deadline = time.monotonic() + 4.0
+            while time.monotonic() < deadline:
+                if os.path.exists("/var/run/usbmuxd"):
+                    import socket as _sock
+                    try:
+                        with _sock.socket(_sock.AF_UNIX, _sock.SOCK_STREAM) as _s:
+                            _s.settimeout(0.5)
+                            _s.connect("/var/run/usbmuxd")
+                        break
+                    except OSError:
+                        pass
                 time.sleep(0.1)
 
 def _script_sha8() -> str:
     try:
-        return hashlib.sha256(open(__file__, "rb").read()).hexdigest()[:8]
+        with open(__file__, "rb") as _sf:
+            return hashlib.sha256(_sf.read()).hexdigest()[:8]
     except Exception:
         return "unknown"
 
@@ -191,8 +201,8 @@ def _cleanup_stale_checkra1n() -> None:
 def _cleanup_stale_boot_procs() -> None:
     _cleanup_stale_checkra1n()
     for pat in (
-        f"{OPENRA1N} {PONGO_BIN}",
-        f"{PALERA1N} -",
+        re.escape(OPENRA1N) + r"[[:space:]]+" + re.escape(PONGO_BIN),
+        re.escape(PALERA1N) + r"[[:space:]]+-",
     ):
         if not pat.strip():
             continue
@@ -288,7 +298,7 @@ def _run_palera1n(cmd: list[str], timeout: float = 90.0, check: bool = False) ->
                     )
                 return subprocess.CompletedProcess(cmd, 124, stdout=raw_out, stderr=""), False
 
-            if checkmate_t is not None and not reminded and (time.monotonic() - checkmate_t) >= 6.0 and not is_pongo_connected():
+            if checkmate_t is not None and not reminded and (time.monotonic() - checkmate_t) >= 6.0 and not _is_pongo_visible_passive():
                 print("        [*] Still waiting for PongoOS — briefly unplug & replug Lightning cable now (use USB-A if on USB-C).", flush=True)
                 reminded = True
 
@@ -453,7 +463,7 @@ def _run_turdusra1n(cmd: list[str], timeout: float = 90.0) -> tuple[subprocess.C
                 break
 
             if watch_stage and watch_t is not None and watch_stage not in reminded_stages and (time.monotonic() - watch_t) >= 6.0:
-                if not (is_pongo_connected() or _is_pongo_visible_sysfs()):
+                if not _is_pongo_visible_passive():
                     print(
                         "        [*] Still waiting for USB re-enumeration — briefly unplug & replug Lightning cable for 1s (do NOT hold buttons).",
                         flush=True,
@@ -506,6 +516,17 @@ def _run_turdusra1n(cmd: list[str], timeout: float = 90.0) -> tuple[subprocess.C
     rc = proc.returncode if proc.returncode is not None else 1
     return subprocess.CompletedProcess(cmd, rc, stdout=raw_out, stderr=""), early_reason
 
+def _target_id_for_board(board: str) -> str:
+    ios_ver = (os.environ.get("YGR_IOS_VER") or "").strip()
+    suffix = "ios26" if ios_ver.startswith("26") else "ios18"
+    short_map = {
+        "d101ap": "d101",
+        "d111ap": "d111",
+        "d10ap":  "d10",
+        "d11ap":  "d11",
+    }
+    return f"{short_map.get(board, 'd111')}_{suffix}"
+
 def _handle_post_llb_recovery(llb_img4: str | None, board: str, recovery_hits: int, first_rec_nonc: str) -> tuple[str, int, str]:
     info = query_irecovery()
     if info.get("MODE") != "Recovery":
@@ -552,13 +573,7 @@ def _handle_post_llb_recovery(llb_img4: str | None, board: str, recovery_hits: i
         print(f"  [!] Quarantined stale bundle in {bdir} (*.stale) — re-run 'install' (if restored/installed elsewhere) or 'boot' to re-sign.", flush=True)
         fix_recovery_autoboot()
         time.sleep(1.5)
-        tgt_map = {
-            "d101ap": "d101_ios18",
-            "d111ap": "d111_ios18",
-            "d10ap":  "d10_ios18",
-            "d11ap":  "d11_ios18",
-        }
-        tgt_id = tgt_map.get(board, "d111_ios18")
+        tgt_id = _target_id_for_board(board)
         sys.stderr.write(
             f"[!] Stale A10 LLB bundle detected (nonce mismatch; quarantined as *.stale). "
             f"Re-run 'yigitzra1n prepare --target {tgt_id}' or retry boot to regenerate LLB.\n"
@@ -788,29 +803,49 @@ class PongoSession:
         raise RuntimeError(f"Timed out waiting for PongoOS USB (0x05ac:0x4141){detail}")
 
     def close(self, after_bootx: bool = False):
+        dev = self.dev
+        ctx = self.ctx
+        self.dev = None
+        self.ctx = None
         if after_bootx:
-            self.dev = None
-            self.ctx = None
+            def _bg_close() -> None:
+                if dev:
+                    try:
+                        self.lib.libusb_close(dev)
+                    except Exception:
+                        pass
+                if ctx:
+                    try:
+                        self.lib.libusb_exit(ctx)
+                    except Exception:
+                        pass
+            t = threading.Thread(target=_bg_close, daemon=True)
+            t.start()
+            t.join(timeout=0.25)
             return
-        if self.dev:
+        if dev:
             try:
-                self.lib.libusb_release_interface(self.dev, 0)
+                self.lib.libusb_release_interface(dev, 0)
             except Exception:
                 pass
             try:
-                self.lib.libusb_close(self.dev)
+                self.lib.libusb_close(dev)
             except Exception:
                 pass
-            self.dev = None
-        if self.ctx:
-            _safe_libusb_exit(self.lib, self.ctx)
-            self.ctx = None
+        if ctx:
+            _safe_libusb_exit(self.lib, ctx)
 
-    def drain(self, verbose: bool = False):
+    def drain(self, verbose: bool = False, timeout_sec: float = 30.0):
         in_prog = ctypes.create_string_buffer(1)
         out_buf = ctypes.create_string_buffer(4096)
-        while True:
-            rc = self.lib.libusb_control_transfer(self.dev, 0xA1, 2, 0, 0, in_prog, 1, 5000)
+        deadline = time.monotonic() + timeout_sec
+        while time.monotonic() < deadline:
+            rc = -1
+            for _try in range(3):
+                rc = self.lib.libusb_control_transfer(self.dev, 0xA1, 2, 0, 0, in_prog, 1, 5000)
+                if rc >= 0 or rc not in (-7, -1):
+                    break
+                time.sleep(0.15)
             if rc < 0:
                 raise RuntimeError(f"Pongo status read failed: {rc}")
             r2 = self.lib.libusb_control_transfer(self.dev, 0xA1, 1, 0, 0, out_buf, 4096, 5000)
@@ -822,16 +857,23 @@ class PongoSession:
                         if ln.strip():
                             print(f"  [boot] {ln.strip()}", flush=True)
             if in_prog.raw[0] == 0:
-                break
+                self.lib.libusb_control_transfer(self.dev, 0x21, 4, 0xFFFF, 0, None, 0, 5000)
+                return
             time.sleep(0.05)
-        self.lib.libusb_control_transfer(self.dev, 0x21, 4, 0xFFFF, 0, None, 0, 5000)
+        raise RuntimeError(f"Pongo status drain timed out after {int(timeout_sec)}s")
 
     def upload_file(self, path: str, label: str = ""):
-        data = open(path, "rb").read()
+        with open(path, "rb") as _uf:
+            data = _uf.read()
         self.drain()
         _log_raw(f"[upload] {label or os.path.basename(path)} ({len(data)} B)")
         sz_buf = ctypes.create_string_buffer(struct.pack("<I", len(data)), 4)
-        rc = self.lib.libusb_control_transfer(self.dev, 0x21, 1, 0, 0, sz_buf, 4, 5000)
+        rc = -1
+        for _try in range(3):
+            rc = self.lib.libusb_control_transfer(self.dev, 0x21, 1, 0, 0, sz_buf, 4, 5000)
+            if rc >= 0 or rc not in (-7, -1):
+                break
+            time.sleep(0.15)
         if rc < 0:
             raise RuntimeError(f"Boot stage upload setup failed: {rc}")
         xfer = ctypes.c_int(0)
@@ -841,6 +883,9 @@ class PongoSession:
             n = min(chunk_sz, len(data) - pos)
             sub = ctypes.create_string_buffer(data[pos : pos + n], n)
             rc = self.lib.libusb_bulk_transfer(self.dev, 0x02, sub, n, ctypes.byref(xfer), 30000)
+            if rc in (-7, -1) and xfer.value == 0:
+                time.sleep(0.15)
+                rc = self.lib.libusb_bulk_transfer(self.dev, 0x02, sub, n, ctypes.byref(xfer), 30000)
             if rc != 0 or xfer.value != n:
                 raise RuntimeError(f"USB transfer failed @ {pos}: rc={rc} xfer={xfer.value}")
             pos += n
@@ -883,6 +928,26 @@ def _is_pongo_visible_sysfs() -> bool:
                 return True
     except Exception:
         return False
+    return False
+
+def _is_pongo_visible_macos() -> bool:
+    if not a10_host.IS_MACOS:
+        return False
+    try:
+        r = subprocess.run(
+            ["ioreg", "-p", "IOUSB", "-l", "-w", "0"],
+            capture_output=True, text=True, timeout=2.0,
+        )
+        txt = r.stdout or ""
+        return ("Pongo" in txt) or ('"idProduct" = 16705' in txt)
+    except Exception:
+        return False
+
+def _is_pongo_visible_passive() -> bool:
+    if a10_host.IS_LINUX:
+        return _is_pongo_visible_sysfs()
+    if a10_host.IS_MACOS:
+        return _is_pongo_visible_macos()
     return False
 
 def probe_pongo_usb() -> tuple[bool, int, bool]:
@@ -937,6 +1002,12 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
 
     _cleanup_stale_boot_procs()
     _prepare_linux_usb_env()
+    try:
+        return _boot_a10_impl(llb_img4, sep_im4p, rd_dmg=rd_dmg, boot_args=boot_args, with_overlay=with_overlay, expected_ecid=expected_ecid, direct_pongo=direct_pongo, board=board)
+    finally:
+        _restore_linux_usb_env()
+
+def _boot_a10_impl(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = None, boot_args: str | None = None, with_overlay: bool = True, expected_ecid: str | None = None, direct_pongo: bool = False, board: str = "d111ap"):
     try:
         os.makedirs(os.path.dirname(BOOT_LOG_PATH), exist_ok=True)
         with open(BOOT_LOG_PATH, "w", encoding="utf-8") as lf:
@@ -1313,13 +1384,7 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
                     fix_recovery_autoboot()
                     time.sleep(1.5)
                 if attempt_reason == "post_llb_recovery_bnch_mismatch":
-                    tgt_map = {
-                        "d101ap": "d101_ios18",
-                        "d111ap": "d111_ios18",
-                        "d10ap":  "d10_ios18",
-                        "d11ap":  "d11_ios18",
-                    }
-                    tgt_id = tgt_map.get(board, "d111_ios18")
+                    tgt_id = _target_id_for_board(board)
                     sys.stderr.write(
                         f"[!] Stale A10 LLB bundle detected (nonce mismatch; quarantined as *.stale). "
                         f"Re-run 'yigitzra1n prepare --target {tgt_id}' or retry boot to regenerate LLB.\n"
@@ -1402,7 +1467,7 @@ def boot_a10(llb_img4: str | None, sep_im4p: str | None, rd_dmg: str | None = No
             args = boot_args or SPLIT_BOOT_ARGS
             print(f"  [3/3] Handing off to 15.8.8 kernel ({args})...", flush=True)
             pongo.cmd(f"xargs {args}")
-            if "-v" in args.split():
+            if "-v" in args.split() or not has_bootlogo:
                 pongo.cmd("xfb")
             elif has_bootlogo:
                 pongo.cmd("bootlogo")

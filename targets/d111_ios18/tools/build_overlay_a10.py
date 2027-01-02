@@ -84,53 +84,6 @@ def copy_tree_merge(src: str, dst: str):
         for f in files:
             copy_any(os.path.join(root, f), os.path.join(tdir, f))
 
-CARRIER_OVERRIDE_TOKENS = (
-    "volte",
-    "ims",
-    "sms",
-    "mms",
-    "mnc",
-    "mcc",
-    "wificalling",
-    "wfc",
-    "supplementary",
-    "xcap",
-    "sip",
-    "csfb",
-    "eps",
-    "lte",
-    "apn",
-    "emergency",
-    "servicecenter",
-    "supportedsim",
-    "derpri",
-    "gri",
-    "callforwarding",
-    "callwaiting",
-    "callerid",
-    "tty",
-    "voice",
-)
-
-
-def _is_carrier_override_key(key: str) -> bool:
-    lk = key.lower()
-    return any(tok in lk for tok in CARRIER_OVERRIDE_TOKENS)
-
-
-def _merge_missing_dict(dst: dict, src: dict, filter_top: bool = False) -> int:
-    added = 0
-    for key, val in src.items():
-        if filter_top and (not isinstance(key, str) or not _is_carrier_override_key(key)):
-            continue
-        if key not in dst:
-            dst[key] = val
-            added += 1
-        elif isinstance(dst[key], dict) and isinstance(val, dict):
-            added += _merge_missing_dict(dst[key], val, filter_top=False)
-    return added
-
-
 def _load_plist_safe(path: str):
     try:
         with open(path, "rb") as f:
@@ -140,15 +93,124 @@ def _load_plist_safe(path: str):
         return None
 
 
+def generate_d79_tunings(tunings_dir: str, src_prefix: str) -> int:
+    if not os.path.isdir(tunings_dir):
+        return 0
+    prefix = f"{src_prefix.lower()}-"
+    written = 0
+    for sub in ("VPV5", "AU"):
+        sub_dir = os.path.join(tunings_dir, sub)
+        if not os.path.isdir(sub_dir):
+            continue
+        for name in sorted(os.listdir(sub_dir)):
+            if not name.startswith(prefix):
+                continue
+            src = os.path.join(sub_dir, name)
+            if os.path.islink(src) or not os.path.isfile(src):
+                continue
+            dst = os.path.join(sub_dir, "d79-" + name[len(prefix):])
+            raw = open(src, "rb").read()
+            out_bytes = raw
+            try:
+                obj = plistlib.loads(raw)
+                if isinstance(obj, dict):
+                    for key in ("name", "displayname"):
+                        val = obj.get(key)
+                        if isinstance(val, str) and val.startswith(prefix):
+                            obj[key] = "d79-" + val[len(prefix):]
+                    out_bytes = plistlib.dumps(obj, fmt=plistlib.FMT_BINARY)
+            except Exception:
+                out_bytes = raw
+            if os.path.lexists(dst):
+                os.remove(dst)
+            with open(dst, "wb") as df:
+                df.write(out_bytes)
+            os.chmod(dst, 0o644)
+            written += 1
+    return written
+
+
+def _prepare_linux_ldid_wrapper(td: str) -> dict[str, str]:
+    env = os.environ.copy()
+    if a10_host.IS_MACOS:
+        return env
+    real_ldid = shutil.which("ldid") or os.path.join(V5_ROOT, "tools", "host_bin", "linux-x86_64", "ldid")
+    if not real_ldid or not os.path.isfile(real_ldid):
+        return env
+    wrap_dir = os.path.join(td, "ldid_wrap")
+    os.makedirs(wrap_dir, exist_ok=True)
+    wrap_p = os.path.join(wrap_dir, "ldid")
+    wrap_src = f"""#!{sys.executable}
+from __future__ import annotations
+import os, plistlib, subprocess, sys, tempfile
+
+REAL = {real_ldid!r}
+args = sys.argv[1:]
+
+def extract_first_plist(raw):
+    s = raw.find(b"<?xml")
+    if s < 0:
+        s = raw.find(b"<plist")
+    if s < 0:
+        return None
+    e = raw.find(b"</plist>", s)
+    if e < 0:
+        return None
+    cand = raw[s : e + len(b"</plist>")] + b"\\n"
+    try:
+        plistlib.loads(cand)
+        return cand
+    except Exception:
+        return None
+
+if len(args) >= 2 and args[0] == "-e":
+    proc = subprocess.run([REAL, *args], capture_output=True)
+    if proc.returncode == 0 and proc.stdout:
+        clean = extract_first_plist(proc.stdout)
+        if clean is not None:
+            sys.stdout.buffer.write(clean)
+            raise SystemExit(0)
+    sys.stdout.buffer.write(proc.stdout)
+    sys.stderr.buffer.write(proc.stderr)
+    raise SystemExit(proc.returncode)
+
+tmp_paths = []
+new_args = []
+try:
+    for a in args:
+        if a.startswith("-S") and len(a) > 2 and os.path.isfile(a[2:]):
+            p = a[2:]
+            raw = open(p, "rb").read()
+            clean = extract_first_plist(raw)
+            if clean is not None and clean != raw:
+                fd, tp = tempfile.mkstemp(prefix="ygr_ent_", suffix=".plist")
+                os.write(fd, clean)
+                os.close(fd)
+                tmp_paths.append(tp)
+                new_args.append("-S" + tp)
+                continue
+        new_args.append(a)
+    raise SystemExit(subprocess.call([REAL, *new_args]))
+finally:
+    for tp in tmp_paths:
+        try:
+            os.remove(tp)
+        except OSError:
+            pass
+"""
+    with open(wrap_p, "w", encoding="utf-8") as wf:
+        wf.write(wrap_src)
+    os.chmod(wrap_p, 0o755)
+    env["PATH"] = wrap_dir + os.pathsep + env.get("PATH", "")
+    return env
+
+
 def stage_intel_carrier_files(f15_cb: str, stage: str):
     cell_out = os.path.join(stage, "usr", "share", "yigitzra1n", "cellular")
     pri_root = os.path.join(cell_out, "pri")
-    cb_stage = os.path.join(stage, "System", "Library", "Carrier Bundles", "iPhone")
+    gri_bundle = os.path.join(cell_out, "gri_bundle")
     os.makedirs(pri_root, exist_ok=True)
     pri_cnt = 0
-    merged_cnt = 0
-    ov_copied_cnt = 0
-    mnc_link_cnt = 0
     skipped: dict[str, list[str]] = {}
 
     def record_skip(reason: str, name: str):
@@ -156,20 +218,7 @@ def stage_intel_carrier_files(f15_cb: str, stage: str):
 
     for bdir in sorted(glob.glob(os.path.join(f15_cb, "*.bundle"))):
         bname = os.path.basename(bdir)
-        if os.path.islink(bdir):
-            link_tgt = os.readlink(bdir)
-            dst_link = os.path.join(cb_stage, bname)
-            if os.path.lexists(dst_link):
-                continue
-            resolved_tgt = os.path.normpath(os.path.join(cb_stage, link_tgt))
-            if os.path.exists(resolved_tgt):
-                os.makedirs(cb_stage, exist_ok=True)
-                os.symlink(link_tgt, dst_link)
-                mnc_link_cnt += 1
-            else:
-                record_skip("missing_symlink_target", f"{bname}->{link_tgt}")
-            continue
-        if not os.path.isdir(bdir) or bname == "Default.bundle":
+        if os.path.islink(bdir) or not os.path.isdir(bdir) or bname == "Default.bundle":
             continue
         ov_path = os.path.join(bdir, "overrides_D101_D111.plist")
         sig_path = os.path.join(bdir, "signatures", "overrides_D101_D111.plist")
@@ -187,63 +236,27 @@ def stage_intel_carrier_files(f15_cb: str, stage: str):
         ver = ov.get("DerPriFileVersion")
         if not (fn and ver):
             record_skip("missing_pri_meta", bname)
-        else:
-            pri_src = os.path.join(bdir, fn)
-            if not os.path.exists(pri_src):
-                record_skip("missing_pri_file", f"{bname}:{fn}")
-            else:
-                dst_b = os.path.join(pri_root, bname)
-                os.makedirs(os.path.join(dst_b, "signatures"), exist_ok=True)
-                info_p = os.path.join(bdir, "Info.plist")
-                if os.path.exists(info_p):
-                    shutil.copy2(info_p, os.path.join(dst_b, "Info.plist"))
-                shutil.copy2(ov_path, os.path.join(dst_b, "overrides_D101_D111.plist"))
-                shutil.copy2(pri_src, os.path.join(dst_b, fn))
-                shutil.copy2(sig_path, os.path.join(dst_b, "signatures", "overrides_D101_D111.plist"))
-                with open(os.path.join(dst_b, "pri"), "w") as pf:
-                    pf.write(f"{fn}\n{ver}\n")
-                pri_cnt += 1
-
-        dst_cb_bundle = os.path.join(cb_stage, bname)
-        if os.path.isdir(dst_cb_bundle) and not os.path.islink(dst_cb_bundle):
-            dst_ov = os.path.join(dst_cb_bundle, "overrides_D101_D111.plist")
-            dst_sig_dir = os.path.join(dst_cb_bundle, "signatures")
-            dst_sig = os.path.join(dst_sig_dir, "overrides_D101_D111.plist")
-            if not os.path.exists(dst_ov):
-                shutil.copy2(ov_path, dst_ov)
-                os.makedirs(dst_sig_dir, exist_ok=True)
-                if not os.path.exists(dst_sig):
-                    shutil.copy2(sig_path, dst_sig)
-                ov_copied_cnt += 1
-            else:
-                cur_ov = _load_plist_safe(dst_ov)
-                if cur_ov is not None:
-                    added = _merge_missing_dict(cur_ov, ov, filter_top=True)
-                    if added > 0:
-                        with open(dst_ov, "wb") as f:
-                            plistlib.dump(cur_ov, f, fmt=plistlib.FMT_BINARY)
-                        merged_cnt += 1
-
-            src_cp = os.path.join(bdir, "carrier.plist")
-            dst_cp = os.path.join(dst_cb_bundle, "carrier.plist")
-            src_cp_data = _load_plist_safe(src_cp) if os.path.exists(src_cp) else None
-            if os.path.exists(dst_cp):
-                cur_cp = _load_plist_safe(dst_cp)
-                if cur_cp is not None:
-                    added = _merge_missing_dict(cur_cp, ov, filter_top=True)
-                    if src_cp_data is not None:
-                        added += _merge_missing_dict(cur_cp, src_cp_data, filter_top=True)
-                    if added > 0:
-                        with open(dst_cp, "wb") as f:
-                            plistlib.dump(cur_cp, f, fmt=plistlib.FMT_BINARY)
-                        merged_cnt += 1
-            elif src_cp_data is not None:
-                merged_cp: dict = {}
-                _merge_missing_dict(merged_cp, ov, filter_top=True)
-                _merge_missing_dict(merged_cp, src_cp_data, filter_top=False)
-                with open(dst_cp, "wb") as f:
-                    plistlib.dump(merged_cp, f, fmt=plistlib.FMT_BINARY)
-                ov_copied_cnt += 1
+            continue
+        pri_src = os.path.join(bdir, fn)
+        if not os.path.exists(pri_src):
+            record_skip("missing_pri_file", f"{bname}:{fn}")
+            continue
+        dst_b = os.path.join(pri_root, bname)
+        sig_dir = os.path.join(dst_b, "signatures")
+        os.makedirs(sig_dir, exist_ok=True)
+        info_p = os.path.join(bdir, "Info.plist")
+        if os.path.exists(info_p):
+            shutil.copy2(info_p, os.path.join(dst_b, "Info.plist"))
+        shutil.copy2(ov_path, os.path.join(dst_b, "overrides_D101_D111.plist"))
+        shutil.copy2(pri_src, os.path.join(dst_b, fn))
+        shutil.copy2(sig_path, os.path.join(sig_dir, "overrides_D101_D111.plist"))
+        d79_sig_ln = os.path.join(sig_dir, "overrides_D79.plist")
+        if os.path.lexists(d79_sig_ln):
+            os.remove(d79_sig_ln)
+        os.symlink("overrides_D101_D111.plist", d79_sig_ln)
+        with open(os.path.join(dst_b, "pri"), "w") as pf:
+            pf.write(f"{fn}\n{ver}\n")
+        pri_cnt += 1
 
     def15 = os.path.join(f15_cb, "Default.bundle")
     ov_def = os.path.join(def15, "overrides_D101_D111.plist")
@@ -256,23 +269,16 @@ def stage_intel_carrier_files(f15_cb: str, stage: str):
             gri = ov.get("GRIFileName")
             gver = ov.get("GRIVersion")
             if gri and gver and os.path.exists(os.path.join(def15, gri)):
-                dst_def = os.path.join(cb_stage, "Default.bundle")
-                os.makedirs(os.path.join(dst_def, "signatures"), exist_ok=True)
-                shutil.copy2(os.path.join(def15, gri), os.path.join(dst_def, gri))
+                os.makedirs(os.path.join(gri_bundle, "signatures"), exist_ok=True)
+                shutil.copy2(os.path.join(def15, gri), os.path.join(gri_bundle, gri))
+                c15_p = os.path.join(def15, "signatures", "common.plist")
+                if os.path.exists(c15_p):
+                    shutil.copy2(c15_p, os.path.join(gri_bundle, "signatures", "common.plist"))
+                info15_p = os.path.join(def15, "Info.plist")
+                if os.path.exists(info15_p):
+                    shutil.copy2(info15_p, os.path.join(gri_bundle, "Info.plist"))
                 with open(os.path.join(cell_out, "gri"), "w") as gf:
                     gf.write(f"{gri}\n{gver}\n")
-                c15_p = os.path.join(def15, "signatures", "common.plist")
-                c15 = _load_plist_safe(c15_p) or {}
-                c18_p = os.path.join(dst_def, "signatures", "common.plist")
-                c18 = _load_plist_safe(c18_p) if os.path.exists(c18_p) else {}
-                if c18 is None:
-                    c18 = {}
-                for sfx in ("1", "2", "3"):
-                    k = f"{gri}{sfx}"
-                    if k in c15:
-                        c18[k] = c15[k]
-                with open(c18_p, "wb") as cf:
-                    plistlib.dump(c18, cf, fmt=plistlib.FMT_BINARY)
                 gri_info = f"{gri} {gver}"
             else:
                 record_skip("missing_gri", "Default.bundle")
@@ -280,8 +286,8 @@ def stage_intel_carrier_files(f15_cb: str, stage: str):
         record_skip("missing_overrides", "Default.bundle")
 
     print(
-        f"  [+] Staged {pri_cnt} Intel PRIs + GRI ({gri_info}), "
-        f"overrides_copied={ov_copied_cnt}, carrier_merged={merged_cnt}, mnc_links={mnc_link_cnt}"
+        f"  [+] Staged {pri_cnt} Intel PRIs (with D79 sig links) + isolated GRI ({gri_info}); "
+        f"SE 2 Carrier Bundles preserved untouched"
     )
     if skipped:
         summary = ", ".join(f"{reason}={len(names)}" for reason, names in sorted(skipped.items()))
@@ -307,7 +313,6 @@ ROOT18_FILES = [
     "private/var/staged_system_apps/Camera.app/Camera",
     *resources.ROOT_PLISTS,
     "System/Library/FeatureFlags/Domain/MessageProtection.plist",
-    "System/Library/LaunchDaemons/com.apple.amsengagementd.plist",
     "usr/sbin/fairplayd.A2",
 ]
 
@@ -404,13 +409,13 @@ def main():
                 os.chmod(gmr_pl_path, 0o644)
                 print("  [+] Staged /usr/local/libexec/ios16_sshd_launcher + com.yigitzra1n.gmr.plist")
 
-            # Pre-bake safe 'balanced' A10 performance profile into fresh iOS 18 overlays (reversible via .ygr.orig).
             try:
                 pol_path = os.path.join(V5_ROOT, "src", "yigitzra1n_app", "a10_perf_policy.json")
                 if os.path.isfile(pol_path):
                     pol = json.loads(open(pol_path, "r", encoding="utf-8").read())
-                    model_key = {"d111ap": "D111", "d11ap": "D11", "d101ap": "D101", "d10ap": "D10"}.get(board.lower(), "D111")
-                    ram_gb = 3 if board.lower().startswith("d11") else 2
+                    board_low = args.board.lower()
+                    model_key = {"d111ap": "D111", "d11ap": "D11", "d101ap": "D101", "d10ap": "D10"}.get(board_low, "D111")
+                    ram_gb = 3 if board_low.startswith("d11") else 2
                     disabled_list = []
                     missing_list = []
                     ld_out = os.path.join(stage, "System", "Library", "LaunchDaemons")
@@ -419,7 +424,7 @@ def main():
                         rel_pl = f"System/Library/LaunchDaemons/{lbl}.plist"
                         try:
                             src_pl = pull18(rel_pl, False)
-                        except Exception:
+                        except OSError:
                             src_pl = None
                         if not src_pl or not os.path.isfile(src_pl):
                             missing_list.append(lbl)
@@ -449,7 +454,7 @@ def main():
                     jetsam_map = {}
                     try:
                         j_src = pull18(j_rel, False)
-                    except Exception:
+                    except OSError:
                         j_src = None
                     if j_src and os.path.isfile(j_src):
                         j_raw = open(j_src, "rb").read()
@@ -489,7 +494,7 @@ def main():
                     perf_state = {
                         "schema": 2,
                         "profile": "balanced",
-                        "board": board.lower(),
+                        "board": board_low,
                         "model": model_key,
                         "ram_gb": ram_gb,
                         "reduced_blur": False,
@@ -501,8 +506,10 @@ def main():
                         json.dump(perf_state, pf, sort_keys=True)
                     os.chmod(os.path.join(perf_dir, "perf_profile.json"), 0o644)
                     print(f"  [+] Pre-baked iOS 18 balanced perf profile ({len(disabled_list)} daemons, jetsam={bool(jetsam_map)})")
+            except (NameError, TypeError, AttributeError, KeyError):
+                raise
             except Exception as _perf_exc:
-                print(f"  [!] Skipped pre-baked iOS 18 perf profile: {_perf_exc}")
+                print(f"  [!] WARNING: Pre-baked iOS 18 perf profile failed: {_perf_exc}", file=sys.stderr)
 
             sudo_shim_src = os.path.join(DYLIBS_DIR, "ygr_sudo_shim")
             if os.path.exists(sudo_shim_src):
@@ -571,11 +578,15 @@ def main():
             va_bin = os.path.join(stage, "Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio")
             if os.path.exists(va_bin):
                 patch_virtualaudio_avap(va_bin, td)
-            copy_tree_merge(os.path.join(F15_DIR, f"Library/Audio/Tunings/{MODEL_DIR}"), os.path.join(stage, f"Library/Audio/Tunings/{MODEL_DIR}"))
-            hapt_p = os.path.join(stage, f"Library/Audio/Tunings/{MODEL_DIR}/Haptics/hapticengineconfig.plist")
+            tunings_dst = os.path.join(stage, f"Library/Audio/Tunings/{MODEL_DIR}")
+            copy_tree_merge(os.path.join(F15_DIR, f"Library/Audio/Tunings/{MODEL_DIR}"), tunings_dst)
+            vp_src_prefix = "d10" if is_small else "d11"
+            d79_cnt = generate_d79_tunings(tunings_dst, vp_src_prefix)
+            print(f"  [+] Generated {d79_cnt} d79-* VPV5/AU tuning binary plists from {vp_src_prefix}-* in {MODEL_DIR}")
+            hapt_p = os.path.join(tunings_dst, "Haptics/hapticengineconfig.plist")
             if os.path.exists(hapt_p):
                 patch_haptics_plist(hapt_p)
-            for j in ("J171", "J172"):
+            for j in ("J171", "J172", "D79"):
                 lp = os.path.join(stage, "Library/Audio/Tunings", j)
                 os.makedirs(os.path.dirname(lp), exist_ok=True)
                 if os.path.lexists(lp): os.remove(lp)
@@ -592,16 +603,6 @@ def main():
 
             resources.stage_profiles(mnt, stage)
             resources.stage_thermal(F15_DIR, mnt, SE2_DIR, stage, MODEL_DIR)
-
-            ams_ld = os.path.join(mnt, "System/Library/LaunchDaemons/com.apple.amsengagementd.plist")
-            if os.path.exists(ams_ld):
-                ams_dst = pull18("System/Library/LaunchDaemons/com.apple.amsengagementd.plist")
-                ams_pl = plistlib.load(open(ams_dst, "rb"))
-                ams_pl["Disabled"] = True
-                ams_pl.pop("MachServices", None)
-                ams_pl.pop("LaunchEvents", None)
-                plistlib.dump(ams_pl, open(ams_dst, "wb"), fmt=plistlib.FMT_BINARY)
-                os.chmod(ams_dst, 0o644)
 
             print("[4/7] Staging SE 2 18.7.8 ~iphone files, MobilePhone.app & fairplayd.H2...")
             se2_copied = 0
@@ -677,6 +678,14 @@ def main():
                 print("  [!] SE 2 CountryBundles/iPhone unavailable; fell back to iPad symlink")
             if not is_qc:
                 stage_intel_carrier_files(os.path.join(F15_DIR, "System/Library/Carrier Bundles/iPhone"), stage)
+            cb_validator = os.path.join(V5_ROOT, "scripts", "validate_carrier_bundles.py")
+            if os.path.isfile(cb_validator) and os.path.isdir(cb_src) and os.path.isdir(ctry_src) and any(os.scandir(ctry_src)):
+                subprocess.check_call([
+                    sys.executable, cb_validator,
+                    "--donor-root", SE2_DIR,
+                    "--target-root", stage,
+                ])
+                print("  [+] Verified SE 2 Carrier Bundles & CountryBundles signature/hash integrity")
 
             loc_merged, loc_copied, loc_assets = resources.stage_iphone_loctables(mnt, SE2_DIR, stage)
             print(f"  [+] Staged iPhone loctables: merged={loc_merged}, copied={loc_copied}, assets={loc_assets}")
@@ -818,13 +827,14 @@ def main():
                     raise RuntimeError("Failed to extract Procursus bootstrap")
                 jb_src = os.path.join(jb_tmp, "var", "jb")
                 if os.path.isdir(jb_src):
+                    stage_env = _prepare_linux_ldid_wrapper(td)
                     subprocess.check_call([
                         sys.executable,
                         os.path.join(V5_ROOT, "scripts", "stage_procursus_debs.py"),
                         "--stage-root", jb_src,
                         "--deb-dir", os.path.join(procursus_dir, "debs"),
                         "--fallback-ent", os.path.join(V5_ROOT, "entitlements", "sshd_launcher.entitlements.plist"),
-                    ])
+                    ], env=stage_env)
                     sileo_src = os.path.join(jb_src, "Applications", "Sileo.app")
                     if os.path.isdir(sileo_src):
                         sileo_dst = os.path.join(stage, "Applications", "Sileo.app")

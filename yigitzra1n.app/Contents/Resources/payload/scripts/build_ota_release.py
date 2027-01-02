@@ -317,6 +317,25 @@ def build_a10_ota_binaries(root: Path, sdk: Path, clang: Path, out_dir: Path) ->
     subprocess.run(["codesign", "-f", "-s", "-", "-i", "com.yigitzra1n.libygr_audiofix", "--pagesize", "4096", str(audio_dylib)], check=True)
     os.chmod(audio_dylib, 0o755)
 
+    cellular_dylib = out_dir / "libygr_cellular.dylib"
+    print("[+] Building A10 libygr_cellular.dylib (arm64-apple-ios16.0)...")
+    subprocess.run(
+        [
+            str(clang),
+            "-isysroot", str(sdk),
+            "-target", "arm64-apple-ios16.0",
+            "-O2", "-dynamiclib",
+            "-Wl,-no_warn_inits",
+            "-install_name", "/usr/lib/libygr_cellular.dylib",
+            str(src_dylibs / "libygr_cellular.c"),
+            "-o", str(cellular_dylib),
+        ],
+        check=True,
+        env=env,
+    )
+    subprocess.run(["codesign", "-f", "-s", "-", "-i", "com.yigitzra1n.libygr_cellular", "--pagesize", "4096", str(cellular_dylib)], check=True)
+    os.chmod(cellular_dylib, 0o755)
+
     motion_ar_dylib = out_dir / "libygr_motion_ar.dylib"
     print("[+] Building A10 libygr_motion_ar.dylib (arm64-apple-ios16.0)...")
     subprocess.run(
@@ -325,6 +344,9 @@ def build_a10_ota_binaries(root: Path, sdk: Path, clang: Path, out_dir: Path) ->
             "-isysroot", str(sdk),
             "-target", "arm64-apple-ios16.0",
             "-O2", "-dynamiclib",
+            "-framework", "CoreFoundation",
+            "-lobjc",
+            "-Wl,-undefined,dynamic_lookup",
             "-install_name", "/var/jb/usr/lib/TweakInject/libygr_motion_ar.dylib",
             str(src_dylibs / "libygr_motion_ar.c"),
             "-o", str(motion_ar_dylib),
@@ -389,6 +411,7 @@ def build_a10_ota_binaries(root: Path, sdk: Path, clang: Path, out_dir: Path) ->
         "libygr_tipsmodel.dylib": tips_dylib,
         "libygr_sensors.dylib": sensors_dylib,
         "libygr_audiofix.dylib": audio_dylib,
+        "libygr_cellular.dylib": cellular_dylib,
         "libygr_motion_ar.dylib": motion_ar_dylib,
         "libygr_motion_ar.plist": src_dylibs / "libygr_motion_ar.plist",
         "ios16_sshd_launcher": gmr_bin,
@@ -640,8 +663,11 @@ def main() -> None:
             {
                 "id": "sn2400_charger",
                 "version": pv["sn2400_charger"],
-                "title": "SN2400 Charger Daemon",
-                "summary": "Thermal-aware charging & low-wakeup battery daemon.",
+                "title": "Smart Charging & Battery Protection",
+                "summary": "Balances heat while charging and reduces idle battery drain.",
+                "title_tr": "Akıllı Şarj ve Pil Koruması",
+                "summary_tr": "Şarj sırasında ısınmayı dengeler ve bekleme modunda pil tüketimini azaltır.",
+                "technical_detail": "/usr/local/libexec/sn2400_charger_daemon (thermal-aware charging & low-wakeup daemon)",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [
@@ -657,8 +683,11 @@ def main() -> None:
             {
                 "id": "sshd_launcher",
                 "version": pv["sshd_launcher"],
-                "title": "SSH, Boot & ElleKit Tweak Launcher",
-                "summary": f"gmr v{pv['sshd_launcher']} helper trust, dpkg self-heal, automatic Sileo app/tweak 4KB CS_ADHOC + DER re-signing hook & ElleKit tweak injection on boot.",
+                "title": "Tweak, Sileo & SSH Startup Fix",
+                "summary": "Automatically signs installed tweaks and Sileo apps so they load cleanly at boot.",
+                "title_tr": "Tweak, Sileo ve SSH Başlatma Düzeltmesi",
+                "summary_tr": "Kurulan tweak ve Sileo uygulamalarının açılışta otomatik imzalanıp sorunsuz çalışmasını sağlar.",
+                "technical_detail": f"ios16_sshd_launcher / gmr v{pv['sshd_launcher']} + APT 4KB CS_ADHOC/DER hook + ElleKit loader",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [
@@ -674,8 +703,11 @@ def main() -> None:
             {
                 "id": "sb_tweak",
                 "version": ver,
-                "title": "SpringBoard Tweak Library",
-                "summary": "Updates /usr/lib/libyigitzra1n_sb.dylib for iPhone X Gestures, Dynamic Island, Lock Screen & Control Center tweaks.",
+                "title": "Home Screen, Dynamic Island & Gestures",
+                "summary": "Updates iPhone X gestures, Dynamic Island, Lock Screen, and Control Center features.",
+                "title_tr": "Ana Ekran, Dynamic Island ve Hareketler",
+                "summary_tr": "iPhone X hareketleri, Dynamic Island, kilit ekranı ve Denetim Merkezi özelliklerini günceller.",
+                "technical_detail": "/usr/lib/libyigitzra1n_sb.dylib",
                 "requires_respring": True,
                 "requires_reboot": False,
                 "files": [
@@ -691,8 +723,11 @@ def main() -> None:
             {
                 "id": "photos_poster_fix",
                 "version": pv["photos_poster_fix"],
-                "title": "Photos Wallpaper Fix Library",
-                "summary": "Updates libn71m_photosposterfix.dylib to prevent black wallpaper previews.",
+                "title": "Black Photo Wallpaper Preview Fix",
+                "summary": "Fixes photo wallpapers turning black in the Lock Screen preview.",
+                "title_tr": "Fotoğraf Duvar Kâğıdı Siyah Ekran Düzeltmesi",
+                "summary_tr": "Kilit ekranına fotoğraf eklerken önizlemenin siyah görünmesi sorununu giderir.",
+                "technical_detail": "/usr/lib/libn71m_photosposterfix.dylib (PhotosPosterProvider)",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [
@@ -708,8 +743,11 @@ def main() -> None:
             {
                 "id": "notes_fix",
                 "version": pv["notes_fix"],
-                "title": "Notes Crash Fix (Coherence)",
-                "summary": "Installs libn71m_notesfix.dylib and patches MobileNotes (including App Container copy) to prevent iCloud Coherence crashes.",
+                "title": "Notes App Crash Fix",
+                "summary": "Prevents the Notes app from crashing during iCloud sync.",
+                "title_tr": "Notlar Uygulaması Çökme Düzeltmesi",
+                "summary_tr": "Notlar uygulamasının iCloud senkronizasyonu sırasında kapanmasını engeller.",
+                "technical_detail": "/usr/lib/libn71m_notesfix.dylib (MobileNotes Coherence fix)",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [
@@ -725,8 +763,11 @@ def main() -> None:
             {
                 "id": "thermal_relief",
                 "version": pv["thermal_relief"],
-                "title": "Stock ThermalMonitor Defaults",
-                "summary": "Restores stock ThermalMonitor defaults.",
+                "title": "Default Thermal Management Restore",
+                "summary": "Restores the device's heat control behavior to stock Apple defaults.",
+                "title_tr": "Orijinal Isı Yönetimi Ayarları",
+                "summary_tr": "Cihazın ısı kontrol ayarlarını Apple'ın varsayılan değerlerine döndürür.",
+                "technical_detail": "ThermalMonitor stock plist restore + thermalmonitord reload",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [],
@@ -735,8 +776,11 @@ def main() -> None:
             {
                 "id": "sileo_dpkg_krw0",
                 "version": pv["sileo_dpkg_krw0"],
-                "title": "Sileo / dpkg Repair",
-                "summary": "Fixes interrupted dpkg state and missing /var/jb/var/lib/dpkg dirs.",
+                "title": "Sileo Package Install Repair",
+                "summary": "Fixes interrupted package installs and missing Sileo/dpkg folders.",
+                "title_tr": "Sileo Paket Kurulumu Onarımı",
+                "summary_tr": "Yarıda kalan paket kurulumlarını temizler ve Sileo/dpkg klasör hatalarını onarır.",
+                "technical_detail": "/var/jb/var/lib/dpkg & sileolists permissions + dpkg --configure -a",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [],
@@ -745,8 +789,11 @@ def main() -> None:
             {
                 "id": "bbvoice_fix",
                 "version": pv["bbvoice_fix"],
-                "title": "Cellular Voice, SMS & LTE Data Fix",
-                "summary": "Installs libn71m_bbvoice.dylib into CommCenter (Mav13 D20/J128 hybrid), preserves stock com.apple.coretelephony signing ID and entitlements, and reports carrier bundle tree status without blindly deleting overrides.",
+                "title": "Cellular Calls, SMS & LTE Fix",
+                "summary": "Fixes cellular voice calls, SMS messaging, and LTE mobile data reliability.",
+                "title_tr": "Hücresel Arama, SMS ve LTE Düzeltmesi",
+                "summary_tr": "Sesli arama, SMS ve mobil veri bağlantısının kararlı çalışmasını sağlar.",
+                "technical_detail": "/usr/lib/libn71m_bbvoice.dylib (CommCenter Mav13 D20/J128 hybrid)",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [
@@ -762,8 +809,11 @@ def main() -> None:
             {
                 "id": "vp_audio_fix",
                 "version": pv["vp_audio_fix"],
-                "title": "Call Microphone Gain & VoiceProcessorV4 Fix",
-                "summary": "Installs libn71m_vpfix.dylib into mediaserverd and generates d20-* VPV4/AU tuning plists so call microphone volume, 4-mic beamforming and echo cancellation work properly.",
+                "title": "Call Microphone Volume & Echo Fix",
+                "summary": "Fixes low call microphone volume, noise reduction, and echo cancellation.",
+                "title_tr": "Arama Mikrofon Sesi ve Yankı Düzeltmesi",
+                "summary_tr": "Telefon görüşmelerinde kısık mikrofon sesini yükseltir, gürültü ve yankı engellemeyi düzeltir.",
+                "technical_detail": "/usr/lib/libn71m_vpfix.dylib (mediaserverd VoiceProcessorV4 + d20-* AU tunings)",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [
@@ -780,7 +830,10 @@ def main() -> None:
                 "id": "siri_mic_fix",
                 "version": pv["siri_mic_fix"],
                 "title": "Siri, Dictation & 6s Plus Call Audio Fix",
-                "summary": "Patches VirtualAudio.plugin for CS42L71 vspd mic power and restores missing iPhone 6s Plus (N66) cellular call routing, speaker/mic, EANC and Taptic tables.",
+                "summary": "Fixes Siri and Dictation microphone input and restores iPhone 6s Plus call and speaker audio.",
+                "title_tr": "Siri, Dikte ve 6s Plus Arama Sesi Düzeltmesi",
+                "summary_tr": "Siri ve sesle yazmanın mikrofonu duymasını sağlar; iPhone 6s Plus arama ve hoparlör sesini düzeltir.",
+                "technical_detail": "VirtualAudio.plugin CS42L71 vspd patch + N66 audio/EANC/Taptic tables",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [],
@@ -788,19 +841,38 @@ def main() -> None:
             },
             {
                 "id": "jetsam_stability",
-                "version": pv["jetsam_stability"],
-                "title": "2 GB RAM Jetsam Stability Tuning",
-                "summary": "Raises tight per-process Jetsam limits for TrustedPeersHelper, lock screen poster extensions, accessoryupdaterd, CommCenter, mediaserverd and corespeechd.",
+                "version": "1.1",
+                "title": "2 GB RAM Stability & Crash Fix",
+                "summary": "Tunes memory limits (including J71t) to reduce sudden closes of Lock Screen, calling, and system services.",
+                "title_tr": "2 GB RAM Uygulama Kapanma Düzeltmesi",
+                "summary_tr": "J71t dâhil bellek sınırlarını optimize ederek kilit ekranı, arama ve sistem servislerinin ani kapanmasını azaltır.",
+                "technical_detail": "com.apple.jetsamproperties.{N71*,N66*,J71*,J72*}.plist (TrustedPeersHelper, CommCenter, mediaserverd, assetsd, contacts.donation-agent, biometrickitd)",
                 "requires_respring": False,
                 "requires_reboot": True,
                 "files": [],
                 "actions": ["patch_jetsam_stability"],
             },
             {
+                "id": "webinspectord_fix",
+                "version": "1.0",
+                "title": "Stop Background Crash Loop & Battery Drain",
+                "summary": "Stops the background Web Inspector service from restarting every 10 seconds and wearing down storage.",
+                "title_tr": "Arka Plan Çökme Döngüsü ve Pil Tüketimi Düzeltmesi",
+                "summary_tr": "Web Inspector servisinin her 10 saniyede bir yeniden başlayıp pil ve depolama tüketmesini durdurur.",
+                "technical_detail": "Disables user/501/com.apple.webinspectord in launchd disabled.501.plist",
+                "requires_respring": False,
+                "requires_reboot": False,
+                "files": [],
+                "actions": ["disable_webinspectord"],
+            },
+            {
                 "id": "newterm_login_fix",
                 "version": "1.0.0",
-                "title": "NewTerm Terminal Fix",
-                "summary": "Fixes NewTerm 'session ended' on nosuid RootFS (ygr_login_shim with C locale for readline 8.2, controlling tty, root dir ownership check, and .app helper re-signing).",
+                "title": "NewTerm \"Session Ended\" Fix",
+                "summary": "Fixes NewTerm closing immediately when opening a shell session.",
+                "title_tr": "NewTerm \"Oturum Sonlandı\" Düzeltmesi",
+                "summary_tr": "NewTerm terminal uygulamasının açılır açılmaz kapanması sorununu giderir.",
+                "technical_detail": "/usr/local/share/yigitzra1n/ygr_login_shim (C locale, controlling tty, helper signing)",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [
@@ -816,8 +888,11 @@ def main() -> None:
             {
                 "id": "sudo_bridge",
                 "version": "1.0.0",
-                "title": "Password-Verified sudo Bridge",
-                "summary": "Enables sudo in NewTerm on nosuid RootFS by verifying the root password inside the GMR root daemon (SHA-512 crypt + rate limiting + 5-min tty session cache).",
+                "title": "Terminal sudo Support",
+                "summary": "Enables password-verified sudo commands inside NewTerm.",
+                "title_tr": "Terminalde sudo Komutu Desteği",
+                "summary_tr": "NewTerm içinde root parolasıyla güvenli sudo kullanımını etkinleştirir.",
+                "technical_detail": "ygr_sudo_shim + GMR SHA-512 root verification bridge",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [
@@ -840,7 +915,10 @@ def main() -> None:
                 "id": "camera_orientation_fix",
                 "version": pv["camera_orientation_fix"],
                 "title": "Camera Landscape UI Fix",
-                "summary": "Stops Camera.app from rotating its full UI like an iPad when holding iPhone 6s in landscape (locks viewfinder to portrait while keeping icon and EXIF rotation).",
+                "summary": "Stops the Camera interface from rotating awkwardly like an iPad in landscape mode.",
+                "title_tr": "Kamera Yatay Ekran Düzeltmesi",
+                "summary_tr": "Telefonu yan tutunca Kamera arayüzünün iPad gibi bozulmasını engeller.",
+                "technical_detail": "/usr/lib/libn71m_avgestalt.dylib",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [
@@ -856,8 +934,11 @@ def main() -> None:
             {
                 "id": "posterboard_alpha_fix",
                 "version": pv["posterboard_alpha_fix"],
-                "title": "Lock Screen 3D Wallpaper Fix",
-                "summary": "Installs libn71m_posterfix.dylib into PosterBoard to preserve floating-layer alpha transparency (fixes black background in Lock Screen Switcher / Collections on sRGB 8-bit BGRA displays) and refreshes cached floating-layer snapshots.",
+                "title": "Lock Screen Depth Wallpaper Black Background Fix",
+                "summary": "Fixes black backgrounds behind layered Lock Screen wallpapers in the switcher.",
+                "title_tr": "Kilit Ekranı Derinlik Efekti Siyah Arka Plan Düzeltmesi",
+                "summary_tr": "Kilit ekranı duvar kâğıdı seçicisinde derinlik katmanının siyah görünmesini düzeltir.",
+                "technical_detail": "/usr/lib/libn71m_posterfix.dylib (PosterBoard sRGB BGRA floating-layer alpha)",
                 "requires_respring": True,
                 "requires_reboot": False,
                 "files": [
@@ -877,8 +958,11 @@ def main() -> None:
                 {
                     "id": "usb_charger_dt_fix",
                     "version": pv["usb_charger_dt_fix"],
-                    "title": "Wall Adapter & USB Charging Fix",
-                    "summary": "Restores stock USB charger detection (removes disable-charger-detect/no-pmu and restores function-usb_500_100 + function-dock_parent) in Preboot DeviceTree so iPhone 6s charges at full speed from wall adapters, USB-C PD chargers, and powerbanks. Requires 1 DFU -> Boot cycle after applying.",
+                    "title": "Wall Charger & Powerbank Speed Fix",
+                    "summary": "Restores full-speed charging from wall adapters, USB-C PD chargers, and powerbanks (requires 1 DFU Boot).",
+                    "title_tr": "Duvar Adaptörü ve Hızlı Şarj Düzeltmesi",
+                    "summary_tr": "iPhone 6s'in duvar prizi, USB-C adaptör ve powerbank ile tam hızda şarj olmasını sağlar (1 kez DFU Boot gerekir).",
+                    "technical_detail": "Preboot DeviceTree.n71(m)ap.im4p stock USB charger detection",
                     "requires_respring": False,
                     "requires_reboot": True,
                     "files": [
@@ -903,14 +987,18 @@ def main() -> None:
             {
                 "id": "pmu_kernel_dt",
                 "version": pv["pmu_kernel_dt"],
-                "title": "PMU Kernel & 3.5mm Audio Fix",
-                "note": "Requires Mac/Linux (run yigitzra1n patch), then power off, enter DFU mode, and Boot to apply.",
+                "title": "Power Management & 3.5mm Headphone Fix",
+                "note": "Requires yigitzra1n patch on Mac/Linux followed by DFU Boot.",
+                "title_tr": "Güç Yönetimi ve 3.5 mm Kulaklık Düzeltmesi",
+                "note_tr": "Bilgisayardan yigitzra1n patch + DFU Boot ile kurulur.",
             },
             {
                 "id": "health_support",
                 "version": pv["health_support"],
-                "title": "Health.app Support",
-                "note": "Requires Mac/Linux (run yigitzra1n patch), then reboot via DFU + Boot if kernel/system patches were also updated.",
+                "title": "Apple Health App Support",
+                "note": "Requires yigitzra1n patch on Mac/Linux.",
+                "title_tr": "Sağlık Uygulaması Desteği",
+                "note_tr": "Bilgisayardan yigitzra1n patch ile kurulur.",
             },
         ]
 
@@ -930,6 +1018,7 @@ def main() -> None:
             for arc_name, src_p in ota_files.items():
                 zf.write(src_p, arcname=arc_name)
 
+        app_zip_sha = sha256_file(app_zip)
         zip_sha = sha256_file(ota_zip)
         public_manifest = {
             "schema": 1,
@@ -937,12 +1026,16 @@ def main() -> None:
             "yigitzra1n_version": ver,
             "built_at": inner_manifest["built_at"],
             "archive_sha256": zip_sha,
+            "app_zip_sha256": app_zip_sha,
             "patches": [
                 {
                     "id": p["id"],
                     "version": p["version"],
                     "title": p["title"],
                     "summary": p["summary"],
+                    "title_tr": p["title_tr"],
+                    "summary_tr": p["summary_tr"],
+                    "technical_detail": p["technical_detail"],
                     "requires_respring": p["requires_respring"],
                     "requires_reboot": p["requires_reboot"],
                 }
@@ -960,6 +1053,7 @@ def main() -> None:
             "files/libygr_tipsmodel.dylib": a10_bins["libygr_tipsmodel.dylib"],
             "files/libygr_sensors.dylib": a10_bins["libygr_sensors.dylib"],
             "files/libygr_audiofix.dylib": a10_bins["libygr_audiofix.dylib"],
+            "files/libygr_cellular.dylib": a10_bins["libygr_cellular.dylib"],
             "files/libygr_motion_ar.dylib": a10_bins["libygr_motion_ar.dylib"],
             "files/libygr_motion_ar.plist": a10_bins["libygr_motion_ar.plist"],
             "files/libyigitzra1n_sb.dylib": sb_src,
@@ -976,7 +1070,7 @@ def main() -> None:
                 "sha256": sha256_file(a10_files["files/libygr_audiofix.dylib"]),
             }
         ]
-        a10_audio_actions = ["patch_a10_audiomxd", "patch_a10_virtualaudio_bt"]
+        a10_audio_actions = ["patch_a10_audiomxd", "patch_a10_virtualaudio_bt", "generate_a10_d79_tunings"]
         if "CarPlayHalogen" in a10_bins and "CarPlayHalogen_Info.plist" in a10_bins:
             a10_files["files/CarPlayHalogen.driver/CarPlayHalogen"] = a10_bins["CarPlayHalogen"]
             a10_files["files/CarPlayHalogen.driver/Info.plist"] = a10_bins["CarPlayHalogen_Info.plist"]
@@ -1013,8 +1107,11 @@ def main() -> None:
             {
                 "id": "a10_tips_fix",
                 "version": "1.0.0",
-                "title": "Tips App Fix (A2275)",
-                "summary": "Installs libygr_tipsmodel.dylib into tipsd and Tips.app so Apple Tips loads properly on iOS 18.",
+                "title": "Apple Tips App Fix",
+                "summary": "Fixes the Apple Tips app failing to load on iOS 18.",
+                "title_tr": "İpuçları Uygulaması Açılma Düzeltmesi",
+                "summary_tr": "Apple İpuçları uygulamasının iOS 18'de açılmama veya boş kalma sorununu giderir.",
+                "technical_detail": "/usr/lib/libygr_tipsmodel.dylib (tipsd & Tips.app model override)",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [
@@ -1029,9 +1126,12 @@ def main() -> None:
             },
             {
                 "id": "a10_sensors_fix",
-                "version": "1.1.0",
-                "title": "Sensors & locationd CPU Fix",
-                "summary": "Fixes AppleSPUHIDDriver SendCommand vtable slot (0xc0) to eliminate continuous 20-35% locationd CPU usage and overheating.",
+                "version": "1.2.0",
+                "title": "High CPU Usage & Overheating Fix",
+                "summary": "Stops location services from constantly using 20–35% CPU and overheating the phone.",
+                "title_tr": "Yüksek İşlemci Kullanımı ve Isınma Düzeltmesi",
+                "summary_tr": "Konum servisinin sürekli %20–35 işlemci tüketip cihazı ısıtmasını durdurur.",
+                "technical_detail": "/usr/lib/libygr_sensors.dylib (AppleSPUHIDDriver vtbl_v1/v2 +0x50)",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [
@@ -1046,9 +1146,12 @@ def main() -> None:
             },
             {
                 "id": "a10_motion_ar_fix",
-                "version": "1.0.0",
-                "title": "Compass & Measure (CoreMotion / ARKit) Fix",
-                "summary": "Translates A10 15.8.8 device-motion HID packets for CoreMotion apps and maps Intel D101AP/D111AP to native D10AP/D11AP calibration in AppleCV3D so Compass and Measure work.",
+                "version": "1.1.0",
+                "title": "Compass & Measure App Fix",
+                "summary": "Fixes motion sensor translation so Compass and Measure work accurately.",
+                "title_tr": "Pusula ve Ölçüm Uygulaması Düzeltmesi",
+                "summary_tr": "Hareket sensörlerini uyarlayarak Pusula ve Ölçüm uygulamalarının doğru çalışmasını sağlar.",
+                "technical_detail": "/private/var/jb/usr/lib/TweakInject/libygr_motion_ar.dylib (CoreMotion HID + AppleCV3D)",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [
@@ -1069,21 +1172,47 @@ def main() -> None:
             },
             {
                 "id": "a10_audio_fix",
-                "version": "1.1.0",
-                "title": "Bluetooth Audio, CarPlay HAL & Workgroup Fix",
-                "summary": "Fixes Bluetooth headphone/speaker audio routing in VirtualAudio, installs missing CarPlayHalogen.driver to stop 80% audiomxd CPU/overheating loop, and updates libygr_audiofix.dylib.",
+                "version": "1.2.0",
+                "title": "Call Microphone, Bluetooth & Audio CPU Fix",
+                "summary": "Fixes outgoing call microphone audio, Bluetooth output routing, and audio service CPU spikes.",
+                "title_tr": "Arama Mikrofonu, Bluetooth ve Ses Servisi Düzeltmesi",
+                "summary_tr": "Aramada karşıya ses gitmeme sorununu, Bluetooth ses yönlendirmesini ve ses servisi işlemci döngüsünü düzeltir.",
+                "technical_detail": "/usr/lib/libygr_audiofix.dylib (VoiceProcessorV5 D79) + VirtualAudio BT + CarPlayHalogen",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": a10_audio_files,
                 "actions": a10_audio_actions,
+            },
+            {
+                "id": "a10_cellular_fix",
+                "version": "1.0.0",
+                "title": "VoLTE & Cellular Baseband Fix",
+                "summary": "Updates cellular hardware configuration and PRI/GRI routing for VoLTE and IMS support.",
+                "title_tr": "VoLTE ve Hücresel Şebeke Düzeltmesi",
+                "summary_tr": "VoLTE ve IMS desteği için hücresel donanım yapılandırmasını ve PRI/GRI yönlendirmesini günceller.",
+                "technical_detail": "/usr/lib/libygr_cellular.dylib (D79 overrides + isolated ICE16 PRI/GRI hooks)",
+                "requires_respring": False,
+                "requires_reboot": False,
+                "files": [
+                    {
+                        "src": "files/libygr_cellular.dylib",
+                        "dst": "/usr/lib/libygr_cellular.dylib",
+                        "mode": "0755",
+                        "sha256": sha256_file(a10_files["files/libygr_cellular.dylib"]),
+                    }
+                ],
+                "actions": ["restart_commcenter"],
             },
             *(
                 [
                     {
                         "id": "a10_thermal_fix",
                         "version": "1.1.0",
-                        "title": "A10 Native Thermal Control & Throttling Fix (D101/D111)",
-                        "summary": "Fixes thermalmonitord class allocation (tm1999 instead of abstract CommonProduct so CPU, GPU, and backlight thermal mitigation actually run) alongside native A10 D101AP/D111AP thermal profiles.",
+                        "title": "Native Thermal Control & Heat Protection",
+                        "summary": "Enables proper iPhone 7 and 7 Plus thermal management so the phone cools safely under load.",
+                        "title_tr": "Doğal Isı Kontrolü ve Aşırı Isınma Koruması",
+                        "summary_tr": "iPhone 7 / 7 Plus'a özel ısı profillerini etkinleştirerek aşırı ısınmada güvenli soğutma sağlar.",
+                        "technical_detail": "thermalmonitord tm1999 class fix + native D101AP/D111AP ThermalMonitor plists",
                         "requires_respring": False,
                         "requires_reboot": False,
                         "files": [
@@ -1105,8 +1234,11 @@ def main() -> None:
             {
                 "id": "a10_d101_camera_fix",
                 "version": "1.0.2",
-                "title": "iPhone 7 (D101) Camera & Switch Fix",
-                "summary": "Syncs D101 CMCapture AVCaptureSession.plist with fresh-install rules (scheme=2, needsPhotoTNR=false, strips StereoFusionSupported and VideoStabilizationTypeOverride keys) and restarts Camera/cameracaptured.",
+                "title": "iPhone 7 Camera & Switching Fix",
+                "summary": "Fixes camera capture and front/back camera switching issues on iPhone 7.",
+                "title_tr": "iPhone 7 Kamera ve Lens Geçişi Düzeltmesi",
+                "summary_tr": "iPhone 7'de kamera açılma, fotoğraf işleme ve ön/arka kamera geçiş sorunlarını giderir.",
+                "technical_detail": "D101 CMCapture AVCaptureSession.plist sync + cameracaptured restart",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [],
@@ -1114,9 +1246,12 @@ def main() -> None:
             },
             {
                 "id": "a10_sileo_fix",
-                "version": "1.0.1",
-                "title": "Sileo Permissions, Root Helper, ldid & Repos Fix",
-                "summary": "Updates Sileo giveMeRoot (setuid/setgid + PATH), links /usr/bin/ldid for TrollStore Lite (fixes error 175), rebuilds /var/jb/etc/pwd.db, fixes sileolists ownership and adds Chariz & TigiSoftware repos.",
+                "version": "1.0.2",
+                "title": "Sileo Permissions, Repos & TrollStore Lite Fix",
+                "summary": "Fixes Sileo package install permissions, verifies password database rebuild, adds default repos, and fixes TrollStore Lite error 175.",
+                "title_tr": "Sileo İzinleri, Repo ve TrollStore Lite Düzeltmesi",
+                "summary_tr": "Sileo paket kurulum izinlerini düzeltir, parola veritabanını doğrular, eksik depoları ekler ve TrollStore Lite 175 hatasını giderir.",
+                "technical_detail": "Sileo giveMeRoot (04755) + /usr/bin/ldid + pwd_mkdb/libiosexec re-sign & pwd.db verification",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [
@@ -1132,8 +1267,11 @@ def main() -> None:
             {
                 "id": "a10_jetsam_fix",
                 "version": "1.0.0",
-                "title": "iOS 18 Jetsam & Stability Fix (D111/D101)",
-                "summary": "Installs missing com.apple.jetsamproperties.D111/D101.plist from J171 to prevent initproc Daemon jetsam kernel panics and tame boot memory/load spikes.",
+                "title": "Boot Crash & Memory Stability Fix",
+                "summary": "Adds missing memory limits to prevent kernel panics and boot load spikes.",
+                "title_tr": "Açılış Çökmesi ve Bellek Kararlılığı Düzeltmesi",
+                "summary_tr": "Eksik bellek limitlerini ekleyerek açılışta çekirdek çökmesini (kernel panic) ve donmaları önler.",
+                "technical_detail": "com.apple.jetsamproperties.{D111,D101,D11,D10}.plist from J171",
                 "requires_respring": False,
                 "requires_reboot": True,
                 "files": [],
@@ -1142,8 +1280,11 @@ def main() -> None:
             {
                 "id": "a10_sb_tweak",
                 "version": ver,
-                "title": "SpringBoard Tweak Library",
-                "summary": "Updates /usr/lib/libyigitzra1n_sb.dylib for iPhone X Gestures, Dynamic Island, Lock Screen & Control Center tweaks.",
+                "title": "Home Screen, Dynamic Island & Gestures",
+                "summary": "Updates iPhone X gestures, Dynamic Island, Lock Screen, and Control Center features.",
+                "title_tr": "Ana Ekran, Dynamic Island ve Hareketler",
+                "summary_tr": "iPhone X hareketleri, Dynamic Island, kilit ekranı ve Denetim Merkezi özelliklerini günceller.",
+                "technical_detail": "/usr/lib/libyigitzra1n_sb.dylib",
                 "requires_respring": True,
                 "requires_reboot": False,
                 "files": [
@@ -1161,8 +1302,11 @@ def main() -> None:
                     {
                         "id": "a10_carplay_fix",
                         "version": "1.0.0",
-                        "title": "A10 CarPlay Settings & Daemons",
-                        "summary": "Installs retargeted SE 2 iOS 18 CarPlaySettings, CarKitSettings, CarPlay apps and LaunchDaemons so Settings > General > CarPlay works on iPhone 7 / 7 Plus.",
+                        "title": "CarPlay Settings & Connection Fix",
+                        "summary": "Adds CarPlay apps, Settings menu, and background services (requires 1 Tethered Boot).",
+                        "title_tr": "CarPlay Ayarları ve Bağlantı Düzeltmesi",
+                        "summary_tr": "Ayarlar > Genel > CarPlay menüsünü ve araç bağlantısı servislerini ekler (1 kez Tethered Boot gerekir).",
+                        "technical_detail": "Retargeted SE 2 CarPlaySettings/CarKitSettings/CarPlay apps + LaunchDaemons",
                         "requires_respring": False,
                         "requires_reboot": True,
                         "files": a10_carplay_files,
@@ -1177,8 +1321,11 @@ def main() -> None:
                     {
                         "id": "a10_ellekit_fix",
                         "version": "1.0.0",
-                        "title": "ElleKit DriverKit Wi-Fi Fix",
-                        "summary": "Patches ElleKit pspawn.dylib to skip DriverKit extensions so Wi-Fi (DriverKit-AppleBCMWLAN) stays working after userspace reboot.",
+                        "title": "Wi-Fi Safe Tweak Loader Fix",
+                        "summary": "Prevents the tweak loader from breaking Wi-Fi drivers after restarts.",
+                        "title_tr": "Wi-Fi Kopma Önleyici Tweak Düzeltmesi",
+                        "summary_tr": "Tweak yükleyicisinin Wi-Fi sürücüsüne müdahale etmesini engelleyerek Wi-Fi'nin çalışır kalmasını sağlar.",
+                        "technical_detail": "DriverKit-safe ElleKit pspawn.dylib",
                         "requires_respring": False,
                         "requires_reboot": True,
                         "files": [
@@ -1203,9 +1350,12 @@ def main() -> None:
             ),
             {
                 "id": "a10_gmr_launcher",
-                "version": "1.1.5",
-                "title": "GMR Root Helper Daemon",
-                "summary": "Updates /usr/local/libexec/ios16_sshd_launcher (gmr daemon) to run at interactive CPU/I/O priority so yigitzra1n.app no longer stalls on 'Loading device info'.",
+                "version": "1.1.6",
+                "title": "App \"Loading Device Info\" Hang Fix",
+                "summary": "Prioritizes the background helper service so yigitzra1n.app no longer stalls on startup.",
+                "title_tr": "Uygulama \"Cihaz Bilgisi Yükleniyor\" Takılma Düzeltmesi",
+                "summary_tr": "Arka plan yardımcı servisine öncelik vererek yigitzra1n uygulamasının donmasını önler.",
+                "technical_detail": "/usr/local/libexec/ios16_sshd_launcher (gmr Interactive ProcessType)",
                 "requires_respring": False,
                 "requires_reboot": True,
                 "files": [
@@ -1216,13 +1366,16 @@ def main() -> None:
                         "sha256": sha256_file(a10_files["files/ios16_sshd_launcher"]),
                     }
                 ],
-                "actions": [],
+                "actions": ["ensure_gmr_plist"],
             },
             {
                 "id": "a10_newterm_fix",
                 "version": "1.0.0",
-                "title": "NewTerm Terminal Fix",
-                "summary": "Fixes NewTerm 'session ended' on nosuid RootFS (ygr_login_shim with C locale for readline 8.2, controlling tty, root dir ownership check, and .app helper re-signing).",
+                "title": "NewTerm \"Session Ended\" Fix",
+                "summary": "Fixes NewTerm closing immediately when opening a shell session.",
+                "title_tr": "NewTerm \"Oturum Sonlandı\" Düzeltmesi",
+                "summary_tr": "NewTerm terminal uygulamasının açılır açılmaz kapanması sorununu giderir.",
+                "technical_detail": "/usr/local/share/yigitzra1n/ygr_login_shim (C locale, controlling tty, helper signing)",
                 "requires_respring": False,
                 "requires_reboot": False,
                 "files": [
@@ -1238,8 +1391,11 @@ def main() -> None:
             {
                 "id": "a10_sudo_bridge",
                 "version": "1.0.0",
-                "title": "Password-Verified sudo Bridge",
-                "summary": "Enables sudo in NewTerm on nosuid RootFS by verifying the root password inside the GMR root daemon (requires one reboot to restart the launchd GMR service).",
+                "title": "Terminal sudo Support",
+                "summary": "Enables password-verified sudo commands inside NewTerm (requires 1 reboot).",
+                "title_tr": "Terminalde sudo Komutu Desteği",
+                "summary_tr": "NewTerm içinde root parolasıyla güvenli sudo kullanımını etkinleştirir (1 kez yeniden başlatma gerekir).",
+                "technical_detail": "ygr_sudo_shim + GMR SHA-512 root verification bridge",
                 "requires_respring": False,
                 "requires_reboot": True,
                 "files": [
@@ -1259,13 +1415,23 @@ def main() -> None:
                 "actions": ["install_sudo_bridge"],
             },
         ]
+        a10_desktop_only = [
+            {
+                "id": "a10_volte_carrier_fix",
+                "version": "1.0.0",
+                "title": "VoLTE, Carrier Bundles & Full System Repair",
+                "note": "Run yigitzra1n patch on Mac/Linux over USB (keeps all data) to restore intact Carrier Bundles and enable VoLTE.",
+                "title_tr": "VoLTE, Operatör Paketleri ve Tam Sistem Onarımı",
+                "note_tr": "Verileri silmeden temiz operatör paketlerini yükleyip VoLTE'yi açmak için bilgisayardan USB ile yigitzra1n patch çalıştır.",
+            },
+        ]
         a10_inner_manifest = {
             "schema": 1,
             "target": "a10_ios18",
             "yigitzra1n_version": ver,
             "built_at": inner_manifest["built_at"],
             "patches": a10_patches_list,
-            "desktop_only": [],
+            "desktop_only": a10_desktop_only,
         }
         a10_ota_zip = out_dir / "yigitzra1n-ota-patches-d111.zip"
         with zipfile.ZipFile(a10_ota_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -1280,18 +1446,22 @@ def main() -> None:
             "yigitzra1n_version": ver,
             "built_at": inner_manifest["built_at"],
             "archive_sha256": a10_zip_sha,
+            "app_zip_sha256": app_zip_sha,
             "patches": [
                 {
                     "id": p["id"],
                     "version": p["version"],
                     "title": p["title"],
                     "summary": p["summary"],
+                    "title_tr": p["title_tr"],
+                    "summary_tr": p["summary_tr"],
+                    "technical_detail": p["technical_detail"],
                     "requires_respring": p["requires_respring"],
                     "requires_reboot": p["requires_reboot"],
                 }
                 for p in a10_patches_list
             ],
-            "desktop_only": [],
+            "desktop_only": a10_desktop_only,
         }
         a10_pub_manifest_path = out_dir / "yigitzra1n-ota-manifest-d111.json"
         a10_pub_manifest_path.write_text(json.dumps(a10_public_manifest, indent=2) + "\n", encoding="utf-8")

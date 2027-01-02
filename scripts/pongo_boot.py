@@ -190,16 +190,33 @@ def ensure_local_server() -> None:
                 except OSError:
                     pass
     else:
-        subprocess.run(["pkill", "-f", "local_server.py"], capture_output=True)
+        pid_file = BUILD_DIR / ".tmp/local_server.pid"
+        killed_pid = False
+        if pid_file.is_file():
+            try:
+                old_pid = int(pid_file.read_text(encoding="utf-8").strip())
+                if old_pid > 1:
+                    os.kill(old_pid, 15)
+                    killed_pid = True
+            except (ValueError, OSError):
+                pass
+        if not killed_pid:
+            subprocess.run(["pkill", "-f", str(ROOT_DIR / "src/local_server.py")], capture_output=True)
     time.sleep(0.3)
 
     print("[*] Starting local firmware metadata server (127.0.0.1:8765)...", flush=True)
     log_path = BUILD_DIR / "local_server.log"
+    pid_file = BUILD_DIR / ".tmp/local_server.pid"
+    pid_file.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("ab") as logf:
-        subprocess.Popen(
-            ["python3", str(ROOT_DIR / "src/local_server.py"), "--root", str(LOCAL_API_DIR)],
+        srv_proc = subprocess.Popen(
+            [sys.executable, str(ROOT_DIR / "src/local_server.py"), "--root", str(LOCAL_API_DIR)],
             stdout=logf, stderr=logf, start_new_session=True,
         )
+    try:
+        pid_file.write_text(f"{srv_proc.pid}\n", encoding="utf-8")
+    except OSError:
+        pass
     for _ in range(15):
         if probe_local_server(expected_size):
             return
@@ -608,11 +625,17 @@ def close_pongo(libusb, ctx, dev) -> None:
     libusb.libusb_close(dev)
     libusb.libusb_exit(ctx)
 
-def pongo_drain(libusb, dev) -> None:
+def pongo_drain(libusb, dev, timeout_sec: float = 30.0) -> None:
     in_prog = ctypes.create_string_buffer(1)
     stdout_buf = ctypes.create_string_buffer(4096)
-    while True:
-        rc = libusb.libusb_control_transfer(dev, 0xA1, 2, 0, 0, in_prog, 1, 5000)
+    deadline = time.monotonic() + timeout_sec
+    while time.monotonic() < deadline:
+        rc = -1
+        for _try in range(3):
+            rc = libusb.libusb_control_transfer(dev, 0xA1, 2, 0, 0, in_prog, 1, 5000)
+            if rc >= 0 or rc not in (-7, -1):
+                break
+            time.sleep(0.15)
         if rc < 0:
             raise RuntimeError(f"Pongo status transfer failed: {rc}")
         r2 = libusb.libusb_control_transfer(dev, 0xA1, 1, 0, 0, stdout_buf, 4096, 5000)
@@ -624,21 +647,30 @@ def pongo_drain(libusb, dev) -> None:
                 if s and _is_important_pongo_line(s):
                     print(f"  [pongo] {s}", flush=True)
         if in_prog.raw[0] == 0:
-            break
+            libusb.libusb_control_transfer(dev, 0x21, 4, 0xFFFF, 0, None, 0, 5000)
+            return
         time.sleep(0.05)
-    libusb.libusb_control_transfer(dev, 0x21, 4, 0xFFFF, 0, None, 0, 5000)
+    raise RuntimeError(f"Pongo status drain timed out after {int(timeout_sec)}s")
 
 def pongo_upload(libusb, dev, name: str, data: bytes) -> None:
     pongo_drain(libusb, dev)
     if _DEBUG_PONGO:
         print(f"[*] Uploading {name} ({len(data)} B)...", flush=True)
     sz_buf = ctypes.create_string_buffer(struct.pack("<I", len(data)), 4)
-    rc = libusb.libusb_control_transfer(dev, 0x21, 1, 0, 0, sz_buf, 4, 5000)
+    rc = -1
+    for _try in range(3):
+        rc = libusb.libusb_control_transfer(dev, 0x21, 1, 0, 0, sz_buf, 4, 5000)
+        if rc >= 0 or rc not in (-7, -1):
+            break
+        time.sleep(0.15)
     if rc < 0:
         raise RuntimeError(f"Pongo bulk setup failed ({name}): {rc}")
     buf = ctypes.create_string_buffer(data, len(data))
     xfer = ctypes.c_int(0)
     rc = libusb.libusb_bulk_transfer(dev, 0x02, buf, len(data), ctypes.byref(xfer), 30000)
+    if rc in (-7, -1) and xfer.value == 0:
+        time.sleep(0.15)
+        rc = libusb.libusb_bulk_transfer(dev, 0x02, buf, len(data), ctypes.byref(xfer), 30000)
     if rc != 0 or xfer.value != len(data):
         raise RuntimeError(f"Pongo bulk transfer failed ({name}): rc={rc} xfer={xfer.value}")
 

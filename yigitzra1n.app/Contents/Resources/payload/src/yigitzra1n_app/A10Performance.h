@@ -37,6 +37,15 @@ static BOOL yg_perf_matches(NSDictionary *job, NSString *label, NSString *progra
         [@"/System/Library/Frameworks/CoreSpotlight.framework/spotlightknowledged" isEqual:executable]) {
         return YES;
     }
+    /* Allow Cryptex vs non-Cryptex system paths for the exact same daemon binary name. */
+    if ([executable isKindOfClass:NSString.class] && [program isKindOfClass:NSString.class]) {
+        NSString *exeStr = (NSString *)executable;
+        BOOL sysExe = [exeStr hasPrefix:@"/System/"] || [exeStr hasPrefix:@"/usr/"];
+        BOOL sysProg = [program hasPrefix:@"/System/"] || [program hasPrefix:@"/usr/"];
+        if (sysExe && sysProg && [exeStr.lastPathComponent isEqualToString:program.lastPathComponent]) {
+            return YES;
+        }
+    }
     return NO;
 }
 
@@ -95,6 +104,7 @@ static NSString *yg_perf_transaction(NSString *folder, NSString *manifest, NSStr
     NSMutableDictionary *changes = [NSMutableDictionary dictionary];
     NSMutableDictionary *backups = [NSMutableDictionary dictionary];
     NSMutableArray *disabled = [NSMutableArray array];
+    NSMutableArray *disabledLabels = [NSMutableArray array];
     NSMutableArray *missing = [NSMutableArray array];
     NSMutableDictionary *jetsam = [NSMutableDictionary dictionary];
     for (NSString *tier in @[@"balanced", @"ultra", @"jetsam"]) {
@@ -103,6 +113,7 @@ static NSString *yg_perf_transaction(NSString *folder, NSString *manifest, NSStr
         NSArray *names = memory ? models.allValues : [policy[tier] allKeys];
         for (NSString *name in names) {
             NSString *label = memory ? [@"com.apple.jetsamproperties." stringByAppendingString:name] : name;
+            if (!memory && apply) [disabledLabels addObject:name];
             NSString *path = [folder stringByAppendingPathComponent:[label stringByAppendingString:@".plist"]];
             NSString *backup = [path stringByAppendingString:@".ygr.orig"];
             BOOL haveBackup, haveLive;
@@ -147,17 +158,26 @@ static NSString *yg_perf_transaction(NSString *folder, NSString *manifest, NSStr
         }
     }
     if (enabled && !disabled.count) return @"No matching A10 jobs found.";
+    [disabled sortUsingSelector:@selector(compare:)];
+    [disabledLabels sortUsingSelector:@selector(compare:)];
+    [missing sortUsingSelector:@selector(compare:)];
     NSDictionary *state = @{@"schema": @2, @"profile": profile, @"board": board, @"model": models[board],
                             @"ram_gb": [board hasPrefix:@"d11"] ? @3 : @2,
                             @"reduced_blur": (enabled && blur) ? @YES : @NO, @"jetsam": jetsam,
-                            @"disabled_daemons": disabled, @"missing_daemons": missing};
+                            @"disabled_daemons": disabled, @"disabled_labels": disabledLabels,
+                            @"missing_daemons": missing};
     NSData *data = [NSJSONSerialization dataWithJSONObject:state options:NSJSONWritingSortedKeys error:NULL];
     if (!data) return @"Cannot encode A10 state.";
+    NSMutableArray *createdBackups = [NSMutableArray array];
     for (NSString *path in backups) {
         NSData *bytes = backups[path];
         if (![bytes writeToFile:path options:NSDataWritingWithoutOverwriting error:NULL] ||
-            ![bytes isEqual:[NSData dataWithContentsOfFile:path]])
+            ![bytes isEqual:[NSData dataWithContentsOfFile:path]]) {
+            unlink(path.fileSystemRepresentation);
+            for (NSString *created in createdBackups) unlink(created.fileSystemRepresentation);
             return [@"Cannot preserve " stringByAppendingString:path.lastPathComponent];
+        }
+        [createdBackups addObject:path];
     }
     NSMutableArray *written = [NSMutableArray array];
     NSArray *paths = [changes.allKeys sortedArrayUsingSelector:@selector(compare:)];

@@ -84,14 +84,14 @@ struct YGApplyActionBar: View {
 
     var body: some View {
         if state.needsUserspaceReboot || state.isRunningJbAction {
-            if state.isA10Ios18 && !state.isRunningJbAction {
+            if state.isA10Hardware && !state.isRunningJbAction {
                 HStack(spacing: 10) {
                     Image(systemName: "cable.connector")
                         .foregroundColor(YGTheme.warn)
-                    Text("Değişikliklerin uygulanması için bilgisayardan Tethered Boot çalıştır.")
+                    Text(YGText.t("Değişikliklerin uygulanması için bilgisayardan Tethered Boot çalıştır.", "Run Tethered Boot from your computer to apply changes."))
                         .font(.caption)
                     Spacer(minLength: 4)
-                    Button("Tamam") {
+                    Button(YGText.t("Tamam", "OK")) {
                         state.needsUserspaceReboot = false
                     }
                     .buttonStyle(.borderedProminent)
@@ -102,7 +102,7 @@ struct YGApplyActionBar: View {
             } else {
                 HStack(spacing: 10) {
                     if !state.isRunningJbAction {
-                        Button("Sonra") {
+                        Button(YGText.t("Sonra", "Later")) {
                             state.needsUserspaceReboot = false
                         }
                         .buttonStyle(.bordered)
@@ -124,7 +124,7 @@ struct YGApplyActionBar: View {
             }
         } else if state.hasUnsavedChanges || state.isApplying {
             HStack(spacing: 10) {
-                Button("Vazgeç") {
+                Button(YGText.t("Vazgeç", "Discard")) {
                     state.tweaks = state.savedTweaks
                 }
                 .buttonStyle(.bordered)
@@ -137,7 +137,9 @@ struct YGApplyActionBar: View {
                     if state.isApplying {
                         ProgressView().frame(maxWidth: .infinity)
                     } else {
-                        Text(state.needsBackboardRestart ? "Uygula ve Yeniden Başlat" : "Uygula ve Respring")
+                        Text(state.needsBackboardRestart
+                             ? YGText.t("Uygula ve Yeniden Başlat", "Apply & Restart")
+                             : YGText.t("Uygula ve Respring", "Apply & Respring"))
                             .frame(maxWidth: .infinity)
                     }
                 }

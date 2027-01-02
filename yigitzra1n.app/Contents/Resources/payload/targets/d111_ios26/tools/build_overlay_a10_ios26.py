@@ -813,6 +813,19 @@ def stage_procursus(stage: Path, tmp_dir: Path) -> str:
             shutil.rmtree(sileo_dst)
         sileo_dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(sileo_src), str(sileo_dst))
+        gmr_cli = _resolve_or_build_helper_bin(
+            "yigitzra1n_givemeroot",
+            "src/yigitzra1n_givemeroot.c",
+            "entitlements/givemeroot.entitlements.plist",
+            "com.yigitzra1n.givemeroot",
+            tmp_dir,
+        )
+        if gmr_cli is not None:
+            copy_any(gmr_cli, sileo_dst / "giveMeRoot")
+        for bname, mode in (("Sileo", 0o755), ("giveMeRoot", 0o4755)):
+            bp = sileo_dst / bname
+            if bp.is_file():
+                os.chmod(bp, mode)
         os.symlink("/Applications/Sileo.app", sileo_src)
 
     proc_dst = stage / "usr" / "local" / "procursus"
@@ -820,6 +833,54 @@ def stage_procursus(stage: Path, tmp_dir: Path) -> str:
         shutil.rmtree(proc_dst)
     proc_dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(jb_src), str(proc_dst))
+
+    sources_dir = proc_dst / "etc" / "apt" / "sources.list.d"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+    (sources_dir / "sileo.sources").write_text(
+        "Types: deb\nURIs: https://havoc.app/\nSuites: ./\nComponents:\n\n"
+        "Types: deb\nURIs: https://repo.chariz.com/\nSuites: ./\nComponents:\n\n"
+        "Types: deb\nURIs: https://ellekit.space/\nSuites: ./\nComponents:\nTrusted: yes\n\n"
+        "Types: deb\nURIs: https://opa334.github.io/\nSuites: ./\nComponents:\nTrusted: yes\n\n"
+        "Types: deb\nURIs: http://apt.thebigboss.org/repofiles/cydia/\nSuites: stable\nComponents: main\nTrusted: yes\n\n"
+        "Types: deb\nURIs: https://www.tigisoftware.com/\nSuites: ./\nComponents:\nTrusted: yes\n",
+        encoding="utf-8",
+    )
+
+    # Patch ElleKit pspawn.dylib to skip DriverKit so userspace reboot preserves Wi-Fi.
+    ek_pspawn_p = proc_dst / "usr" / "lib" / "ellekit" / "pspawn.dylib"
+    if ek_pspawn_p.is_file():
+        ek_raw = ek_pspawn_p.read_bytes()
+        ek_old = b"jailbreakd\x00\x00\x00\x00\x00\xea"
+        ek_new = b"DriverKit\x00\x00\x00\x00\x00\x00\xe9"
+        ek_cnt = ek_raw.count(ek_old)
+        if ek_cnt in (1, 2):
+            ek_pspawn_p.write_bytes(ek_raw.replace(ek_old, ek_new))
+            if a10_host is not None:
+                a10_host.sign_macho(str(ek_pspawn_p), "pspawn.dylib")
+            elif shutil.which("codesign"):
+                subprocess.run(
+                    ["codesign", "-f", "-s", "-", "--identifier", "pspawn.dylib", "--pagesize", "4096", str(ek_pspawn_p)],
+                    check=True,
+                    capture_output=True,
+                )
+            os.chmod(ek_pspawn_p, 0o644)
+            print(f"  [+] Patched ElleKit pspawn.dylib ({ek_cnt} slice(s)) to skip DriverKit", flush=True)
+
+    # Stage libygr_motion_ar.dylib + libygr_motion_ar_26.plist into ElleKit TweakInject
+    # so Measure.app and ARKit/CoreMotion clients receive AOP report expansion.
+    mar_src = COMPILED_DIR / "libygr_motion_ar.dylib"
+    mar_plist_src = TARGET_DIR / "src" / "dylibs" / "libygr_motion_ar_26.plist"
+    if mar_src.is_file() and mar_plist_src.is_file():
+        ti_dir = proc_dst / "usr" / "lib" / "TweakInject"
+        ti_dir.mkdir(parents=True, exist_ok=True)
+        mar_dst = ti_dir / "libygr_motion_ar.dylib"
+        mar_plist_dst = ti_dir / "libygr_motion_ar.plist"
+        copy_any(mar_src, mar_dst)
+        copy_any(mar_plist_src, mar_plist_dst)
+        os.chmod(mar_dst, 0o755)
+        os.chmod(mar_plist_dst, 0o644)
+        print("  [+] Staged libygr_motion_ar.dylib + libygr_motion_ar_26.plist into ElleKit TweakInject", flush=True)
+
     return "staged"
 
 
@@ -1029,8 +1090,23 @@ def build_overlay(
             staged_components["binpatches"] = {
                 "mode": bin_report["mode"],
                 "unmatched_targets": bin_report["unmatched_targets"],
+                "optional_unmatched_targets": bin_report.get("optional_unmatched_targets", []),
                 "missing_targets": bin_report["missing_targets"],
             }
+            if apply_binpatches and bin_report["unmatched_targets"]:
+                print(
+                    f"  [!] WARNING: Unmatched required binary patch target(s): {bin_report['unmatched_targets']}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                critical_23h250 = {
+                    "ModuleACM", "MechPasscode", "coreauthd",
+                    "AppleCredentialManagerDaemon", "accessoryd_matching",
+                    "usermanagerd", "powerd", "watchdogd",
+                }
+                crit_bad = [t for t in bin_report["unmatched_targets"] if t in critical_23h250]
+                if crit_bad:
+                    raise RuntimeError(f"Critical 23H250 binary patch rules failed to match: {crit_bad}")
             staged_components["root26_patch_inputs"] = stage_root26_patch_inputs(root26_mount, stage)
         else:
             staged_components["plists"] = "skipped_no_root26_mount"

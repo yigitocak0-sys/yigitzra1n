@@ -24,24 +24,30 @@ struct WallpapersView: View {
                             Spacer()
                             if isWorking {
                                 ProgressView()
-                                    .tint(.black)
+                                    .tint(YGTheme.onPrimary)
                             } else {
-                                Label("Install .tendies Wallpaper", systemImage: "square.and.arrow.down.fill")
-                                    .font(.headline)
+                                Label(
+                                    YGText.t(".tendies Duvar Kâğıdı Kur", "Install .tendies Wallpaper"),
+                                    systemImage: "square.and.arrow.down.fill"
+                                )
+                                .font(.headline)
                             }
                             Spacer()
                         }
                         .padding(.vertical, 6)
                     }
                     .disabled(isWorking)
-                    .foregroundColor(.black)
+                    .foregroundColor(YGTheme.onPrimary)
                     .listRowBackground(YGTheme.primary)
                 } header: {
                     let osLabel = state.status?.iosMajorLabel ?? "iOS \(DevicePlatform.iosMajor)"
                     let storeVer = state.status?.posterboard.storeVersionLabel ?? ""
                     Text(storeVer.isEmpty ? "PosterBoard (\(osLabel))" : "PosterBoard (\(osLabel) · \(storeVer))")
                 } footer: {
-                    Text("Select a .tendies or .zip wallpaper pack from Files. Installed wallpapers appear under Collections or Featured Photos in Lock Screen customization.")
+                    Text(YGText.t(
+                        "Dosyalar'dan bir .tendies veya .zip duvar kâğıdı paketi seç. Kurulan duvar kâğıtları Kilit Ekranı özelleştirmede Koleksiyonlar veya Öne Çıkan Fotoğraflar altında görünür.",
+                        "Select a .tendies or .zip wallpaper pack from Files. Installed wallpapers appear under Collections or Featured Photos in Lock Screen customization."
+                    ))
                 }
 
                 if let fb = feedback {
@@ -58,26 +64,28 @@ struct WallpapersView: View {
                 }
 
                 if let pb = state.status?.posterboard {
-                    Section("Overview") {
+                    Section(YGText.t("Genel Bakış", "Overview")) {
                         HStack(spacing: 0) {
-                            statTile("Collections", "\(pb.collectionsCount)")
+                            statTile(YGText.t("Koleksiyon", "Collections"), "\(pb.collectionsCount)")
                             tileDivider
-                            statTile("Photos", "\(pb.photosCount)")
+                            statTile(YGText.t("Fotoğraf", "Photos"), "\(pb.photosCount)")
                             tileDivider
                             statTile("Mercury", "\(pb.mercuryCount)")
                             tileDivider
-                            statTile("Cache", "\(pb.galleryCacheFiles)")
+                            statTile(YGText.t("Önbellek", "Cache"), "\(pb.galleryCacheFiles)")
                         }
                         .padding(.vertical, 4)
                         .listRowBackground(YGTheme.card)
 
                         HStack(spacing: 11) {
                             YGIconBadge(systemName: "folder.fill", color: pb.found ? YGTheme.accent : YGTheme.warn)
-                            Text("PosterBoard Store")
+                            Text(YGText.t("PosterBoard Deposu", "PosterBoard Store"))
                                 .font(.subheadline)
                                 .foregroundColor(YGTheme.secondary)
                             Spacer()
-                            Text(pb.found ? "Ready (\(pb.storeVersionLabel))" : "Not Found")
+                            Text(pb.found
+                                 ? YGText.t("Hazır (\(pb.storeVersionLabel))", "Ready (\(pb.storeVersionLabel))")
+                                 : YGText.t("Bulunamadı", "Not Found"))
                                 .font(.system(.subheadline, design: .monospaced))
                                 .foregroundColor(pb.found ? YGTheme.primary : YGTheme.warn)
                         }
@@ -111,25 +119,27 @@ struct WallpapersView: View {
                                         YGHaptics.notify(.warning)
                                         deleteDescriptor(item)
                                     } label: {
-                                        Label("Delete", systemImage: "trash")
+                                        Label(YGText.t("Sil", "Delete"), systemImage: "trash")
                                     }
+                                    .disabled(isWorking)
                                 }
                             }
                         } header: {
-                            Text("Installed Descriptors (\(pb.installedDescriptors.count))")
+                            Text(YGText.t("Kurulu Paketler (\(pb.installedDescriptors.count))", "Installed Descriptors (\(pb.installedDescriptors.count))"))
                         } footer: {
-                            Text("Swipe left on a descriptor to delete it.")
+                            Text(YGText.t("Silmek için satırı sola kaydır.", "Swipe left on a descriptor to delete it."))
                         }
                     }
                 }
 
-                Section("Maintenance & Reset") {
+                Section(YGText.t("Bakım ve Sıfırlama", "Maintenance & Reset")) {
                     Button {
                         YGHaptics.impact(.light)
                         runReset(mode: "gallery")
                     } label: {
-                        YGRowLabel("Refresh Gallery Cache", icon: "arrow.triangle.2.circlepath", color: YGTheme.blue)
+                        YGRowLabel(YGText.t("Galeri Önbelleğini Yenile", "Refresh Gallery Cache"), icon: "arrow.triangle.2.circlepath", color: YGTheme.blue)
                     }
+                    .disabled(isWorking)
                     .listRowBackground(YGTheme.card)
 
                     Button(role: .destructive) {
@@ -137,8 +147,9 @@ struct WallpapersView: View {
                         pendingResetMode = "collections"
                         showResetConfirm = true
                     } label: {
-                        YGRowLabel("Clear Collection Descriptors", icon: "trash.fill", color: YGTheme.danger)
+                        YGRowLabel(YGText.t("Koleksiyon Paketlerini Temizle", "Clear Collection Descriptors"), icon: "trash.fill", color: YGTheme.danger)
                     }
+                    .disabled(isWorking)
                     .listRowBackground(YGTheme.card)
 
                     Button(role: .destructive) {
@@ -146,8 +157,9 @@ struct WallpapersView: View {
                         pendingResetMode = "all"
                         showResetConfirm = true
                     } label: {
-                        YGRowLabel("Clear All Custom Wallpapers", icon: "xmark.bin.fill", color: YGTheme.danger)
+                        YGRowLabel(YGText.t("Tüm Özel Duvar Kâğıtlarını Temizle", "Clear All Custom Wallpapers"), icon: "xmark.bin.fill", color: YGTheme.danger)
                     }
+                    .disabled(isWorking)
                     .listRowBackground(YGTheme.card)
                 }
             }
@@ -156,7 +168,7 @@ struct WallpapersView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 Color.clear.frame(height: YGLayoutMetrics.floatingTabBarClearance)
             }
-            .navigationTitle("Wallpapers")
+            .navigationTitle(YGText.t("Duvar Kâğıtları", "Wallpapers"))
             .navigationBarTitleDisplayMode(.inline)
             .refreshable {
                 state.refreshStatus()
@@ -170,6 +182,7 @@ struct WallpapersView: View {
                         Image(systemName: "arrow.clockwise")
                             .foregroundColor(YGTheme.secondary)
                     }
+                    .accessibilityLabel(YGText.t("Yenile", "Refresh"))
                 }
             }
             .fileImporter(
@@ -179,27 +192,33 @@ struct WallpapersView: View {
             ) { result in
                 handleFileSelection(result)
             }
-            .alert("Database-Backed .tendies", isPresented: $showUnsafeAlert) {
-                Button("Cancel", role: .cancel) {
+            .alert(YGText.t("Veritabanı İçeren .tendies", "Database-Backed .tendies"), isPresented: $showUnsafeAlert) {
+                Button(YGText.t("İptal", "Cancel"), role: .cancel) {
                     if let p = pendingUnsafePath { try? FileManager.default.removeItem(atPath: p) }
                     pendingUnsafePath = nil
                 }
-                Button("Apply Anyway", role: .destructive) {
+                Button(YGText.t("Yine de Uygula", "Apply Anyway"), role: .destructive) {
                     if let p = pendingUnsafePath {
                         installStagedTendies(path: p, allowUnsafe: true)
                     }
                     pendingUnsafePath = nil
                 }
             } message: {
-                Text("This package includes a full PosterBoard SQLite database. Its schema may be incompatible with this iOS version. Continue anyway?")
+                Text(YGText.t(
+                    "Bu paket tam PosterBoard SQLite veritabanı içeriyor. Şeması bu iOS sürümüyle uyumsuz olabilir. Yine de devam edeyim mi?",
+                    "This package includes a full PosterBoard SQLite database. Its schema may be incompatible with this iOS version. Continue anyway?"
+                ))
             }
-            .alert("Clear PosterBoard", isPresented: $showResetConfirm) {
-                Button("Cancel", role: .cancel) {}
-                Button("Clear", role: .destructive) {
+            .alert(YGText.t("PosterBoard'u Temizle", "Clear PosterBoard"), isPresented: $showResetConfirm) {
+                Button(YGText.t("İptal", "Cancel"), role: .cancel) {}
+                Button(YGText.t("Temizle", "Clear"), role: .destructive) {
                     runReset(mode: pendingResetMode)
                 }
             } message: {
-                Text("Selected custom wallpaper descriptors will be removed and PosterBoard will be restarted.")
+                Text(YGText.t(
+                    "Seçilen özel duvar kâğıdı paketleri silinip PosterBoard yeniden başlatılacak.",
+                    "Selected custom wallpaper descriptors will be removed and PosterBoard will be restarted."
+                ))
             }
         }
     }
@@ -229,19 +248,34 @@ struct WallpapersView: View {
             isError = true
         case .success(let urls):
             guard let srcUrl = urls.first else { return }
-            let accessed = srcUrl.startAccessingSecurityScopedResource()
-            defer { if accessed { srcUrl.stopAccessingSecurityScopedResource() } }
+            isWorking = true
+            feedback = nil
+            isError = false
             let rawStem = srcUrl.deletingPathExtension().lastPathComponent
             let cleanStem = rawStem.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "..", with: "_")
             let fileStem = cleanStem.isEmpty ? "yg_import_\(UUID().uuidString)" : cleanStem
-            let staged = "/tmp/\(fileStem).tendies"
-            do {
-                let data = try Data(contentsOf: srcUrl)
-                try data.write(to: URL(fileURLWithPath: staged))
-                installStagedTendies(path: staged, allowUnsafe: false)
-            } catch {
-                feedback = "Could not read file: \(error.localizedDescription)"
-                isError = true
+            let staged = "/tmp/\(fileStem)_\(UUID().uuidString.prefix(8)).tendies"
+            let dstUrl = URL(fileURLWithPath: staged)
+
+            DispatchQueue.global(qos: .userInitiated).async {
+                let accessed = srcUrl.startAccessingSecurityScopedResource()
+                defer { if accessed { srcUrl.stopAccessingSecurityScopedResource() } }
+                do {
+                    let fm = FileManager.default
+                    if fm.fileExists(atPath: staged) {
+                        try? fm.removeItem(atPath: staged)
+                    }
+                    try fm.copyItem(at: srcUrl, to: dstUrl)
+                    DispatchQueue.main.async {
+                        self.installStagedTendies(path: staged, allowUnsafe: false)
+                    }
+                } catch {
+                    DispatchQueue.main.async {
+                        self.isWorking = false
+                        self.feedback = YGText.t("Dosya okunamadı: \(error.localizedDescription)", "Could not read file: \(error.localizedDescription)")
+                        self.isError = true
+                    }
+                }
             }
         }
     }
@@ -264,13 +298,13 @@ struct WallpapersView: View {
                     YGHaptics.notify(.success)
                     let cnt = res.installedCount ?? 0
                     self.feedback = cnt > 0
-                        ? "Installed \(cnt) wallpaper(s) and refreshed PosterBoard."
-                        : "Container applied and PosterBoard refreshed."
+                        ? YGText.t("\(cnt) duvar kâğıdı kuruldu ve PosterBoard yenilendi.", "Installed \(cnt) wallpaper(s) and refreshed PosterBoard.")
+                        : YGText.t("Paket uygulandı ve PosterBoard yenilendi.", "Container applied and PosterBoard refreshed.")
                     self.isError = false
                     self.state.refreshStatus()
                 } else {
                     YGHaptics.notify(.error)
-                    self.feedback = res.error ?? "Installation failed"
+                    self.feedback = res.error ?? YGText.t("Kurulum başarısız", "Installation failed")
                     self.isError = true
                 }
             }
@@ -278,6 +312,7 @@ struct WallpapersView: View {
     }
 
     private func deleteDescriptor(_ item: InstalledDescriptor) {
+        guard !isWorking else { return }
         isWorking = true
         DispatchQueue.global(qos: .userInitiated).async {
             let res = HelperBridge.shared.deleteDescriptor(ext: item.ext, uuid: item.uuid)
@@ -285,12 +320,12 @@ struct WallpapersView: View {
                 self.isWorking = false
                 if res.ok {
                     YGHaptics.notify(.success)
-                    self.feedback = "Descriptor deleted."
+                    self.feedback = YGText.t("Duvar kâğıdı silindi.", "Descriptor deleted.")
                     self.isError = false
                     self.state.refreshStatus()
                 } else {
                     YGHaptics.notify(.error)
-                    self.feedback = res.error ?? "Failed to delete"
+                    self.feedback = res.error ?? YGText.t("Silinemedi", "Failed to delete")
                     self.isError = true
                 }
             }
@@ -298,6 +333,7 @@ struct WallpapersView: View {
     }
 
     private func runReset(mode: String) {
+        guard !isWorking else { return }
         isWorking = true
         DispatchQueue.global(qos: .userInitiated).async {
             let res = HelperBridge.shared.resetPosterBoard(mode: mode)
@@ -305,12 +341,12 @@ struct WallpapersView: View {
                 self.isWorking = false
                 if res.ok {
                     YGHaptics.notify(.success)
-                    self.feedback = "PosterBoard refreshed."
+                    self.feedback = YGText.t("PosterBoard yenilendi.", "PosterBoard refreshed.")
                     self.isError = false
                     self.state.refreshStatus()
                 } else {
                     YGHaptics.notify(.error)
-                    self.feedback = res.error ?? "Operation failed"
+                    self.feedback = res.error ?? YGText.t("İşlem başarısız", "Operation failed")
                     self.isError = true
                 }
             }

@@ -84,14 +84,14 @@ def compile_a10_components() -> dict[str, str]:
          [*cc, "-o", gmr_cli_out, os.path.join(V5_ROOT, "src", "yigitzra1n_givemeroot.c")],
          ("com.yigitzra1n.givemeroot", gmr_ent, True)),
         (motion_ar_out, [os.path.join(SRC_DYLIBS, "libygr_motion_ar.c")],
-         [*cc, "-dynamiclib", "-install_name", "/var/jb/usr/lib/TweakInject/libygr_motion_ar.dylib", *nw, "-o", motion_ar_out, os.path.join(SRC_DYLIBS, "libygr_motion_ar.c")],
+         [*cc, "-dynamiclib", "-framework", "CoreFoundation", "-lobjc", *dyn_extra, "-install_name", "/var/jb/usr/lib/TweakInject/libygr_motion_ar.dylib", "-o", motion_ar_out, os.path.join(SRC_DYLIBS, "libygr_motion_ar.c")],
          ("com.yigitzra1n.libygr_motion_ar", None, False)),
     ]
     for name, extra in [
         ("libygr_cellular", nw),
         ("libygr_sensors", ["-framework", "CoreFoundation", *dyn_extra]),
         ("libygr_camera", nw),
-        ("libygr_audiofix", dyn_extra),
+        ("libygr_audiofix", ["-framework", "CoreFoundation", *dyn_extra]),
     ]:
         out_p = os.path.join(out_dir, f"{name}.dylib")
         src_p = os.path.join(SRC_DYLIBS, f"{name}.c")
@@ -1622,9 +1622,198 @@ def cmd_boot(ecid: str, boot_args: str | None, board: str = "d111ap", force: boo
         pass
     return 0
 
+def cmd_patch(board: str = "d111ap", force: bool = False) -> int:
+    import tarfile
+    import time
+    import zipfile
+    import build_overlay_a10 as bo
+    scripts_dir = os.path.join(V5_ROOT, "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import usb_ssh
+
+    bm = board_meta(board)
+    deps_dir = os.path.join(BUILD_DIR, "deps")
+    env = a10_host.tool_env({"YIGITZRA1N_A10_DEPS": deps_dir})
+    se2_ext = os.path.join(deps_dir, "se2_18", "extracted")
+    se2_cb = os.path.join(se2_ext, "System", "Library", "Carrier Bundles", "iPhone")
+    se2_country = os.path.join(se2_ext, "System", "Library", "CountryBundles", "iPhone")
+    f15_dir = os.path.join(deps_dir, bm["f15_dir"], "files")
+    if not os.path.isdir(f15_dir):
+        f15_dir = os.path.join(deps_dir, "15files", "files")
+    if not (os.path.isdir(se2_cb) and os.path.isdir(f15_dir)):
+        print(f"[*] Local IPSW extracts missing for {bm['name']}; running fetch_deps.py...", flush=True)
+        subprocess.check_call([sys.executable, os.path.join(SCRIPT_DIR, "fetch_deps.py"), "--deps-dir", deps_dir, "--board", board], env=env)
+        if not os.path.isdir(f15_dir):
+            f15_dir = os.path.join(deps_dir, "15files", "files")
+    if not os.path.isdir(se2_cb):
+        raise SystemExit(f"[!] Missing extracted SE 2 Carrier Bundles at {se2_cb}")
+
+    print(f"======================================================================", flush=True)
+    print(f"  yigitzra1n :: Live USB Patch — {bm['name']} (iOS 18.7.12, Keep Data)", flush=True)
+    print(f"======================================================================", flush=True)
+
+    comp = compile_a10_components()
+    comp_dir = comp["dir"]
+    model_dir = {"d111ap": "D111", "d11ap": "D11", "d101ap": "D101", "d10ap": "D10"}.get(board.lower(), "D111")
+    vp_prefix = "d11" if board.lower().startswith("d11") else "d10"
+
+    with tempfile.TemporaryDirectory(prefix="ygr_a10_patch_") as td:
+        stage = os.path.join(td, "root")
+        os.makedirs(os.path.join(stage, "usr", "lib"), exist_ok=True)
+        os.makedirs(os.path.join(stage, "usr", "local", "libexec"), exist_ok=True)
+        os.makedirs(os.path.join(stage, "private", "var", "jb", "usr", "lib", "TweakInject"), exist_ok=True)
+        os.makedirs(os.path.join(stage, "System", "Library", "Carrier Bundles"), exist_ok=True)
+        os.makedirs(os.path.join(stage, "System", "Library", "CountryBundles"), exist_ok=True)
+        os.makedirs(os.path.join(stage, "Library", "Audio", "Tunings"), exist_ok=True)
+        os.makedirs(os.path.join(stage, "Applications"), exist_ok=True)
+
+        staged_country = False
+        shutil.copytree(se2_cb, os.path.join(stage, "System", "Library", "Carrier Bundles", "iPhone"), symlinks=True)
+        if os.path.isdir(se2_country):
+            shutil.copytree(se2_country, os.path.join(stage, "System", "Library", "CountryBundles", "iPhone"), symlinks=True)
+            staged_country = True
+        validator = os.path.join(V5_ROOT, "scripts", "validate_carrier_bundles.py")
+        if os.path.isfile(validator):
+            subprocess.check_call([sys.executable, validator, "--target-root", stage, "--donor-root", se2_ext, "--no-pri-check"])
+
+        staged_intel_cellular = False
+        if not bm["is_qc"]:
+            f15_cb = os.path.join(f15_dir, "System", "Library", "Carrier Bundles", "iPhone")
+            if os.path.isdir(f15_cb):
+                bo.stage_intel_carrier_files(f15_cb, stage)
+                staged_intel_cellular = True
+
+        src_tunings = os.path.join(f15_dir, "Library", "Audio", "Tunings", model_dir)
+        if not os.path.isdir(src_tunings):
+            alt_dir = "D111" if vp_prefix == "d11" else "D101"
+            src_tunings = os.path.join(f15_dir, "Library", "Audio", "Tunings", alt_dir)
+            if os.path.isdir(src_tunings):
+                model_dir = alt_dir
+        if os.path.isdir(src_tunings):
+            dst_tunings = os.path.join(stage, "Library", "Audio", "Tunings", model_dir)
+            shutil.copytree(src_tunings, dst_tunings, symlinks=True)
+            n_d79 = bo.generate_d79_tunings(dst_tunings, vp_prefix)
+            os.symlink(model_dir, os.path.join(stage, "Library", "Audio", "Tunings", "D79"))
+            print(f"[+] Staged {n_d79} d79-* VoiceProcessor tunings ({model_dir})", flush=True)
+
+        for dylib_name in ("libygr_cellular.dylib", "libygr_audiofix.dylib", "libygr_sensors.dylib", "libygr_camera.dylib", "libygr_tipsmodel.dylib", "libyigitzra1n_sb.dylib"):
+            src_d = os.path.join(comp_dir, dylib_name)
+            if os.path.isfile(src_d):
+                dst_d = os.path.join(stage, "usr", "lib", dylib_name)
+                shutil.copy2(src_d, dst_d)
+                os.chmod(dst_d, 0o755)
+
+        mar_bin = os.path.join(comp_dir, "libygr_motion_ar.dylib")
+        mar_pl = os.path.join(SRC_DYLIBS, "libygr_motion_ar.plist")
+        if os.path.isfile(mar_bin) and os.path.isfile(mar_pl):
+            shutil.copy2(mar_bin, os.path.join(stage, "private", "var", "jb", "usr", "lib", "TweakInject", "libygr_motion_ar.dylib"))
+            os.chmod(os.path.join(stage, "private", "var", "jb", "usr", "lib", "TweakInject", "libygr_motion_ar.dylib"), 0o755)
+            shutil.copy2(mar_pl, os.path.join(stage, "private", "var", "jb", "usr", "lib", "TweakInject", "libygr_motion_ar.plist"))
+            os.chmod(os.path.join(stage, "private", "var", "jb", "usr", "lib", "TweakInject", "libygr_motion_ar.plist"), 0o644)
+
+        gmr_src = os.path.join(comp_dir, "ios16_sshd_launcher")
+        if os.path.isfile(gmr_src):
+            shutil.copy2(gmr_src, os.path.join(stage, "usr", "local", "libexec", "ios16_sshd_launcher"))
+            os.chmod(os.path.join(stage, "usr", "local", "libexec", "ios16_sshd_launcher"), 0o755)
+
+        app_zip = os.path.join(TARGET_DIR, "assets", "yigitzra1n-app.zip")
+        if os.path.isfile(app_zip):
+            with zipfile.ZipFile(app_zip, "r") as zf:
+                zf.extractall(os.path.join(stage, "Applications"))
+            for exe in ("yigitzra1n", "yigitzra1n-helper"):
+                ep = os.path.join(stage, "Applications", "yigitzra1n.app", exe)
+                if os.path.isfile(ep):
+                    os.chmod(ep, 0o755)
+
+        tar_path = os.path.join(td, "a10_live_patch.tar")
+        def _tar_root_owner(ti):
+            ti.uid = 0
+            ti.gid = 0
+            ti.uname = "root"
+            ti.gname = "wheel"
+            return ti
+        with tarfile.open(tar_path, "w", format=tarfile.PAX_FORMAT) as tf:
+            for item in sorted(os.listdir(stage)):
+                tf.add(os.path.join(stage, item), arcname=item, filter=_tar_root_owner)
+
+        print("[*] Connecting to booted iPhone 7 / 7 Plus over USB SSH...", flush=True)
+        with usb_ssh.open_usb_ssh(host="127.0.0.1", explicit_port=0) as (ssh_host, ssh_port, _pw, ssh_opts):
+            remote_path = "export PATH=/cores/binpack/usr/bin:/cores/binpack/bin:/cores/binpack/usr/sbin:/cores/binpack/sbin:/var/jb/usr/bin:/var/jb/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+            rm_dirs = "'/System/Library/Carrier Bundles/iPhone' /Library/Audio/Tunings/D79 /Applications/yigitzra1n.app"
+            if staged_country:
+                rm_dirs += " '/System/Library/CountryBundles/iPhone'"
+            if staged_intel_cellular:
+                rm_dirs += " /usr/share/yigitzra1n/cellular"
+            extract_cmd = (
+                f"{remote_path}; set -e; "
+                f"rm -rf {rm_dirs}; "
+                f"tar -xf - -C /; "
+                f"chown 0:0 / /private /private/var /private/var/root /private/var/root/.ssh 2>/dev/null || true; "
+                f"chown -R 0:0 /usr/lib/libygr_*.dylib /usr/lib/libyigitzra1n_sb.dylib /usr/local/libexec/ios16_sshd_launcher /Applications/yigitzra1n.app /Library/Audio/Tunings/{model_dir} '/System/Library/Carrier Bundles/iPhone' '/System/Library/CountryBundles/iPhone' /usr/share/yigitzra1n/cellular /private/var/jb/usr/lib/TweakInject/libygr_motion_ar.dylib /private/var/jb/usr/lib/TweakInject/libygr_motion_ar.plist 2>/dev/null || true; "
+                f"chmod 755 /usr/lib/libygr_*.dylib /usr/lib/libyigitzra1n_sb.dylib /usr/local/libexec/ios16_sshd_launcher /Applications/yigitzra1n.app/yigitzra1n /Applications/yigitzra1n.app/yigitzra1n-helper /private/var/jb/usr/lib/TweakInject/libygr_motion_ar.dylib 2>/dev/null || true; "
+                f"if [ -f /Applications/Sileo.app/giveMeRoot ]; then chown 0:0 /Applications/Sileo.app/giveMeRoot && chmod 4755 /Applications/Sileo.app/giveMeRoot; fi; "
+                f"rm -f /var/wireless/Library/Preferences/com.apple.commcenter.carrier_bundle.plist /var/wireless/Library/Preferences/com.apple.commcenter.country_bundle.plist /var/mobile/Library/Preferences/com.apple.carrier.plist /var/mobile/Library/Preferences/com.apple.operator.plist /tmp/yigitzra1n-ota* 2>/dev/null || true; "
+                f"echo A10_PATCH_STREAM_OK"
+            )
+            print(f"[*] Streaming clean Carrier Bundles, VoLTE, Call Mic & system updates ({os.path.getsize(tar_path) // 1024} KB)...", flush=True)
+            with open(tar_path, "rb") as tf_in:
+                proc = subprocess.run(["ssh", *ssh_opts, f"root@{ssh_host}", extract_cmd], stdin=tf_in, check=True)
+                if proc.returncode != 0:
+                    raise SystemExit(proc.returncode)
+
+            ver_file = os.path.join(V5_ROOT, "VERSION")
+            ygr_ver = open(ver_file, "r", encoding="utf-8").read().strip() if os.path.isfile(ver_file) else "7.5"
+            now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            cur_pj = subprocess.run(
+                ["ssh", *ssh_opts, f"root@{ssh_host}", f"{remote_path}; cat /usr/local/share/yigitzra1n/patches.json 2>/dev/null || echo '{{}}'"],
+                capture_output=True, text=True,
+            )
+            try:
+                pj_obj = json.loads(cur_pj.stdout.strip() or "{}")
+                if not isinstance(pj_obj, dict):
+                    pj_obj = {}
+            except Exception:
+                pj_obj = {}
+            pj_obj.setdefault("schema", 1)
+            pj_obj.setdefault("target", "a10_ios18")
+            pj_obj["yigitzra1n_version"] = ygr_ver
+            pj_obj["updated_at"] = now_iso
+            patches_map = pj_obj.get("patches")
+            if not isinstance(patches_map, dict):
+                patches_map = {}
+                pj_obj["patches"] = patches_map
+            for pid, pver in (
+                ("a10_volte_carrier_fix", "1.0.0"),
+                ("a10_cellular_fix", "1.0.0"),
+                ("a10_audio_fix", "1.2.0"),
+                ("a10_sensors_fix", "1.2.0"),
+                ("a10_motion_ar_fix", "1.1.0"),
+                ("a10_gmr_launcher", "1.1.6"),
+                ("a10_sb_tweak", ygr_ver),
+            ):
+                patches_map[pid] = {"version": pver, "updated_at": now_iso}
+            pj_bytes = (json.dumps(pj_obj, indent=2, sort_keys=True) + "\n").encode("utf-8")
+            subprocess.run(
+                ["ssh", *ssh_opts, f"root@{ssh_host}", f"{remote_path}; mkdir -p /usr/local/share/yigitzra1n && cat > /usr/local/share/yigitzra1n/patches.json.tmp && mv /usr/local/share/yigitzra1n/patches.json.tmp /usr/local/share/yigitzra1n/patches.json && chown 0:0 /usr/local/share/yigitzra1n/patches.json && chmod 644 /usr/local/share/yigitzra1n/patches.json"],
+                input=pj_bytes, check=True,
+            )
+
+            post_cmd = (
+                f"{remote_path}; "
+                f"CUR_PROF=$(/Applications/yigitzra1n.app/yigitzra1n-helper status 2>/dev/null | sed -n 's/.*\"a10_profile\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p'); "
+                f"if [ \"$CUR_PROF\" = \"balanced\" ] || [ \"$CUR_PROF\" = \"ultra\" ]; then /Applications/yigitzra1n.app/yigitzra1n-helper performance \"$CUR_PROF\" 1 >/dev/null 2>&1 || true; fi; "
+                f"launchctl bootout system/com.apple.naturallanguaged 2>/dev/null || true; "
+                f"killall -9 CommCenter audiomxd mediaserverd locationd Compass Measure SpringBoard yigitzra1n 2>/dev/null || true; "
+                f"echo A10_PATCH_POST_OK"
+            )
+            subprocess.run(["ssh", *ssh_opts, f"root@{ssh_host}", post_cmd], check=True)
+    print(f"[+] {bm['name']} patched successfully! VoLTE, call microphone, sensors & yigitzra1n.app are now live.", flush=True)
+    return 0
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["doctor", "prepare", "install", "boot"])
+    ap.add_argument("cmd", choices=["doctor", "prepare", "install", "boot", "patch"])
     ap.add_argument("--ecid", default=None)
     ap.add_argument("--boot-args", default=None)
     ap.add_argument("--force", action="store_true")
@@ -1633,6 +1822,8 @@ def main() -> int:
     args = ap.parse_args()
     if args.cmd == "doctor":
         return cmd_doctor(board=args.board)
+    if args.cmd == "patch":
+        return cmd_patch(board=args.board, force=args.force)
     ecid = resolve_ecid(args.ecid, required=(args.cmd != "prepare"), board=args.board)
     if args.cmd == "prepare":
         return cmd_prepare(ecid, force_overlay=args.force, board=args.board)

@@ -403,6 +403,8 @@ def main() -> int:
         "usr/libexec/watchdogd",
         "System/Library/DataClassMigrators/CoreLocationMigrator.migrator/CoreLocationMigrator",
         "System/Library/xpc/launchd.plist",
+        "System/Library/LaunchDaemons/com.apple.jetsamproperties.J71s.plist",
+        "System/Library/LaunchDaemons/com.apple.jetsamproperties.J71t.plist",
         "System/Library/LaunchDaemons/com.apple.jetsamproperties.J72t.plist",
         f"System/Library/LaunchDaemons/com.apple.jetsamproperties.{model_a}.plist",
         f"System/Library/LaunchDaemons/com.apple.jetsamproperties.{model_b}.plist",
@@ -817,7 +819,41 @@ def main() -> int:
     if pruned_lt:
         print(f"  [+] Pruned {pruned_lt} unmodified iPad .loctable file(s) from overlay (preserving stock APFS inodes).")
 
-    print(f"  [*] Upgrading {model_a}/{model_b} PosterKit jetsam limits (preserving clean iOS 16.7.16 Carrier Bundle signatures)...")
+    print(f"  [*] Upgrading {model_a}/{model_b}/J71s/J71t PosterKit & daemon jetsam limits (preserving clean iOS 16.7.16 Carrier Bundle signatures)...")
+
+    extra_jetsam_upgrades = {
+        "Daemon": {
+            "com.apple.contacts.donation-agent": {
+                "ActiveHardMemoryLimit": 24,
+                "ActiveSoftMemoryLimit": 24,
+                "InactiveHardMemoryLimit": 16,
+            },
+            "com.apple.assetsd": {
+                "InactiveHardMemoryLimit": 40,
+            },
+            "com.apple.biometrickitd.mesa": {
+                "InactiveHardMemoryLimit": 12,
+            },
+            "com.apple.security.TrustedPeersHelper": {
+                "ActiveSoftMemoryLimit": 32,
+                "InactiveHardMemoryLimit": 24,
+            },
+        },
+        "Extension": {
+            "com.apple.PridePoster.PridePosterExtension": {
+                "ActiveHardMemoryLimit": 80,
+                "InactiveHardMemoryLimit": 48,
+            },
+            "com.apple.WatchFacesWallpaperSupport.ExtragalacticPoster": {
+                "ActiveHardMemoryLimit": 80,
+                "InactiveHardMemoryLimit": 48,
+            },
+        },
+    }
+    target_jetsam_models = []
+    for _jm in (model_a, model_b, "J71s", "J71t"):
+        if _jm not in target_jetsam_models:
+            target_jetsam_models.append(_jm)
 
     d20_p = mnt_ip8 / f"System/Library/LaunchDaemons/com.apple.jetsamproperties.{jetsam_donor_base}.plist"
     if not d20_p.is_file():
@@ -834,7 +870,7 @@ def main() -> int:
                 for k, v in j_ovr.items():
                     if k not in b_ovr:
                         b_ovr[k] = v
-        for model in (model_a, model_b):
+        for model in target_jetsam_models:
             jp = stage_r16 / f"System/Library/LaunchDaemons/com.apple.jetsamproperties.{model}.plist"
             merged = plistlib.loads(plistlib.dumps(base_j, fmt=plistlib.FMT_BINARY))
             v4_m = merged.setdefault("Version4", {})
@@ -850,15 +886,26 @@ def main() -> int:
                             if isinstance(pr, int) and 1 <= pr <= 21:
                                 entry["JetsamPriority"] = pr * 10
                             m_ovr[k] = entry
+            for sec, entries in extra_jetsam_upgrades.items():
+                m_ovr = v4_m.setdefault(sec, {}).setdefault("Override", {})
+                for proc_id, limits in entries.items():
+                    cur = m_ovr.get(proc_id)
+                    if not isinstance(cur, dict):
+                        cur = {}
+                        m_ovr[proc_id] = cur
+                    for lk, target in limits.items():
+                        old = cur.get(lk)
+                        if isinstance(old, int) and (old < 0 or old >= target):
+                            continue
+                        cur[lk] = target
             jp.write_bytes(plistlib.dumps(merged, fmt=plistlib.FMT_BINARY))
             os.chmod(jp, 0o644)
-    print(f"[+] Upgraded {model_a}/{model_b} jetsam plists to iOS 16.7.16 {d20_p.stem.split('.')[-1]}+J72t base")
+    print(f"[+] Upgraded {'/'.join(target_jetsam_models)} jetsam plists to iOS 16.7.16 {d20_p.stem.split('.')[-1]}+J72t base")
     subprocess.run(
         [
             args.venv_py,
             str(root_dir / "scripts/patch_jetsam_stability.py"),
-            str(stage_r16 / f"System/Library/LaunchDaemons/com.apple.jetsamproperties.{model_a}.plist"),
-            str(stage_r16 / f"System/Library/LaunchDaemons/com.apple.jetsamproperties.{model_b}.plist"),
+            *[str(stage_r16 / f"System/Library/LaunchDaemons/com.apple.jetsamproperties.{m}.plist") for m in target_jetsam_models],
         ],
         check=True,
     )
@@ -1127,6 +1174,27 @@ def main() -> int:
             shutil.rmtree(proc_dst, ignore_errors=True)
             proc_dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(jb_stage), str(proc_dst))
+            dup_sshd_pl = proc_dst / "Library/LaunchDaemons/com.openssh.sshd.plist"
+            if dup_sshd_pl.exists() or dup_sshd_pl.is_symlink():
+                dup_sshd_pl.unlink()
+            ssh_cfg_dir = proc_dst / "etc/ssh"
+            ssh_cfg_dir.mkdir(parents=True, exist_ok=True)
+            ssh_cfg_p = ssh_cfg_dir / "sshd_config_ios16"
+            ssh_cfg_p.write_text(
+                "Port 22\n"
+                "ListenAddress 127.0.0.1\n"
+                "ListenAddress ::1\n"
+                "HostKey /var/jb/etc/ssh/ssh_host_rsa_key\n"
+                "HostKey /var/jb/etc/ssh/ssh_host_ecdsa_key\n"
+                "HostKey /var/jb/etc/ssh/ssh_host_ed25519_key\n"
+                "PermitRootLogin yes\n"
+                "PasswordAuthentication yes\n"
+                "UsePAM no\n"
+                "StrictModes no\n"
+                "Subsystem sftp /var/jb/usr/libexec/sftp-server\n",
+                encoding="utf-8",
+            )
+            os.chmod(ssh_cfg_p, 0o644)
             build_sileo_sources(proc_dst)
             lshim = bin_dir / "ygr_login_shim"
             if lshim.is_file():
@@ -1171,6 +1239,39 @@ def main() -> int:
         ld_data.setdefault("AppExtensions", {}).update(extra_exts)
         print(f"[+] Registered {len(extra_exts)} poster AppExtension(s) in launchd.plist")
     daemons = ld_data.setdefault("LaunchDaemons", {})
+    for ck_rel in (
+        "/System/Library/LaunchDaemons/com.apple.CarPlayApp.plist",
+        "/System/Library/LaunchDaemons/com.apple.carkitd.plist",
+    ):
+        ck_file = stage_r16 / ck_rel.lstrip("/")
+        if ck_file.is_file() and ck_rel not in daemons:
+            try:
+                ck_obj = plistlib.loads(ck_file.read_bytes())
+                if isinstance(ck_obj, dict) and ck_obj.get("Label"):
+                    daemons[ck_rel] = ck_obj
+                    print(f"[+] Registered {ck_obj['Label']} in launchd.plist")
+            except Exception:
+                pass
+    for stale_key in (
+        "/System/Library/LaunchDaemons/com.apple.CommCenter-noncellular.plist",
+        "/System/Library/LaunchDaemons/com.apple.dietapplecamerad.plist",
+    ):
+        daemons.pop(stale_key, None)
+    for sec_name in ("LaunchDaemons", "LaunchAgents"):
+        sec_map = ld_data.get(sec_name)
+        if not isinstance(sec_map, dict):
+            continue
+        for k, entry in sec_map.items():
+            if not isinstance(entry, dict):
+                continue
+            lbl = str(entry.get("Label") or "")
+            if lbl == "com.apple.webinspectord" or k.endswith("/com.apple.webinspectord.plist"):
+                entry["Disabled"] = True
+                entry["ThrottleInterval"] = 300
+                entry.pop("KeepAlive", None)
+            elif lbl == "com.apple.proximitycontrold" or k.endswith("/com.apple.proximitycontrold.plist"):
+                entry["Disabled"] = True
+                entry.pop("KeepAlive", None)
     sshd_dict = {
         "Label": "com.openssh.sshd",
         "ProgramArguments": ["/usr/local/libexec/ios16_sshd_launcher"],
@@ -1233,6 +1334,8 @@ def main() -> int:
         "/System/Library/PrivateFrameworks/WatchFacesWallpaperSupport.framework/_CodeSignature",
         "/usr/sbin/fairplayd.A2",
         "/System/Library/LaunchDaemons/com.apple.fairplayd.A2.plist",
+        "/System/Library/LaunchDaemons/com.apple.CommCenter-noncellular.plist",
+        "/System/Library/LaunchDaemons/com.apple.dietapplecamerad.plist",
         "/usr/local/procursus",
         "/Applications/Sileo.app",
         "/Applications/yigitzra1n.app",

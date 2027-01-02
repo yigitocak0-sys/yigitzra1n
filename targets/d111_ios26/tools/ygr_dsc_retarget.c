@@ -34,6 +34,32 @@ static double mono_sec(void) {
     return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
 }
 
+static void *xrealloc(void *ptr, size_t sz) {
+    void *np = realloc(ptr, sz);
+    if (!np && sz > 0) {
+        fprintf(stderr, "[FATAL] Out of memory (realloc %zu bytes)\n", sz);
+        exit(2);
+    }
+    return np;
+}
+
+static void release_file_pages(int fd, void *buf, size_t sz, int flush_dirty, int modified) {
+    if (!buf || sz == 0) return;
+    if (flush_dirty && modified) {
+        (void)msync(buf, sz, MS_ASYNC);
+    }
+#if defined(__linux__) && defined(POSIX_FADV_DONTNEED)
+    if (fd >= 0) {
+        (void)posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+    }
+#else
+    (void)fd;
+    if (!modified) {
+        (void)madvise(buf, sz, MADV_DONTNEED);
+    }
+#endif
+}
+
 #ifdef __APPLE__
 #include <CommonCrypto/CommonDigest.h>
 static void sha256_calc(const void *data, size_t len, uint8_t out[32]) {
@@ -1125,6 +1151,8 @@ static uint32_t canonical_helper_insn(uint32_t w) {
 
 /* ---------- Proximity-Aware Global Shared-Region Cave Allocator ---------- */
 
+#define ARENA_MAX_BUCKETS 2048
+
 typedef struct {
     DscFile *files;
     int nfiles;
@@ -1133,8 +1161,9 @@ typedef struct {
     size_t cap_caves;
     HelperEntry *htab;
     size_t htab_mask; /* power of 2 - 1 */
-    uint64_t bkeys[512];
-    uint64_t bfree[512];
+    size_t htab_count;
+    uint64_t bkeys[ARENA_MAX_BUCKETS];
+    uint64_t bfree[ARENA_MAX_BUCKETS];
     int nbuckets;
     pthread_mutex_t mu;
 } Arena;
@@ -1147,7 +1176,7 @@ static void arena_bucket_add(Arena *ar, uint64_t b, int64_t delta) {
             return;
         }
     }
-    if (delta > 0 && ar->nbuckets < 512) {
+    if (delta > 0 && ar->nbuckets < ARENA_MAX_BUCKETS) {
         ar->bkeys[ar->nbuckets] = b;
         ar->bfree[ar->nbuckets] = (uint64_t)delta;
         ar->nbuckets++;
@@ -1169,7 +1198,7 @@ static void arena_add_cave(Arena *ar, int fidx, size_t lo_off, size_t hi_off, ui
         if (run_end - run_start >= 8u) {
             if (ar->ncaves == ar->cap_caves) {
                 ar->cap_caves = ar->cap_caves ? ar->cap_caves * 2 : 1024;
-                ar->caves = realloc(ar->caves, ar->cap_caves * sizeof(CaveSpan));
+                ar->caves = xrealloc(ar->caves, ar->cap_caves * sizeof(CaveSpan));
             }
             uint64_t cvm = lo_vm + (run_start - lo_off);
             size_t csz = run_end - run_start;
@@ -1189,7 +1218,7 @@ static void arena_add_reclaimed_cave(Arena *ar, int fidx, size_t lo_off, size_t 
     if (hi_off < lo_off + 8u) return;
     if (ar->ncaves == ar->cap_caves) {
         ar->cap_caves = ar->cap_caves ? ar->cap_caves * 2 : 1024;
-        ar->caves = realloc(ar->caves, ar->cap_caves * sizeof(CaveSpan));
+        ar->caves = xrealloc(ar->caves, ar->cap_caves * sizeof(CaveSpan));
     }
     size_t csz = hi_off - lo_off;
     ar->caves[ar->ncaves++] = (CaveSpan){
@@ -1250,7 +1279,7 @@ static int arena_alloc_words(Arena *ar, int prefer_file_idx, uint64_t near_vm, u
             if (dir_mode == -1 && pos_vm >= near_vm) continue;
             if (!can_branch(near_vm, pos_vm) || !can_branch(pos_vm + bytes - 4u, near_vm + 4u)) continue;
             if (must_reach_vm != 0 && !can_branch(pos_vm + 8u, must_reach_vm)) continue;
-            if (min_region_free > 0 && arena_bucket_free(ar, pos_vm >> 26) < min_region_free) continue;
+            if (min_region_free > 0 && arena_bucket_free(ar, pos_vm >> 26) < min_region_free + bytes) continue;
             if (pass == 0 && dir_mode == 0) {
                 best_i = (ssize_t)i;
                 break;
@@ -1281,6 +1310,7 @@ static int arena_alloc_words(Arena *ar, int prefer_file_idx, uint64_t near_vm, u
     return 0;
 }
 
+#define RELAY_HOP_FLOOR_BYTES     (8u * 1024u)
 #define LOCAL_RELAY_RESERVE_BYTES (48u * 1024u)
 #define ABUNDANT_BUCKET_BYTES     (96u * 1024u)
 #define MAX_RELAY_HOPS 24
@@ -1365,8 +1395,8 @@ static int arena_alloc_relayed(Arena *ar, int prefer_fidx, uint64_t origin_vm, i
     arena_dir_free_bytes(ar, origin_vm, &above, &below);
     int dirs[2] = { (above >= below) ? 1 : -1, (above >= below) ? -1 : 1 };
 
-    /* Pass 0: seek abundant bucket (>= 64 KB); Pass 1: seek >= 24 KB; Pass 2: accept any reachable cave */
-    const uint64_t pass_reqs[3] = { ABUNDANT_BUCKET_BYTES, LOCAL_RELAY_RESERVE_BYTES, 0u };
+    /* Pass 0: seek abundant bucket (>= 96 KB); Pass 1: seek >= 48 KB; Pass 2: preserve >= 8 KB relay-hop floor */
+    const uint64_t pass_reqs[3] = { ABUNDANT_BUCKET_BYTES, LOCAL_RELAY_RESERVE_BYTES, RELAY_HOP_FLOOR_BYTES };
     for (int rpass = 0; rpass < 3; rpass++) {
         uint64_t req_free = pass_reqs[rpass];
         for (int di = 0; di < 2; di++) {
@@ -1398,6 +1428,42 @@ static int arena_alloc_relayed(Arena *ar, int prefer_fidx, uint64_t origin_vm, i
         }
     }
 
+    /* Local placement while still protecting the 8 KiB relay-hop floor so adjacent buckets stay traversable */
+    if (arena_alloc_words(ar, prefer_fidx, origin_vm, 0, RELAY_HOP_FLOOR_BYTES, 0, body_words,
+                          out_bfidx, out_boff, out_bvm, NULL, st)) {
+        *out_hops = 0;
+        return 1;
+    }
+
+    /* Emergency final pass: allow relaying into any bucket even below the 8 KiB floor before local zero-drain */
+    for (int di = 0; di < 2; di++) {
+        int dir = dirs[di];
+        size_t rcave[MAX_RELAY_HOPS];
+        int hops = 0;
+        uint64_t cur_vm = origin_vm;
+        int placed = 0;
+        for (int h = 0; h < MAX_RELAY_HOPS; h++) {
+            if (!arena_alloc_words(ar, -1, cur_vm, 0, 0, dir, hop_words,
+                                   &rf[h], &ro[h], &rvm[h], &rcave[h], st)) break;
+            hops = h + 1;
+            cur_vm = rvm[h];
+            if (arena_alloc_words(ar, -1, cur_vm, 0, 0, dir, body_words,
+                                  out_bfidx, out_boff, out_bvm, NULL, st) ||
+                arena_alloc_words(ar, -1, cur_vm, 0, 0, 0, body_words,
+                                  out_bfidx, out_boff, out_bvm, NULL, st)) {
+                placed = 1;
+                break;
+            }
+        }
+        if (placed) {
+            *out_hops = hops;
+            return 1;
+        }
+        for (int j = hops - 1; j >= 0; j--) {
+            arena_unalloc_words(ar, rcave[j], hop_words, st);
+        }
+    }
+
     if (arena_alloc_words(ar, prefer_fidx, origin_vm, 0, 0, 0, body_words,
                           out_bfidx, out_boff, out_bvm, NULL, st)) {
         *out_hops = 0;
@@ -1408,9 +1474,15 @@ static int arena_alloc_relayed(Arena *ar, int prefer_fidx, uint64_t origin_vm, i
 }
 
 static void arena_htab_insert_key(Arena *ar, uint32_t canon, uint32_t bucket_tag, uint64_t vm) {
+    if (ar->htab_count * 4u >= (ar->htab_mask + 1u) * 3u) return;
     uint64_t key = ((uint64_t)canon << 32) | (uint64_t)bucket_tag;
     size_t h = (size_t)((key * 11400714819323198485ULL) >> 32) & ar->htab_mask;
-    while (ar->htab[h].used && ar->htab[h].key != key) h = (h + 1) & ar->htab_mask;
+    size_t probes = 0;
+    while (ar->htab[h].used && ar->htab[h].key != key) {
+        if (++probes > ar->htab_mask) return;
+        h = (h + 1) & ar->htab_mask;
+    }
+    if (!ar->htab[h].used) ar->htab_count++;
     ar->htab[h] = (HelperEntry){ .key = key, .vm_addr = vm, .used = 1 };
 }
 
@@ -2405,6 +2477,7 @@ typedef struct {
     int nranges;
     int next_r;
     Stats *global_st;
+    uint64_t base_cave_avail;
     pthread_mutex_t sched_mu;
 } Pass2PoolCtx;
 
@@ -2427,6 +2500,9 @@ static void *pass2_worker(void *arg) {
     Pass2PoolCtx *ctx = (Pass2PoolCtx *)arg;
     Stats loc_st;
     memset(&loc_st, 0, sizeof(loc_st));
+    /* Seed cave_bytes_avail from immutable snapshot so workers never race global_st. */
+    uint64_t base_cave_avail = ctx->base_cave_avail;
+    loc_st.cave_bytes_avail = base_cave_avail;
 
     for (;;) {
         pthread_mutex_lock(&ctx->sched_mu);
@@ -2462,8 +2538,13 @@ static void *pass2_worker(void *arg) {
         }
         free(orig_snap);
         free(bt_map);
+        release_file_pages(f->fd, f->buf, f->size, 1, f->modified);
     }
 
+    /* Merge only the incremental reclaimed cave bytes added by this worker. */
+    loc_st.cave_bytes_avail = (loc_st.cave_bytes_avail >= base_cave_avail)
+                                  ? (loc_st.cave_bytes_avail - base_cave_avail)
+                                  : 0u;
     pthread_mutex_lock(&ctx->sched_mu);
     merge_pass2_stats(ctx->global_st, &loc_st);
     pthread_mutex_unlock(&ctx->sched_mu);
@@ -2494,6 +2575,7 @@ static void parallel_pass2_rewrite(Arena *ar, DscFile *files, const CodeSpan *sp
     ctx.ranges = ranges;
     ctx.nranges = nranges;
     ctx.global_st = st;
+    ctx.base_cave_avail = st->cave_bytes_avail;
     pthread_mutex_init(&ctx.sched_mu, NULL);
 
     int nt = nthreads;
@@ -2745,7 +2827,7 @@ int main(int argc, char **argv) {
             #define PUSH_OCC(lo_, hi_) do { \
                 if (nocc == cap_occ) { \
                     cap_occ = cap_occ ? cap_occ * 2 : 256; \
-                    occ = realloc(occ, cap_occ * sizeof(OffSpan)); \
+                    occ = xrealloc(occ, cap_occ * sizeof(OffSpan)); \
                 } \
                 occ[nocc++] = (OffSpan){ (lo_), (hi_) }; \
             } while (0)
@@ -2823,7 +2905,7 @@ int main(int argc, char **argv) {
                                 if (s_flg & SECT_CODE_MASK) {
                                     if (nspans == cap_spans) {
                                         cap_spans = cap_spans ? cap_spans * 2 : 4096;
-                                        spans = realloc(spans, cap_spans * sizeof(CodeSpan));
+                                        spans = xrealloc(spans, cap_spans * sizeof(CodeSpan));
                                     }
                                     spans[nspans++] = (CodeSpan){
                                         .file_idx = fi,
@@ -2864,7 +2946,7 @@ int main(int argc, char **argv) {
                     PUSH_OCC(stub_lo, stub_hi + (stub_hi + 16u <= m_hi ? 16u : 0u));
                     if (nspans == cap_spans) {
                         cap_spans = cap_spans ? cap_spans * 2 : 4096;
-                        spans = realloc(spans, cap_spans * sizeof(CodeSpan));
+                        spans = xrealloc(spans, cap_spans * sizeof(CodeSpan));
                     }
                     spans[nspans++] = (CodeSpan){
                         .file_idx = fi,
@@ -2896,6 +2978,7 @@ int main(int argc, char **argv) {
             free(occ);
             #undef PUSH_OCC
         }
+        release_file_pages(f->fd, f->buf, f->size, !verify_only && !dry_run, f->modified);
     }
 
     /* Deduplicate/merge overlapping CodeSpans */
@@ -2918,6 +3001,18 @@ int main(int argc, char **argv) {
     long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
     int nthreads = (ncpu > 0) ? (int)ncpu : 4;
     if (nthreads > 16) nthreads = 16;
+#ifdef _SC_PHYS_PAGES
+    {
+        long phys_pages = sysconf(_SC_PHYS_PAGES);
+        long page_sz = sysconf(_SC_PAGESIZE);
+        if (phys_pages > 0 && page_sz > 0) {
+            uint64_t ram_bytes = (uint64_t)phys_pages * (uint64_t)page_sz;
+            if (ram_bytes <= (uint64_t)10ULL * 1024ULL * 1024ULL * 1024ULL && nthreads > 4) {
+                nthreads = 4;
+            }
+        }
+    }
+#endif
 
     double t_p2 = 0.0, t_p3 = 0.0, t_p4 = 0.0;
     if (verify_only) {

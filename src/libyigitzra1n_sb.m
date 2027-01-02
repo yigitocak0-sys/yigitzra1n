@@ -14,6 +14,7 @@
 #import <Foundation/NSLocale.h>
 #import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSString.h>
+#import <Foundation/NSThread.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSValue.h>
 #include <dlfcn.h>
@@ -1338,8 +1339,9 @@ static void yg_align_cc26_grid(id<YGCC26View> bar, id<YGCC26View> window, double
 static void yg_cc26Layout(id<YGCC26View> self, SEL cmd) {
     g_orig_ccuiLayoutSubviews(self, cmd);
     id<YGCC26View> window = [self window];
+    if (!window) return;
     YGRect screen = [window bounds];
-    if (!window || !ygr_cc_portrait(g_cc26, screen.size.width, screen.size.height)) return;
+    if (!ygr_cc_portrait(g_cc26, screen.size.width, screen.size.height)) return;
     if ([self respondsToSelector:@selector(orientation)] && [self orientation] != 1) return;
 
     id<YGCC26View> bar = [self respondsToSelector:@selector(expandedStatusBar)]
@@ -1405,44 +1407,80 @@ static void yg_install_cc26(BOOL plus, BOOL island, BOOL gestures) {
 
 static atomic_bool yg_fastTransitions;
 static atomic_bool yg_reduceBlur;
-static void (*yg_originalDuration)(id, SEL, double);
-static void (*yg_originalScale)(id, SEL, double);
-static id (*yg_originalBackdropInit)(id, SEL);
+static atomic_bool yg_reduceMotionCached;
+static _Atomic(IMP) yg_originalDuration;
+static _Atomic(IMP) yg_originalScale;
+static _Atomic(IMP) yg_originalBackdropInit;
 static Class yg_basicAnimation;
 static SEL yg_keyPathSel;
 static BOOL (*yg_reduceMotion)(void);
 
+static void yg_refresh_reduce_motion_main(void) {
+    if (!yg_reduceMotion) {
+        yg_reduceMotion = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "UIAccessibilityIsReduceMotionEnabled");
+    }
+    BOOL rm = yg_reduceMotion ? yg_reduceMotion() : NO;
+    atomic_store_explicit(&yg_reduceMotionCached, rm, memory_order_relaxed);
+}
+
 static void yg_duration(id animation, SEL cmd, double duration) {
+    void (*orig)(id, SEL, double) = (void (*)(id, SEL, double))atomic_load_explicit(&yg_originalDuration, memory_order_acquire);
+    if (!orig) return;
     if (atomic_load_explicit(&yg_fastTransitions, memory_order_relaxed) &&
         object_getClass(animation) == yg_basicAnimation && duration >= 0.2 && duration <= 0.6 &&
-        (!yg_reduceMotion || !yg_reduceMotion())) {
+        !atomic_load_explicit(&yg_reduceMotionCached, memory_order_relaxed)) {
         NSString *key = ((id (*)(id, SEL))objc_msgSend)(animation, yg_keyPathSel);
         if ([key isEqualToString:@"position"] || [key isEqualToString:@"transform"] ||
             [key isEqualToString:@"opacity"]) duration *= 0.85;
     }
-    yg_originalDuration(animation, cmd, duration);
+    orig(animation, cmd, duration);
 }
 
 static void yg_backdropScale(id layer, SEL cmd, double scale) {
-    /* Preserve translucency/blur/tint while cutting 3x Liquid Glass fill-rate on PowerVR GT7600 (~88% fewer pixels). */
+    void (*orig)(id, SEL, double) = (void (*)(id, SEL, double))atomic_load_explicit(&yg_originalScale, memory_order_acquire);
+    if (!orig) return;
     if (atomic_load_explicit(&yg_reduceBlur, memory_order_relaxed) && scale > 0.35 && scale <= 3.0) scale = 0.35;
-    yg_originalScale(layer, cmd, scale);
+    orig(layer, cmd, scale);
 }
 
 static id yg_backdropInit(id self, SEL cmd) {
-    id obj = yg_originalBackdropInit ? yg_originalBackdropInit(self, cmd) : nil;
-    if (obj && yg_originalScale && atomic_load_explicit(&yg_reduceBlur, memory_order_relaxed)) {
-        yg_originalScale(obj, sel_registerName("setScale:"), 0.35);
+    id (*origInit)(id, SEL) = (id (*)(id, SEL))atomic_load_explicit(&yg_originalBackdropInit, memory_order_acquire);
+    id obj = origInit ? origInit(self, cmd) : nil;
+    void (*origScale)(id, SEL, double) = (void (*)(id, SEL, double))atomic_load_explicit(&yg_originalScale, memory_order_acquire);
+    if (obj && origScale && atomic_load_explicit(&yg_reduceBlur, memory_order_relaxed)) {
+        origScale(obj, sel_registerName("setScale:"), 0.35);
     }
     return obj;
 }
 
-static void yg_install_double_setter(Class cls, const char *name, IMP impl, IMP *original) {
-    Method method = cls ? class_getInstanceMethod(cls, sel_registerName(name)) : NULL;
+static void yg_install_double_setter_atomic(Class cls, const char *name, IMP impl, _Atomic(IMP) *original) {
+    if (!cls || atomic_load_explicit(original, memory_order_acquire) != NULL) return;
+    SEL s = sel_registerName(name);
+    Method method = class_getInstanceMethod(cls, s);
     if (!method || method_getNumberOfArguments(method) != 3) return;
+    char rtype[16] = {0};
     char arg[16] = {0};
+    method_getReturnType(method, rtype, sizeof(rtype));
     method_getArgumentType(method, 2, arg, sizeof(arg));
-    if (!strcmp(arg, "d")) install_local_method(cls, name, "v", 3, impl, original);
+    if (rtype[0] != 'v' || strcmp(arg, "d") != 0) return;
+    IMP prev = method_getImplementation(method);
+    if (!prev || prev == impl) return;
+    atomic_store_explicit(original, prev, memory_order_release);
+    class_replaceMethod(cls, s, impl, method_getTypeEncoding(method));
+}
+
+static void yg_install_init_atomic(Class cls, IMP impl, _Atomic(IMP) *original) {
+    if (!cls || atomic_load_explicit(original, memory_order_acquire) != NULL) return;
+    SEL s = sel_registerName("init");
+    Method method = class_getInstanceMethod(cls, s);
+    if (!method || method_getNumberOfArguments(method) != 2) return;
+    char rtype[16] = {0};
+    method_getReturnType(method, rtype, sizeof(rtype));
+    if (rtype[0] != '@') return;
+    IMP prev = method_getImplementation(method);
+    if (!prev || prev == impl) return;
+    atomic_store_explicit(original, prev, memory_order_release);
+    class_replaceMethod(cls, s, impl, method_getTypeEncoding(method));
 }
 
 static void yg_reload_performance(void) {
@@ -1457,28 +1495,40 @@ static void yg_reload_performance(void) {
     dlopen("/System/Library/Frameworks/QuartzCore.framework/QuartzCore", RTLD_LAZY);
     yg_basicAnimation = objc_getClass("CABasicAnimation");
     yg_keyPathSel = sel_registerName("keyPath");
-    yg_reduceMotion = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "UIAccessibilityIsReduceMotionEnabled");
-    if (!yg_originalDuration && yg_basicAnimation && class_getInstanceMethod(yg_basicAnimation, yg_keyPathSel))
-        yg_install_double_setter(yg_basicAnimation, "setDuration:", (IMP)yg_duration, (IMP *)&yg_originalDuration);
-    Class backdropCls = objc_getClass("CABackdropLayer");
-    if (!yg_originalScale && wantBlur && backdropCls) {
-        yg_install_double_setter(backdropCls, "setScale:",
-                                 (IMP)yg_backdropScale, (IMP *)&yg_originalScale);
-        if (!yg_originalBackdropInit) {
-            install_local_method(backdropCls, "init", "@", 2, (IMP)yg_backdropInit, (IMP *)&yg_originalBackdropInit);
-        }
+    if ([NSThread isMainThread]) {
+        yg_refresh_reduce_motion_main();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            yg_refresh_reduce_motion_main();
+        });
     }
-    write_log(yg_originalDuration ? "A10 animation adjustment active" : "A10 duration setter unavailable");
+    if (yg_basicAnimation && class_getInstanceMethod(yg_basicAnimation, yg_keyPathSel)) {
+        yg_install_double_setter_atomic(yg_basicAnimation, "setDuration:", (IMP)yg_duration, &yg_originalDuration);
+    }
+    Class backdropCls = objc_getClass("CABackdropLayer");
+    if (wantBlur && backdropCls) {
+        yg_install_double_setter_atomic(backdropCls, "setScale:", (IMP)yg_backdropScale, &yg_originalScale);
+        yg_install_init_atomic(backdropCls, (IMP)yg_backdropInit, &yg_originalBackdropInit);
+    }
+    write_log(atomic_load_explicit(&yg_originalDuration, memory_order_acquire) ? "A10 animation adjustment active" : "A10 duration setter unavailable");
     if (wantBlur)
-        write_log(yg_originalScale ? "A10 backdrop scale cap (0.35 + init) active" : "A10 backdrop scale setter unavailable");
+        write_log(atomic_load_explicit(&yg_originalScale, memory_order_acquire) ? "A10 backdrop scale cap (0.35 + init) active" : "A10 backdrop scale setter unavailable");
 }
 
 static void yg_install_performance(void) {
-    yg_reload_performance();
-    static int token;
-    notify_register_dispatch(YG_PERF_NOTIFICATION, &token, dispatch_get_main_queue(), ^(int unused) {
-        (void)unused;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
         yg_reload_performance();
+        static int token;
+        notify_register_dispatch(YG_PERF_NOTIFICATION, &token, dispatch_get_main_queue(), ^(int unused) {
+            (void)unused;
+            yg_reload_performance();
+        });
+        static int rmToken;
+        notify_register_dispatch("com.apple.accessibility.reduce.motion.status", &rmToken, dispatch_get_main_queue(), ^(int unused) {
+            (void)unused;
+            yg_refresh_reduce_motion_main();
+        });
     });
 }
 
@@ -1543,6 +1593,12 @@ static void yg_ccuiLayoutSubviews(id<YGCCView> self, SEL cmd) {
     [bar setOffset:(YGPoint){dxR, dy} forPartWithIdentifier:trail];
 }
 
+static BOOL yg_ivar_matches_prefix(Ivar iv, const char *prefix) {
+    if (!iv || !prefix) return NO;
+    const char *enc = ivar_getTypeEncoding(iv);
+    return enc && strncmp(enc, prefix, strlen(prefix)) == 0;
+}
+
 static void yg_prime_stui_dynamic_split_ivars(id vp, double widthHint) {
     if (!vp) return;
     double sw = (widthHint >= 300.0 && widthHint <= 500.0) ? widthHint : g_screen_w;
@@ -1552,21 +1608,24 @@ static void yg_prime_stui_dynamic_split_ivars(id vp, double widthHint) {
     Ivar ivInsets = class_getInstanceVariable(cls, "_edgeInsets");
     Ivar ivFlags = class_getInstanceVariable(cls, "_dynamicSplitVisualProviderFlags");
     YGRect target = yg_stui_sensor_rect(sw);
-    if (ivRect) {
+    if (yg_ivar_matches_prefix(ivRect, "{CGRect=")) {
         *(YGRect *)((uint8_t *)(__bridge void *)vp + ivar_getOffset(ivRect)) = target;
     }
-    if (ivWidth) {
+    if (yg_ivar_matches_prefix(ivWidth, "d")) {
         *(double *)((uint8_t *)(__bridge void *)vp + ivar_getOffset(ivWidth)) = sw;
     }
-    if (ivInsets) {
+    if (yg_ivar_matches_prefix(ivInsets, "{NSDirectionalEdgeInsets=")) {
         YGDirEdgeInsets ins = g_d11_ios18 ? (YGDirEdgeInsets){ 0.0, 8.0, 0.0, 8.0 }
                                           : (g_ios18 ? (YGDirEdgeInsets){ 0.0, 12.0, 0.0, 12.0 }
                                                      : (YGDirEdgeInsets){ 0.0, 24.0, 0.0, 18.0 });
         *(YGDirEdgeInsets *)((uint8_t *)(__bridge void *)vp + ivar_getOffset(ivInsets)) = ins;
     }
     if (ivFlags) {
-        uint8_t *fp = (uint8_t *)(__bridge void *)vp + ivar_getOffset(ivFlags);
-        *fp |= 0x07u;
+        const char *fenc = ivar_getTypeEncoding(ivFlags);
+        if (fenc && (fenc[0] == '{' || fenc[0] == 'C' || fenc[0] == 'c' || fenc[0] == 'I' || fenc[0] == 'i' || fenc[0] == 'Q' || fenc[0] == 'q')) {
+            uint8_t *fp = (uint8_t *)(__bridge void *)vp + ivar_getOffset(ivFlags);
+            *fp |= 0x07u;
+        }
     }
 }
 
@@ -1697,8 +1756,9 @@ static void yg_syncIdlePill(id self) {
         Class uiColorCls = objc_getClass("UIColor");
         if (!uiViewCls || !uiColorCls) return;
         YGRect r = yg_target_sensor_rect(b.size.width);
-        pill = ((id (*)(id, SEL, YGRect))objc_msgSend)(((id (*)(id, SEL))objc_msgSend)(uiViewCls, sel_registerName("alloc")),
-                                                       sel_registerName("initWithFrame:"), r);
+        void *rawAlloc = ((void *(*)(id, SEL))objc_msgSend)(uiViewCls, sel_registerName("alloc"));
+        void *rawInit = rawAlloc ? ((void *(*)(void *, SEL, YGRect))objc_msgSend)(rawAlloc, sel_registerName("initWithFrame:"), r) : NULL;
+        pill = (__bridge_transfer id)rawInit;
         if (!pill) return;
         ((void (*)(id, SEL, long))objc_msgSend)(pill, sel_registerName("setTag:"), YG_IDLE_PILL_TAG);
         id black = ((id (*)(id, SEL))objc_msgSend)(uiColorCls, sel_registerName("blackColor"));
@@ -2051,6 +2111,12 @@ static void yigitzra1n_sb_init(void) {
             }
         }
 
+        g_d11_ios18 = ios18 && (strncmp(hw, "D11", 3) == 0);
+        BOOL a10 = ios18 && (g_d11_ios18 || strncmp(hw, "D10", 3) == 0);
+        if (a10) {
+            yg_install_performance();
+        }
+
         NSDictionary *prefs = [NSDictionary dictionaryWithContentsOfFile:@YG_SB_PREFS_PATH];
         if (g_a10_26) {
             NSMutableDictionary *merged = [prefs mutableCopy] ?: [NSMutableDictionary dictionary];
@@ -2074,17 +2140,12 @@ static void yigitzra1n_sb_init(void) {
         BOOL aodLcdFix = [prefs[@"aod_lcd_fix"] boolValue];
         BOOL xGestures = [prefs[@"x_gestures"] boolValue];
         g_compact_di = compactDi;
-        g_d11_ios18 = ios18 && (strncmp(hw, "D11", 3) == 0);
         BOOL n71 = !ios18 && strncmp(hw, "N71", 3) == 0;
         if (g_d11_ios18) g_screen_w = 360.0;
-        BOOL a10 = ios18 && (g_d11_ios18 || strncmp(hw, "D10", 3) == 0);
         g_tight_di = compactDi && (n71 || a10);
 
         if (g_a10_26) {
             yg_install_cc26(plus, diActive, xGestures);
-        }
-        if (a10) {
-            yg_install_performance();
         }
 
         BOOL n71Island = n71 && diActive && g_di_subtype == 2556;

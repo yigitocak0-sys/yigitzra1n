@@ -144,6 +144,17 @@ final class NetworkService {
                 completion(.failure(err))
                 return
             }
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if code != 200 {
+                let msg: String
+                if code == 403 {
+                    msg = YGText.t("GitHub hız sınırına takıldın (HTTP 403). Birkaç dakika sonra tekrar dene.", "GitHub rate limit reached (HTTP 403). Try again in a few minutes.")
+                } else {
+                    msg = YGText.t("Sürüm listesi alınamadı (HTTP \(code)).", "Failed to fetch releases (HTTP \(code)).")
+                }
+                completion(.failure(NSError(domain: "net", code: code, userInfo: [NSLocalizedDescriptionKey: msg])))
+                return
+            }
             guard let data = data else {
                 completion(.failure(NSError(domain: "net", code: -1, userInfo: [NSLocalizedDescriptionKey: "Empty response"])))
                 return
@@ -170,6 +181,11 @@ final class NetworkService {
         URLSession.shared.downloadTask(with: req) { tmpUrl, resp, err in
             if let err = err {
                 completion(.failure(err))
+                return
+            }
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200...299).contains(code) else {
+                completion(.failure(NSError(domain: "net", code: code, userInfo: [NSLocalizedDescriptionKey: YGText.t("İndirme başarısız (HTTP \(code)).", "Download failed (HTTP \(code)).")])))
                 return
             }
             guard let tmpUrl = tmpUrl else {
@@ -536,7 +552,16 @@ final class NetworkService {
                 req.cachePolicy = .reloadIgnoringLocalCacheData
                 req.timeoutInterval = 10
                 req.setValue("en", forHTTPHeaderField: "Accept-Language")
-                URLSession.shared.dataTask(with: req) { data, _, _ in
+                URLSession.shared.dataTask(with: req) { data, resp, err in
+                    if let err = err {
+                        completion(.failure(err))
+                        return
+                    }
+                    let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                    guard (200...399).contains(code) else {
+                        completion(.failure(NSError(domain: "forum", code: code, userInfo: [NSLocalizedDescriptionKey: YGText.t("Forum portalı yanıt vermedi (HTTP \(code)).", "Forum portal error (HTTP \(code)).")])))
+                        return
+                    }
                     let html = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
                     let mode: String
                     if html.contains("name=\"action\" value=\"login\"") || html.contains("value=\"login\" name=\"action\"") {
@@ -595,11 +620,13 @@ final class NetworkService {
                 getReq.setValue("en", forHTTPHeaderField: "Accept-Language")
                 sess.dataTask(with: getReq) { gData, _, gErr in
                     if let gErr = gErr {
+                        sess.finishTasksAndInvalidate()
                         completion(.failure(NSError(domain: "forum", code: -1, userInfo: [NSLocalizedDescriptionKey: "Could not reach the forum portal (\(gErr.localizedDescription))."])))
                         return
                     }
                     let gHtml = gData.flatMap { String(data: $0, encoding: .utf8) } ?? ""
                     if gHtml.contains("name=\"action\" value=\"login\"") {
+                        sess.finishTasksAndInvalidate()
                         completion(.failure(NSError(domain: "forum", code: 409, userInfo: [NSLocalizedDescriptionKey: "This yigitzra1n ID already has a forum account. Tap Open in Safari to sign in."])))
                         return
                     }
@@ -607,6 +634,7 @@ final class NetworkService {
                           let sigTs = self.extractInputValue(html: gHtml, name: "ts"),
                           let sigVal = self.extractInputValue(html: gHtml, name: "sig"),
                           !csrf.isEmpty, !sigTs.isEmpty, !sigVal.isEmpty else {
+                        sess.finishTasksAndInvalidate()
                         let emsg = self.extractHTMLErrors(html: gHtml)
                         completion(.failure(NSError(domain: "forum", code: 502, userInfo: [NSLocalizedDescriptionKey: emsg.isEmpty ? "Could not load signup form. Use Open in Safari instead." : emsg])))
                         return
@@ -630,6 +658,7 @@ final class NetworkService {
                     ])
 
                     sess.dataTask(with: postReq) { pData, pResp, pErr in
+                        defer { sess.finishTasksAndInvalidate() }
                         if let pErr = pErr {
                             completion(.failure(NSError(domain: "forum", code: -1, userInfo: [NSLocalizedDescriptionKey: "Could not reach the forum portal (\(pErr.localizedDescription))."])))
                             return
@@ -637,7 +666,7 @@ final class NetworkService {
                         let pCode = (pResp as? HTTPURLResponse)?.statusCode ?? 0
                         let finalStr = pResp?.url?.absoluteString ?? ""
                         let pHtml = pData.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-                        if finalStr.contains("/forum/my-data") || pHtml.contains("Account created") {
+                        if finalStr.contains("/forum/my-data") || pHtml.contains("Account created") || pHtml.contains("Hesabın oluşturuldu") {
                             completion(.success(ForumAccountCreated(username: uname, url: postURL, forumURL: forumURL)))
                             return
                         }
@@ -706,12 +735,13 @@ final class NetworkService {
                     guard code == 200, let data = data else {
                         let json = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? [:]
                         let errCode = (json["error"] as? String) ?? ""
-                        if retryOnAuth && (code == 401 || (code == 403 && errCode != "client_update_required")) {
+                        let isTokenAuthError = (code == 401) || (code == 403 && (errCode == "invalid_device_token" || errCode == "device_token_required"))
+                        if retryOnAuth && isTokenAuthError {
                             ForumTokenStore.delete(clientId: cid)
                             self.fetchForumTopics(clientId: cid, visibility: visibility, limit: limit, retryOnAuth: false, completion: completion)
                             return
                         }
-                        let msg = (json["message"] as? String) ?? (json["error"] as? String) ?? "HTTP \(code)"
+                        let msg = (json["detail"] as? String) ?? (json["message"] as? String) ?? (json["error"] as? String) ?? "HTTP \(code)"
                         completion(.failure(NSError(domain: "forum", code: code, userInfo: [NSLocalizedDescriptionKey: msg])))
                         return
                     }
@@ -813,7 +843,8 @@ final class NetworkService {
                     guard (code == 200 || code == 201), let data = data else {
                         let json = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? [:]
                         let errCode = (json["error"] as? String) ?? ""
-                        if retryOnAuth && (code == 401 || (code == 403 && errCode != "client_update_required")) {
+                        let isTokenAuthError = (code == 401) || (code == 403 && (errCode == "invalid_device_token" || errCode == "device_token_required"))
+                        if retryOnAuth && isTokenAuthError {
                             ForumTokenStore.delete(clientId: cid)
                             self.createForumTopic(
                                 clientId: cid,
@@ -828,7 +859,7 @@ final class NetworkService {
                             )
                             return
                         }
-                        let msg = (json["message"] as? String) ?? (json["error"] as? String) ?? "HTTP \(code)"
+                        let msg = (json["detail"] as? String) ?? (json["message"] as? String) ?? (json["error"] as? String) ?? "HTTP \(code)"
                         completion(.failure(NSError(domain: "forum", code: code, userInfo: [NSLocalizedDescriptionKey: msg])))
                         return
                     }
