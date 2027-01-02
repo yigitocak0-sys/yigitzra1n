@@ -869,7 +869,7 @@ def stage_procursus(stage: Path, tmp_dir: Path) -> str:
     # Stage libygr_motion_ar.dylib + libygr_motion_ar_26.plist into ElleKit TweakInject
     # so Measure.app and ARKit/CoreMotion clients receive AOP report expansion.
     mar_src = COMPILED_DIR / "libygr_motion_ar.dylib"
-    mar_plist_src = TARGET_DIR / "src" / "dylibs" / "libygr_motion_ar_26.plist"
+    mar_plist_src = BASE_DIR / "src" / "dylibs" / "libygr_motion_ar_26.plist"
     if mar_src.is_file() and mar_plist_src.is_file():
         ti_dir = proc_dst / "usr" / "lib" / "TweakInject"
         ti_dir.mkdir(parents=True, exist_ok=True)

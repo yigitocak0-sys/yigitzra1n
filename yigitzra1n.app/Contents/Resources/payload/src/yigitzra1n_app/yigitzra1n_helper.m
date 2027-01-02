@@ -6582,7 +6582,23 @@ static int cmd_apply_ota_patch(NSString *zipPath, NSString *expectedSha, NSStrin
                     if (!pwdMkdbPath) {
                         sileoSkipReason = @"Missing pwd_mkdb in /var/jb and /cores/binpack; reinstall Procursus bootstrap or restore Jailbreak.";
                     } else if (access("/var/jb/etc/master.passwd", R_OK) != 0) {
-                        sileoSkipReason = @"Missing /var/jb/etc/master.passwd; cannot rebuild password database.";
+                        NSString *sysMp = [NSString stringWithContentsOfFile:@"/etc/master.passwd" encoding:NSUTF8StringEncoding error:nil];
+                        if (sysMp.length > 0) {
+                            [fm createDirectoryAtPath:@"/var/jb/etc" withIntermediateDirectories:YES attributes:nil error:nil];
+                            chmod("/var/jb/etc", 0755);
+                            chown("/var/jb/etc", 0, 0);
+                            NSMutableString *seeded = [sysMp mutableCopy];
+                            if (![seeded hasSuffix:@"\n"]) [seeded appendString:@"\n"];
+                            if ([seeded rangeOfString:@"\n_apt:"].location == NSNotFound && ![seeded hasPrefix:@"_apt:"]) {
+                                [seeded appendString:@"_apt:*:270:270::0:0:APT Sandbox:/var/jb/var/empty:/usr/bin/false\n"];
+                            }
+                            NSData *mpData = [seeded dataUsingEncoding:NSUTF8StringEncoding];
+                            if (!mpData || !write_data_atomic_fsync(mpData, @"/var/jb/etc/master.passwd", 0, 0, 0600)) {
+                                sileoSkipReason = @"Failed seeding /var/jb/etc/master.passwd from /etc/master.passwd.";
+                            }
+                        } else {
+                            sileoSkipReason = @"Missing /var/jb/etc/master.passwd; cannot rebuild password database.";
+                        }
                     }
                 }
                 if (sileoSkipReason) {

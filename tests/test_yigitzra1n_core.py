@@ -2268,10 +2268,20 @@ class TestSyntaxChecks(unittest.TestCase):
         self.assertNotIn("com.apple.CoreMotion", flt.get("Bundles", []))
 
     def test_ios26_tvos_agx_excludes_driverkit_dsc(self):
+        import plistlib
+
         src = (ROOT / "targets/d111_ios26/tools/fetch_deps_ios26.py").read_text(encoding="utf-8")
         self.assertIn('"DriverKit" not in p.parts', src)
         self.assertIn('"com.apple.dyld" in p.parts', src)
         self.assertIn("str(src_dsc)", src)
+        ov26 = (ROOT / "targets/d111_ios26/tools/build_overlay_a10_ios26.py").read_text(encoding="utf-8")
+        self.assertNotIn("TARGET_DIR", ov26)
+        self.assertIn('BASE_DIR / "src" / "dylibs" / "libygr_motion_ar_26.plist"', ov26)
+        pl26 = plistlib.loads((ROOT / "targets/d111_ios26/src/dylibs/libygr_motion_ar_26.plist").read_bytes())
+        self.assertEqual(pl26["Filter"].get("Mode"), "any")
+        self.assertNotIn("com.apple.coremotion", pl26["Filter"].get("Bundles", []))
+        helper = (ROOT / "src/yigitzra1n_app/yigitzra1n_helper.m").read_text(encoding="utf-8")
+        self.assertIn('write_data_atomic_fsync(mpData, @"/var/jb/etc/master.passwd", 0, 0, 0600)', helper)
 
 
 if __name__ == "__main__":
