@@ -1905,6 +1905,63 @@ static BOOL yg_save_cc_settings(BOOL island, BOOL gestures, BOOL reset) {
     return write_plist_atomic(app, @YG_APP_PREFS_PATH, 501, 501, 0644);
 }
 
+static BOOL yg_ensure_a10_appstore_daemons_restored(void) {
+    if (!yg_perf_board()) return NO;
+    NSString *bootUuid = read_sysctl_string("kern.bootsessionuuid");
+    NSString *markerPath = @"/usr/local/share/yigitzra1n/.appstore_reboot_uuid";
+    NSDictionary *pstate = (access(YG_PERF_PATH, F_OK) == 0) ? yg_perf_state(@YG_PERF_PATH) : nil;
+    NSString *prof = [pstate[@"profile"] isKindOfClass:NSString.class] ? pstate[@"profile"] : @"stock";
+    NSArray *disabled = [pstate[@"disabled_daemons"] isKindOfClass:NSArray.class] ? pstate[@"disabled_daemons"] : @[];
+    BOOL needsFix = [disabled containsObject:@"com.apple.adid"] || [disabled containsObject:@"com.apple.amsengagementd"];
+    if (!needsFix) {
+        for (NSString *p in @[@"/System/Library/LaunchDaemons/com.apple.adid.plist",
+                              @"/System/Library/LaunchDaemons/com.apple.amsengagementd.plist"]) {
+            NSDictionary *pl = read_plist_dict(p);
+            if ([pl[@"Disabled"] boolValue]) {
+                needsFix = YES;
+                break;
+            }
+        }
+    }
+    if (needsFix) {
+        if ([@"balanced" isEqual:prof] || [@"ultra" isEqual:prof]) {
+            (void)yg_set_performance(prof, [pstate[@"reduced_blur"] boolValue]);
+        } else {
+            for (NSString *p in @[@"/System/Library/LaunchDaemons/com.apple.adid.plist",
+                                  @"/System/Library/LaunchDaemons/com.apple.amsengagementd.plist"]) {
+                NSMutableDictionary *pl = read_plist_dict(p);
+                if (pl && [pl[@"Disabled"] boolValue]) {
+                    [pl removeObjectForKey:@"Disabled"];
+                    (void)write_plist_atomic(pl, p, 0, 0, 0644);
+                }
+            }
+            for (NSString *dp in @[@"/var/db/com.apple.xpc.launchd/disabled.plist",
+                                   @"/var/db/com.apple.xpc.launchd/disabled.501.plist"]) {
+                NSMutableDictionary *d = read_plist_dict(dp);
+                if (d && (d[@"com.apple.adid"] || d[@"com.apple.amsengagementd"])) {
+                    [d removeObjectForKey:@"com.apple.adid"];
+                    [d removeObjectForKey:@"com.apple.amsengagementd"];
+                    (void)write_plist_atomic(d, dp, 0, 0, 0644);
+                }
+            }
+        }
+        if (bootUuid.length) {
+            NSData *bd = [bootUuid dataUsingEncoding:NSUTF8StringEncoding];
+            (void)write_data_atomic_fsync(bd, markerPath, 0, 0, 0644);
+        }
+        return YES;
+    }
+    if (access(markerPath.fileSystemRepresentation, F_OK) == 0) {
+        NSString *saved = [[NSString stringWithContentsOfFile:markerPath encoding:NSUTF8StringEncoding error:nil]
+                           stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (bootUuid.length && [saved isEqualToString:bootUuid]) {
+            return YES;
+        }
+        unlink(markerPath.fileSystemRepresentation);
+    }
+    return NO;
+}
+
 static int cmd_status(void) {
     NSDictionary *performance = yg_perf_state(@YG_PERF_PATH);
     NSDictionary *appPrefs = yg_perf_board() ? read_plist_dict(@YG_APP_PREFS_PATH) : nil;
@@ -1972,6 +2029,8 @@ static int cmd_status(void) {
         @"show_real_carrier": ((ygSbP[@"show_real_carrier"] != nil) ? ([ygSbP[@"show_real_carrier"] boolValue] ? @YES : @NO) : @NO)
     };
 
+    BOOL needsAppStoreReboot = yg_ensure_a10_appstore_daemons_restored();
+    performance = yg_perf_state(@YG_PERF_PATH);
     BOOL hasSim = read_has_sim();
 
     NSDictionary *sysVer = read_system_version_plist() ?: @{};
@@ -1996,6 +2055,7 @@ static int cmd_status(void) {
         @"a10_supported": @(yg_perf_board() != nil),
         @"a10_profile": performance[@"profile"] ?: @"stock",
         @"a10_reduced_blur": @([performance[@"reduced_blur"] boolValue]),
+        @"needs_appstore_reboot": @(needsAppStoreReboot),
         @"posterboard": read_posterboard_status(),
         @"installed_patches": read_installed_patches(),
         @"telemetry": read_hardware_telemetry(),
@@ -2338,7 +2398,19 @@ static int cmd_boot_reapply(void) {
         NSString *prof = [pstate[@"profile"] isKindOfClass:NSString.class] ? pstate[@"profile"] : @"stock";
         NSArray *disabled = [pstate[@"disabled_daemons"] isKindOfClass:NSArray.class] ? pstate[@"disabled_daemons"] : @[];
         if ([@"balanced" isEqual:prof] || [@"ultra" isEqual:prof]) {
-            (void)yg_sync_launchd_disabled_plist(disabled, NO);
+            NSDictionary *pol = yg_perf_policy();
+            BOOL hasRetired = NO;
+            for (NSString *lbl in disabled) {
+                if (!pol[@"balanced"][lbl] && !pol[@"ultra"][lbl]) {
+                    hasRetired = YES;
+                    break;
+                }
+            }
+            if (hasRetired) {
+                (void)yg_set_performance(prof, [pstate[@"reduced_blur"] boolValue]);
+            } else {
+                (void)yg_sync_launchd_disabled_plist(disabled, NO);
+            }
         }
     }
     NSDictionary *cfg = load_stock_tweaks();

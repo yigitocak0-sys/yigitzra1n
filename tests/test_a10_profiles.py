@@ -41,6 +41,8 @@ class ProfileTest(unittest.TestCase):
         self.assertTrue(self.jobs.keys().isdisjoint(self.protected))
         for _ in range(2):
             self.assertEqual(len(self.apply("ultra")["disabled_daemons"]), len(self.jobs))
+        self.assertNotIn("com.apple.adid", self.jobs)
+        self.assertNotIn("com.apple.amsengagementd", self.jobs)
         for tag, cap in (("D111", 160), ("D101", 96)):
             data = (self.ld / f"com.apple.jetsamproperties.{tag}.plist").read_bytes()
             jobs = plistlib.loads(data)["Version4"]["Daemon"]["Override"]

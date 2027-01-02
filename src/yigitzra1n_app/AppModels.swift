@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-let YIGITZRA1N_APP_VERSION: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "7.5.0"
+let YIGITZRA1N_APP_VERSION: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "7.5.1"
 let YIGITZRA1N_BUILD_EPOCH: Double = (Bundle.main.object(forInfoDictionaryKey: "Yigitzra1nBuildEpoch") as? NSNumber)?.doubleValue ?? 0
 
 enum DevicePlatform {
@@ -289,6 +289,7 @@ struct DeviceStatus: Codable {
     var a10Supported: Bool
     var a10Profile: A10Profile
     var a10ReducedBlur: Bool
+    var needsAppStoreReboot: Bool?
     var ok: Bool
     var rootOk: Bool
     var board: String
@@ -368,6 +369,7 @@ struct DeviceStatus: Codable {
         a10Supported = Self.flexOptBool(c, .a10Supported) ?? false
         a10Profile = (try? c.decode(A10Profile.self, forKey: .a10Profile)) ?? .stock
         a10ReducedBlur = a10Profile != .stock && (Self.flexOptBool(c, .a10ReducedBlur) ?? false)
+        needsAppStoreReboot = Self.flexOptBool(c, .needsAppStoreReboot)
         tweaks = (try? c.decode(TweaksConfig.self, forKey: .tweaks)) ?? TweaksConfig()
         posterboard = (try? c.decode(PosterBoardStatus.self, forKey: .posterboard)) ?? PosterBoardStatus(collectionsCount: 0, photosCount: 0, mercuryCount: 0, installedDescriptors: [])
         installedPatches = try? c.decode([String: String].self, forKey: .installedPatches)
@@ -394,6 +396,7 @@ struct DeviceStatus: Codable {
         case a10Supported = "a10_supported"
         case a10Profile = "a10_profile"
         case a10ReducedBlur = "a10_reduced_blur"
+        case needsAppStoreReboot = "needs_appstore_reboot"
         case tweaks
         case posterboard
         case installedPatches = "installed_patches"

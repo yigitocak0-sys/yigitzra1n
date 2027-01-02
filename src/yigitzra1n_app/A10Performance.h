@@ -157,6 +157,23 @@ static NSString *yg_perf_transaction(NSString *folder, NSString *manifest, NSStr
             originals[path] = live;
         }
     }
+    NSArray *prevDisabled = [previous[@"disabled_daemons"] isKindOfClass:NSArray.class] ? previous[@"disabled_daemons"] : @[];
+    for (NSString *label in prevDisabled) {
+        if (![label isKindOfClass:NSString.class]) continue;
+        if (policy[@"balanced"][label] || policy[@"ultra"][label]) continue;
+        NSString *path = [folder stringByAppendingPathComponent:[label stringByAppendingString:@".plist"]];
+        NSString *backup = [path stringByAppendingString:@".ygr.orig"];
+        BOOL haveBackup = NO, haveLive = NO;
+        if (!yg_perf_regular(backup, &haveBackup) || !yg_perf_regular(path, &haveLive)) continue;
+        if (haveBackup && haveLive) {
+            NSData *original = [NSData dataWithContentsOfFile:backup];
+            NSData *live = [NSData dataWithContentsOfFile:path];
+            if (original && live && ![live isEqual:original]) {
+                changes[path] = original;
+                originals[path] = live;
+            }
+        }
+    }
     if (enabled && !disabled.count) return @"No matching A10 jobs found.";
     [disabled sortUsingSelector:@selector(compare:)];
     [disabledLabels sortUsingSelector:@selector(compare:)];

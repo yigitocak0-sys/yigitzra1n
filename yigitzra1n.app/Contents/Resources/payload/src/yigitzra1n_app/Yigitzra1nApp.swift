@@ -150,6 +150,28 @@ struct Yigitzra1nApp: App {
                 YGHaptics.impact(.medium)
                 state.restartAppNow()
             }
+        } else if state.status?.needsAppStoreReboot == true {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "arrow.clockwise.circle.fill")
+                    .foregroundColor(YGTheme.warn)
+                    .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(YGText.t("App Store düzeltmesi için yeniden boot gerekli", "Reboot required for App Store fix"))
+                        .font(.caption.weight(.semibold))
+                    Text(YGText.t(
+                        "Performans profilinin kapattığı App Store servisleri geri açıldı; indirmeler için cihazı bilgisayardan bir kez yeniden boot et.",
+                        "Restored the App Store daemons disabled by the performance profile; tethered-boot once from your computer so downloads work."
+                    ))
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Color(uiColor: .secondarySystemGroupedBackground))
+            .overlay(Divider(), alignment: .bottom)
         } else if state.otaNeedsRespring {
             bannerStrip(
                 icon: "checkmark.circle.fill",

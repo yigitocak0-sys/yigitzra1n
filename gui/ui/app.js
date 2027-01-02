@@ -2231,7 +2231,7 @@
 
   const whatsNewDlg = document.getElementById("whats-new-dialog");
   const appVerBtn = document.getElementById("app-ver");
-  const WHATS_NEW_KEY = "ygr_whats_new_seen_v7.5.0";
+  const WHATS_NEW_KEY = "ygr_whats_new_seen_v7.5.1";
   let serverGuiPrefsApplied = false;
   const markWhatsNewSeen = () => {
     try { localStorage.setItem(WHATS_NEW_KEY, "1"); } catch {}
