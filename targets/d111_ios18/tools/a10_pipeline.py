@@ -6,6 +6,7 @@ import json
 import os
 import platform
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -1767,7 +1768,7 @@ def cmd_patch(board: str = "d111ap", force: bool = False) -> int:
                     raise SystemExit(proc.returncode)
 
             ver_file = os.path.join(V5_ROOT, "VERSION")
-            ygr_ver = open(ver_file, "r", encoding="utf-8").read().strip() if os.path.isfile(ver_file) else "7.5.1"
+            ygr_ver = open(ver_file, "r", encoding="utf-8").read().strip() if os.path.isfile(ver_file) else "7.5.2"
             now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             cur_pj = subprocess.run(
                 ["ssh", *ssh_opts, f"root@{ssh_host}", f"{remote_path}; cat /usr/local/share/yigitzra1n/patches.json 2>/dev/null || echo '{{}}'"],
@@ -1802,6 +1803,36 @@ def cmd_patch(board: str = "d111ap", force: bool = False) -> int:
                 ["ssh", *ssh_opts, f"root@{ssh_host}", f"{remote_path}; mkdir -p /usr/local/share/yigitzra1n && cat > /usr/local/share/yigitzra1n/patches.json.tmp && mv /usr/local/share/yigitzra1n/patches.json.tmp /usr/local/share/yigitzra1n/patches.json && chown 0:0 /usr/local/share/yigitzra1n/patches.json && chmod 644 /usr/local/share/yigitzra1n/patches.json"],
                 input=pj_bytes, check=True,
             )
+
+            dev_cid_proc = subprocess.run(
+                ["ssh", *ssh_opts, f"root@{ssh_host}", f"{remote_path}; cat /usr/local/share/yigitzra1n/client_id 2>/dev/null || true"],
+                capture_output=True, text=True,
+            )
+            dev_cid = (dev_cid_proc.stdout or "").strip().lower()
+            if re.fullmatch(r"[0-9a-f]{16,32}", dev_cid):
+                host_homes = []
+                su_user = os.environ.get("SUDO_USER", "").strip()
+                if su_user:
+                    host_homes.append(os.path.expanduser(f"~{su_user}"))
+                host_homes.append(os.path.expanduser("~"))
+                host_tok = ""
+                for hh in host_homes:
+                    tf_path = os.path.join(hh, ".config", "yigitzra1n", "forum_device_tokens.json")
+                    if os.path.isfile(tf_path):
+                        try:
+                            with open(tf_path, "r", encoding="utf-8") as _ftf:
+                                _cand = str(json.load(_ftf).get(dev_cid, "")).strip().lower()
+                            if re.fullmatch(r"[0-9a-f]{64}", _cand):
+                                host_tok = _cand
+                                break
+                        except Exception:
+                            pass
+                if host_tok:
+                    tok_bytes = json.dumps({dev_cid: host_tok}, sort_keys=True).encode("utf-8")
+                    subprocess.run(
+                        ["ssh", *ssh_opts, f"root@{ssh_host}", f"{remote_path}; mkdir -p /usr/local/share/yigitzra1n && cat > /usr/local/share/yigitzra1n/forum_tokens.json.tmp && mv /usr/local/share/yigitzra1n/forum_tokens.json.tmp /usr/local/share/yigitzra1n/forum_tokens.json && chown 0:0 /usr/local/share/yigitzra1n/forum_tokens.json && chmod 600 /usr/local/share/yigitzra1n/forum_tokens.json"],
+                        input=tok_bytes, check=True,
+                    )
 
             post_cmd = (
                 f"{remote_path}; "

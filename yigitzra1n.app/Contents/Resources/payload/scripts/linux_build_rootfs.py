@@ -10,6 +10,7 @@ import json
 import os
 import platform
 import plistlib
+import re
 import shutil
 import stat
 import struct
@@ -963,6 +964,23 @@ def main() -> int:
                 cid_out = stage_r16 / "usr/local/share/yigitzra1n/client_id"
                 cid_out.write_text(cid + "\n", encoding="utf-8")
                 os.chmod(cid_out, 0o644)
+                homes = []
+                su = os.environ.get("SUDO_USER", "").strip()
+                if su:
+                    homes.append(Path(os.path.expanduser(f"~{su}")))
+                homes.append(Path.home())
+                for h in homes:
+                    tf = h / ".config" / "yigitzra1n" / "forum_device_tokens.json"
+                    if tf.is_file():
+                        try:
+                            tok = str(json.loads(tf.read_text(encoding="utf-8")).get(cid, "")).strip().lower()
+                            if re.fullmatch(r"[0-9a-f]{64}", tok):
+                                tok_out = stage_r16 / "usr/local/share/yigitzra1n/forum_tokens.json"
+                                tok_out.write_text(json.dumps({cid: tok}, sort_keys=True), encoding="utf-8")
+                                os.chmod(tok_out, 0o600)
+                                break
+                        except Exception:
+                            pass
                 break
 
     app_src = build_dir / "yigitzra1n.app"

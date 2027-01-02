@@ -1311,7 +1311,8 @@ class TestV622Fixes(unittest.TestCase):
         sh_src = (ROOT / "yigitzra1n.sh").read_text(encoding="utf-8")
         self.assertIn('"$CMD" == "prepare" || "$CMD" == "upgrade" || "$CMD" == "boot"', sh_src)
         self.assertIn('id="whats-new-dialog"', html)
-        self.assertIn("ygr_whats_new_seen_v7.5.1", js)
+        cur_ver = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+        self.assertIn(f"ygr_whats_new_seen_v{cur_ver}", js)
         self.assertIn("/api/ui_prefs", js)
         gb_src = (ROOT / "scripts" / "gui_bridge.py").read_text(encoding="utf-8")
         self.assertIn("def save_gui_prefs(", gb_src)
@@ -2230,6 +2231,27 @@ class TestSyntaxChecks(unittest.TestCase):
         self.assertIn('TELEMETRY_STEP="A10_PATCH"', sh)
         js = (ROOT / "gui/ui/app.js").read_text(encoding="utf-8")
         self.assertIn("rowPatch.hidden = ios26", js)
+
+    def test_forum_device_token_helper_persistence(self):
+        helper = (ROOT / "src/yigitzra1n_app/yigitzra1n_helper.m").read_text(encoding="utf-8")
+        self.assertIn('YG_FORUM_TOKENS_PATH "/usr/local/share/yigitzra1n/forum_tokens.json"', helper)
+        self.assertIn("cmd_get_forum_token", helper)
+        self.assertIn("cmd_save_forum_token", helper)
+        self.assertIn("cmd_delete_forum_token", helper)
+        self.assertIn('@"forum_device_token": forumTok', helper)
+        net = (ROOT / "src/yigitzra1n_app/NetworkService.swift").read_text(encoding="utf-8")
+        self.assertNotIn("if !kcOK, let url = fallbackFileURL", net)
+        self.assertIn("writeFallbackFile(clientId: cid, token: tok)", net)
+        self.assertIn("HelperBridge.shared.saveForumToken(clientId: cid, token: tok)", net)
+        self.assertIn("HelperBridge.shared.getForumToken(clientId: cid)", net)
+        for rel in (
+            "scripts/06_build_rootfs.sh",
+            "scripts/linux_build_rootfs.py",
+            "scripts/install_yigitzra1n_app.py",
+            "targets/d111_ios18/tools/a10_pipeline.py",
+        ):
+            src = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("forum_tokens.json", src, f"{rel} missing forum_tokens.json sync")
 
 
 if __name__ == "__main__":

@@ -146,6 +146,7 @@ static void sync_statusbar_carrier_state(BOOL hasSim, BOOL showRealCarrier) {
 #define BLS_MOBILE_PATH "/var/mobile/Library/Preferences/com.apple.BacklightServices.plist"
 #define YG_CLIENT_ID_PATH "/usr/local/share/yigitzra1n/client_id"
 #define YG_CLIENT_ID_CACHE "/var/mobile/Library/Preferences/.yigitzra1n_client_id"
+#define YG_FORUM_TOKENS_PATH "/usr/local/share/yigitzra1n/forum_tokens.json"
 #define YG_SAVED_TWEAKS_PATH "/var/mobile/Library/Preferences/com.yigitzra1n.saved_tweaks.json"
 #define TM_N71M_PATH "/System/Library/ThermalMonitor/N71mAP-Info.plist"
 #define TM_N71_PATH  "/System/Library/ThermalMonitor/N71AP-Info.plist"
@@ -704,6 +705,102 @@ static NSString *derive_device_client_id(NSDictionary *mg) {
         }
     }
     return hex;
+}
+
+static BOOL is_valid_lower_hex(NSString *s, NSUInteger minLen, NSUInteger maxLen) {
+    if (![s isKindOfClass:[NSString class]]) return NO;
+    NSUInteger len = s.length;
+    if (len < minLen || len > maxLen) return NO;
+    for (NSUInteger i = 0; i < len; i++) {
+        unichar c = [s characterAtIndex:i];
+        BOOL ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+        if (!ok) return NO;
+    }
+    return YES;
+}
+
+static NSMutableDictionary *load_forum_tokens_dict(void) {
+    NSData *raw = [NSData dataWithContentsOfFile:@YG_FORUM_TOKENS_PATH];
+    if (!raw.length) return [NSMutableDictionary dictionary];
+    id obj = [NSJSONSerialization JSONObjectWithData:raw options:0 error:nil];
+    if (![obj isKindOfClass:[NSDictionary class]]) return [NSMutableDictionary dictionary];
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    for (id k in (NSDictionary *)obj) {
+        id v = ((NSDictionary *)obj)[k];
+        if (![k isKindOfClass:[NSString class]] || ![v isKindOfClass:[NSString class]]) continue;
+        NSString *ck = [[(NSString *)k stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+        NSString *cv = [[(NSString *)v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+        if (is_valid_lower_hex(ck, 16, 32) && is_valid_lower_hex(cv, 64, 64)) {
+            out[ck] = cv;
+        }
+    }
+    return out;
+}
+
+static BOOL save_forum_tokens_dict(NSDictionary *dict) {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:dict options:NSJSONWritingSortedKeys error:nil];
+    if (!data) return NO;
+    [[NSFileManager defaultManager] createDirectoryAtPath:@"/usr/local/share/yigitzra1n"
+                              withIntermediateDirectories:YES
+                                               attributes:nil
+                                                    error:nil];
+    return write_data_atomic_fsync(data, @YG_FORUM_TOKENS_PATH, 0, 0, 0600);
+}
+
+static NSString *read_forum_token_for_cid(NSString *cid) {
+    if (![cid isKindOfClass:[NSString class]]) return nil;
+    NSString *ck = [[cid stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+    if (!is_valid_lower_hex(ck, 16, 32)) return nil;
+    NSDictionary *d = load_forum_tokens_dict();
+    NSString *tok = d[ck];
+    return is_valid_lower_hex(tok, 64, 64) ? tok : nil;
+}
+
+static int cmd_get_forum_token(NSString *cid) {
+    NSString *tok = read_forum_token_for_cid(cid);
+    print_json(@{@"ok": @YES, @"token": tok ?: @""});
+    return 0;
+}
+
+static int cmd_save_forum_token(NSString *cid, NSString *tokOrPath) {
+    NSString *ck = [[cid stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+    if (!is_valid_lower_hex(ck, 16, 32)) {
+        print_json(@{@"ok": @NO, @"error": @"Invalid client_id"});
+        return 1;
+    }
+    NSString *rawTok = tokOrPath ?: @"";
+    if ([rawTok hasPrefix:@"/"]) {
+        NSString *fromFile = [NSString stringWithContentsOfFile:rawTok encoding:NSUTF8StringEncoding error:nil];
+        rawTok = fromFile ?: @"";
+    }
+    NSString *tv = [[rawTok stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+    if (!is_valid_lower_hex(tv, 64, 64)) {
+        print_json(@{@"ok": @NO, @"error": @"Invalid forum token"});
+        return 1;
+    }
+    NSMutableDictionary *d = load_forum_tokens_dict();
+    d[ck] = tv;
+    if (!save_forum_tokens_dict(d)) {
+        print_json(@{@"ok": @NO, @"error": @"Failed saving forum token"});
+        return 1;
+    }
+    print_json(@{@"ok": @YES});
+    return 0;
+}
+
+static int cmd_delete_forum_token(NSString *cid) {
+    NSString *ck = [[cid stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+    if (!is_valid_lower_hex(ck, 16, 32)) {
+        print_json(@{@"ok": @NO, @"error": @"Invalid client_id"});
+        return 1;
+    }
+    NSMutableDictionary *d = load_forum_tokens_dict();
+    if (d[ck]) {
+        [d removeObjectForKey:ck];
+        save_forum_tokens_dict(d);
+    }
+    print_json(@{@"ok": @YES});
+    return 0;
 }
 
 static NSString *find_posterboard_container(void) {
@@ -2041,6 +2138,9 @@ static int cmd_status(void) {
     NSString *defaultIos = [sysVer[@"ProductVersion"] isKindOfClass:[NSString class]] ? sysVer[@"ProductVersion"] : @"16.7.16";
     NSString *defaultBuild = [sysVer[@"ProductBuildVersion"] isKindOfClass:[NSString class]] ? sysVer[@"ProductBuildVersion"] : @"20H392";
 
+    NSString *devCid = derive_device_client_id(origMg);
+    NSString *forumTok = read_forum_token_for_cid(devCid) ?: @"";
+
     NSDictionary *res = @{
         @"ok": @YES,
         @"root_ok": (geteuid() == 0) ? @YES : @NO,
@@ -2050,7 +2150,8 @@ static int cmd_status(void) {
         @"build_version": ce[@"mZfUC7qo4pURNhyMHZ62RQ"] ?: defaultBuild,
         @"pmu_active": @(check_pmu_active()),
         @"has_gestalt_backup": @([[NSFileManager defaultManager] fileExistsAtPath:bakPath]),
-        @"device_client_id": derive_device_client_id(origMg),
+        @"device_client_id": devCid,
+        @"forum_device_token": forumTok,
         @"tweaks": tweaks,
         @"a10_supported": @(yg_perf_board() != nil),
         @"a10_profile": performance[@"profile"] ?: @"stock",
@@ -6988,6 +7089,12 @@ int main(int argc, char **argv) {
             return cmd_set_wifi_ssh(strcmp(argv[2], "1") == 0);
         } else if ([cmd isEqualToString:@"set-root-password"] && argc >= 3) {
             return cmd_set_root_password([NSString stringWithUTF8String:argv[2]]);
+        } else if ([cmd isEqualToString:@"get-forum-token"] && argc >= 3) {
+            return cmd_get_forum_token([NSString stringWithUTF8String:argv[2]]);
+        } else if ([cmd isEqualToString:@"save-forum-token"] && argc >= 4) {
+            return cmd_save_forum_token([NSString stringWithUTF8String:argv[2]], [NSString stringWithUTF8String:argv[3]]);
+        } else if ([cmd isEqualToString:@"delete-forum-token"] && argc >= 3) {
+            return cmd_delete_forum_token([NSString stringWithUTF8String:argv[2]]);
         }
         print_json(@{@"ok": @NO, @"error": @"Unknown helper command"});
         return 2;

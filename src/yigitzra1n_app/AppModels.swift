@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-let YIGITZRA1N_APP_VERSION: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "7.5.1"
+let YIGITZRA1N_APP_VERSION: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "7.5.2"
 let YIGITZRA1N_BUILD_EPOCH: Double = (Bundle.main.object(forInfoDictionaryKey: "Yigitzra1nBuildEpoch") as? NSNumber)?.doubleValue ?? 0
 
 enum DevicePlatform {
@@ -299,6 +299,7 @@ struct DeviceStatus: Codable {
     var pmuActive: Bool
     var hasGestaltBackup: Bool
     var deviceClientId: String
+    var forumDeviceToken: String?
     var tweaks: TweaksConfig
     var posterboard: PosterBoardStatus
     var installedPatches: [String: String]?
@@ -366,6 +367,7 @@ struct DeviceStatus: Codable {
         pmuActive = (try? c.decode(Bool.self, forKey: .pmuActive)) ?? false
         hasGestaltBackup = (try? c.decode(Bool.self, forKey: .hasGestaltBackup)) ?? false
         deviceClientId = (try? c.decode(String.self, forKey: .deviceClientId)) ?? ""
+        forumDeviceToken = try? c.decode(String.self, forKey: .forumDeviceToken)
         a10Supported = Self.flexOptBool(c, .a10Supported) ?? false
         a10Profile = (try? c.decode(A10Profile.self, forKey: .a10Profile)) ?? .stock
         a10ReducedBlur = a10Profile != .stock && (Self.flexOptBool(c, .a10ReducedBlur) ?? false)
@@ -393,6 +395,7 @@ struct DeviceStatus: Codable {
         case pmuActive = "pmu_active"
         case hasGestaltBackup = "has_gestalt_backup"
         case deviceClientId = "device_client_id"
+        case forumDeviceToken = "forum_device_token"
         case a10Supported = "a10_supported"
         case a10Profile = "a10_profile"
         case a10ReducedBlur = "a10_reduced_blur"

@@ -3,6 +3,9 @@ import Security
 
 enum ForumTokenStore {
     private static let service = "com.yigitzra1n.forum_device_token"
+    private static let cacheLock = NSLock()
+    private static var memCache: [String: String] = [:]
+    private static let helperQueue = DispatchQueue(label: "com.yigitzra1n.forum_token_helper", qos: .utility)
 
     private static var fallbackFileURL: URL? {
         guard let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
@@ -12,7 +15,35 @@ enum ForumTokenStore {
             .appendingPathComponent("forum_device_tokens.json")
     }
 
-    static func load(clientId: String) -> String? {
+    private static func writeFallbackFile(clientId: String, token: String) {
+        guard let url = fallbackFileURL else { return }
+        let dir = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        var dict: [String: String] = [:]
+        if let oldData = try? Data(contentsOf: url),
+           let oldObj = try? JSONSerialization.jsonObject(with: oldData) as? [String: String] {
+            dict = oldObj
+        }
+        if dict[clientId] == token { return }
+        dict[clientId] = token
+        if let out = try? JSONSerialization.data(withJSONObject: dict, options: [.sortedKeys]) {
+            try? out.write(to: url, options: [.atomic])
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        }
+    }
+
+    private static func readFallbackFile(clientId: String) -> String? {
+        guard let url = fallbackFileURL,
+              let data = try? Data(contentsOf: url),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: String],
+              let tok = dict[clientId]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              isValidHex64(tok) else {
+            return nil
+        }
+        return tok
+    }
+
+    private static func readKeychain(clientId: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -27,66 +58,117 @@ enum ForumTokenStore {
            isValidHex64(tok) {
             return tok
         }
-        if let url = fallbackFileURL,
-           let data = try? Data(contentsOf: url),
-           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: String],
-           let tok = dict[clientId]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-           isValidHex64(tok) {
+        return nil
+    }
+
+    static func syncWithHelper(clientId: String, helperToken: String?) {
+        let cid = clientId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !cid.isEmpty else { return }
+        let hTok = (helperToken ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if isValidHex64(hTok) {
+            cacheLock.lock()
+            memCache[cid] = hTok
+            cacheLock.unlock()
+            writeFallbackFile(clientId: cid, token: hTok)
+            return
+        }
+        if let local = readFallbackFile(clientId: cid) ?? readKeychain(clientId: cid) {
+            cacheLock.lock()
+            memCache[cid] = local
+            cacheLock.unlock()
+            writeFallbackFile(clientId: cid, token: local)
+            helperQueue.async {
+                HelperBridge.shared.saveForumToken(clientId: cid, token: local)
+            }
+        }
+    }
+
+    static func load(clientId: String) -> String? {
+        let cid = clientId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !cid.isEmpty else { return nil }
+        cacheLock.lock()
+        let cached = memCache[cid]
+        cacheLock.unlock()
+        if let tok = cached, isValidHex64(tok) {
             return tok
+        }
+        if let tok = readFallbackFile(clientId: cid) {
+            cacheLock.lock()
+            memCache[cid] = tok
+            cacheLock.unlock()
+            return tok
+        }
+        if let tok = readKeychain(clientId: cid) {
+            cacheLock.lock()
+            memCache[cid] = tok
+            cacheLock.unlock()
+            writeFallbackFile(clientId: cid, token: tok)
+            helperQueue.async {
+                HelperBridge.shared.saveForumToken(clientId: cid, token: tok)
+            }
+            return tok
+        }
+        if let hTok = HelperBridge.shared.getForumToken(clientId: cid), isValidHex64(hTok) {
+            cacheLock.lock()
+            memCache[cid] = hTok
+            cacheLock.unlock()
+            writeFallbackFile(clientId: cid, token: hTok)
+            return hTok
         }
         return nil
     }
 
     static func save(clientId: String, token: String) {
+        let cid = clientId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let tok = token.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard isValidHex64(tok), let data = tok.data(using: .utf8) else { return }
+        guard !cid.isEmpty, isValidHex64(tok), let data = tok.data(using: .utf8) else { return }
+        cacheLock.lock()
+        memCache[cid] = tok
+        cacheLock.unlock()
         let baseQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: clientId,
+            kSecAttrAccount as String: cid,
         ]
         let attrs: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]
         let upd = SecItemUpdate(baseQuery as CFDictionary, attrs as CFDictionary)
-        var kcOK = (upd == errSecSuccess)
         if upd == errSecItemNotFound {
             var addQuery = baseQuery
             addQuery[kSecValueData as String] = data
             addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            kcOK = (SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess)
+            _ = SecItemAdd(addQuery as CFDictionary, nil)
         }
-        if !kcOK, let url = fallbackFileURL {
-            let dir = url.deletingLastPathComponent()
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            var dict: [String: String] = [:]
-            if let oldData = try? Data(contentsOf: url),
-               let oldObj = try? JSONSerialization.jsonObject(with: oldData) as? [String: String] {
-                dict = oldObj
-            }
-            dict[clientId] = tok
-            if let out = try? JSONSerialization.data(withJSONObject: dict, options: [.sortedKeys]) {
-                try? out.write(to: url, options: [.atomic])
-                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-            }
+        writeFallbackFile(clientId: cid, token: tok)
+        helperQueue.async {
+            HelperBridge.shared.saveForumToken(clientId: cid, token: tok)
         }
     }
 
     static func delete(clientId: String) {
+        let cid = clientId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !cid.isEmpty else { return }
+        cacheLock.lock()
+        memCache.removeValue(forKey: cid)
+        cacheLock.unlock()
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: clientId,
+            kSecAttrAccount as String: cid,
         ]
         SecItemDelete(query as CFDictionary)
         if let url = fallbackFileURL,
            let oldData = try? Data(contentsOf: url),
            var dict = try? JSONSerialization.jsonObject(with: oldData) as? [String: String],
-           dict.removeValue(forKey: clientId) != nil,
+           dict.removeValue(forKey: cid) != nil,
            let out = try? JSONSerialization.data(withJSONObject: dict, options: [.sortedKeys]) {
             try? out.write(to: url, options: [.atomic])
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        }
+        helperQueue.async {
+            HelperBridge.shared.deleteForumToken(clientId: cid)
         }
     }
 
@@ -452,7 +534,7 @@ final class NetworkService {
                 if code == 403 && errCode == "client_update_required" {
                     msg = srvMsg.isEmpty ? "Please update yigitzra1n.app to the latest version to access the forum." : srvMsg
                 } else if code == 403 && (errCode == "device_token_required" || errCode == "invalid_device_token") {
-                    msg = "Local forum token is missing or reset. Ask for a new setup link in Support Messages, or sign in with your password at /forum/id/\(cid)/."
+                    msg = "Local forum token is missing or reset. Sign in at yigitzra1n.com/forum/profile/ and tap Reset Device Token, or re-sync via yigitzra1n patch."
                 } else if code == 429 || errCode == "rate_limited" {
                     let retryAfter = (json["retry_after"] as? Int) ?? 30
                     msg = "Too many requests. Try again in \(retryAfter) seconds."

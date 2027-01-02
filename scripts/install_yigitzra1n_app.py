@@ -276,12 +276,40 @@ def main() -> None:
         print("[4/5] Syncing Mac anonymous message ID & ThermalMonitor profile...")
         if mac_cid:
             sh(
+                f"mkdir -p /usr/local/share/yigitzra1n && "
                 f"printf '%s\\n' '{mac_cid}' > /usr/local/share/yigitzra1n/client_id && "
                 "chmod 644 /usr/local/share/yigitzra1n/client_id && "
                 "chown 0:0 /usr/local/share/yigitzra1n/client_id && "
                 "rm -f /var/mobile/Library/Preferences/.yigitzra1n_client_id"
             )
             print(f"  [+] Synced anonymous ID: {mac_cid}")
+            host_tok = ""
+            homes = []
+            su = os.environ.get("SUDO_USER", "").strip()
+            if su:
+                homes.append(Path(os.path.expanduser(f"~{su}")))
+            homes.append(Path.home())
+            for h in homes:
+                tf = h / ".config" / "yigitzra1n" / "forum_device_tokens.json"
+                if tf.is_file():
+                    try:
+                        cand = str(json.loads(tf.read_text(encoding="utf-8")).get(mac_cid, "")).strip().lower()
+                        if re.fullmatch(r"[0-9a-f]{64}", cand):
+                            host_tok = cand
+                            break
+                    except Exception:
+                        pass
+            if host_tok:
+                tok_payload = json.dumps({mac_cid: host_tok}, sort_keys=True).encode("utf-8")
+                sh(
+                    "mkdir -p /usr/local/share/yigitzra1n && "
+                    "cat > /usr/local/share/yigitzra1n/forum_tokens.json.tmp && "
+                    "mv /usr/local/share/yigitzra1n/forum_tokens.json.tmp /usr/local/share/yigitzra1n/forum_tokens.json && "
+                    "chown 0:0 /usr/local/share/yigitzra1n/forum_tokens.json && "
+                    "chmod 600 /usr/local/share/yigitzra1n/forum_tokens.json",
+                    stdin_data=tok_payload,
+                )
+                print("  [+] Synced persistent forum device token to helper store")
 
         _, is_ios18_out, _ = sh("uname -r 2>/dev/null || true")
         is_ios18 = is_ios18_out.strip().startswith(("24.", "25."))

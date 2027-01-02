@@ -210,7 +210,10 @@ final class AppState: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async {
             do {
                 let st = try HelperBridge.shared.fetchStatus()
-                if let enc = try? JSONEncoder().encode(st) {
+                ForumTokenStore.syncWithHelper(clientId: st.deviceClientId, helperToken: st.forumDeviceToken)
+                var cachedSt = st
+                cachedSt.forumDeviceToken = nil
+                if let enc = try? JSONEncoder().encode(cachedSt) {
                     UserDefaults.standard.set(enc, forKey: Self.cachedStatusKey)
                 }
                 DispatchQueue.main.async {

@@ -551,8 +551,8 @@ def request_forum_claim_link(cid: str, open_browser: bool = True) -> tuple[int, 
             return 403, {"ok": False, "error": err_code, "message": msg}
         if he.code == 403 and err_code in ("device_token_required", "invalid_device_token"):
             msg = (
-                f"Local device token is missing or reset. Ask for a new setup link in Support Messages, "
-                f"or sign in with your password at /forum/id/{cid_clean}/."
+                f"Local device token is missing or reset. Sign in at yigitzra1n.com/forum/profile/ "
+                f"and click Reset device token, or sign in at /forum/id/{cid_clean}/."
             )
             return 403, {"ok": False, "error": err_code, "message": msg, "client_id": cid_clean}
         if he.code == 429 or err_code == "rate_limited":

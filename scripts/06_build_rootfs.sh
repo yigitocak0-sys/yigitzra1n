@@ -1030,18 +1030,38 @@ chmod 755 \
 chown root:wheel "$MNT_R16/usr/local/share/yigitzra1n/statusBarOverrides"
 chmod 644 "$MNT_R16/usr/local/share/yigitzra1n/statusBarOverrides"
 
-"$VENV_PY" - "$MNT_R16/usr/local/share/yigitzra1n/client_id" <<'PY' || true
-import hashlib, pathlib, re, subprocess, sys
+"$VENV_PY" - "$MNT_R16/usr/local/share/yigitzra1n/client_id" "$MNT_R16/usr/local/share/yigitzra1n/forum_tokens.json" <<'PY' || true
+import hashlib, json, os, pathlib, re, subprocess, sys
 out = subprocess.check_output(["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"], text=True, stderr=subprocess.DEVNULL, timeout=2.0)
 m = re.search(r'"IOPlatformSerialNumber"\s*=\s*"([^"]+)"', out) or re.search(r'"IOPlatformUUID"\s*=\s*"([^"]+)"', out)
 if m:
     cid = hashlib.pbkdf2_hmac("sha256", m.group(1).strip().encode("utf-8"), b"yigitzra1n:one-way-anon-client:v1", 200_000).hex()[:16]
     p = pathlib.Path(sys.argv[1])
     p.write_text(cid + "\n", encoding="utf-8")
+    homes = []
+    su = os.environ.get("SUDO_USER", "").strip()
+    if su:
+        homes.append(pathlib.Path(os.path.expanduser(f"~{su}")))
+    homes.append(pathlib.Path.home())
+    for h in homes:
+        tf = h / ".config" / "yigitzra1n" / "forum_device_tokens.json"
+        if tf.is_file():
+            try:
+                obj = json.loads(tf.read_text(encoding="utf-8"))
+                tok = str(obj.get(cid, "")).strip().lower()
+                if re.fullmatch(r"[0-9a-f]{64}", tok):
+                    pathlib.Path(sys.argv[2]).write_text(json.dumps({cid: tok}, sort_keys=True), encoding="utf-8")
+                    break
+            except Exception:
+                pass
 PY
 if [[ -f "$MNT_R16/usr/local/share/yigitzra1n/client_id" ]]; then
   chown root:wheel "$MNT_R16/usr/local/share/yigitzra1n/client_id"
   chmod 644 "$MNT_R16/usr/local/share/yigitzra1n/client_id"
+fi
+if [[ -f "$MNT_R16/usr/local/share/yigitzra1n/forum_tokens.json" ]]; then
+  chown root:wheel "$MNT_R16/usr/local/share/yigitzra1n/forum_tokens.json"
+  chmod 600 "$MNT_R16/usr/local/share/yigitzra1n/forum_tokens.json"
 fi
 
 if [[ -d "$BUILD_DIR/yigitzra1n.app" && -f "$BUILD_DIR/yigitzra1n.app/yigitzra1n" ]]; then

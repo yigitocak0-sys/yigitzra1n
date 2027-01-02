@@ -334,4 +334,29 @@ final class HelperBridge {
         }
         return HelperResult(ok: r.code == 0, error: r.stderr.isEmpty ? "Helper error (\(r.code))" : r.stderr)
     }
+
+    func getForumToken(clientId: String) -> String? {
+        let r = run(["get-forum-token", clientId], timeoutSeconds: 8.0)
+        guard r.code == 0,
+              let obj = try? JSONSerialization.jsonObject(with: r.stdout) as? [String: Any],
+              let tok = obj["token"] as? String else {
+            return nil
+        }
+        let clean = tok.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return clean.isEmpty ? nil : clean
+    }
+
+    func saveForumToken(clientId: String, token: String) {
+        let tmpPath = (NSTemporaryDirectory() as NSString).appendingPathComponent("ygr_ft_\(UUID().uuidString)")
+        let fm = FileManager.default
+        guard fm.createFile(atPath: tmpPath, contents: Data(token.utf8), attributes: [.posixPermissions: 0o600]) else {
+            return
+        }
+        defer { try? fm.removeItem(atPath: tmpPath) }
+        _ = run(["save-forum-token", clientId, tmpPath], timeoutSeconds: 8.0)
+    }
+
+    func deleteForumToken(clientId: String) {
+        _ = run(["delete-forum-token", clientId], timeoutSeconds: 8.0)
+    }
 }
