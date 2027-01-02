@@ -9,11 +9,11 @@ struct WhatsNewFeatureItem: Identifiable {
 }
 
 struct WhatsNewView: View {
-    static let targetVersion = "7.5"
+    static let targetVersion = "7.5.0"
     static let lockDurationSeconds = 5
 
     static func shouldPresent(appVersion: String, seenVersion: String) -> Bool {
-        appVersion == targetVersion && seenVersion != targetVersion
+        appVersion.hasPrefix("7.5") && !seenVersion.hasPrefix("7.5")
     }
 
     let onContinue: () -> Void
@@ -161,7 +161,7 @@ struct WhatsNewView: View {
                                 )
                         }
 
-                        Text(YGText.t("yigitzra1n 7.5 ile\nNeler Yeni?", "What's New in\nyigitzra1n 7.5"))
+                        Text(YGText.t("yigitzra1n 7.5.0 ile\nNeler Yeni?", "What's New in\nyigitzra1n 7.5.0"))
                             .font(.system(size: 30, weight: .bold))
                             .multilineTextAlignment(.center)
                             .foregroundColor(.primary)

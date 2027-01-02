@@ -1,10 +1,10 @@
-# yigitzra1n v7.5
+# yigitzra1n v7.5.0
 
 **iOS 16.7.16 for iPhone 6s & iPhone 6s Plus, iOS 18.7.12 and iOS 26.7.5 for iPhone 7 & iPhone 7 Plus — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
 > **Website, Install Guide & Forum:** [yigitzra1n.com](https://yigitzra1n.com) — for step-by-step guidance, community forum, and more about the project.
 >
-> [English](#whats-new-in-v75) · [Türkçe](#türkçe)
+> [English](#whats-new-in-v750) · [Türkçe](#türkçe)
 
 <p>
   <img src="docs/devices.jpg" alt="iPhone 6s running iOS 16.7.16 and iPhone 7 Plus running iOS 18.7.12 with yigitzra1n" height="330" />
@@ -21,7 +21,7 @@ Hi, I'm Yiğit Ocak. I built yigitzra1n to install and tethered-boot newer iOS r
 
 All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n.app` are built into the image during `prepare`.
 
-## What's new in v7.5
+## What's new in v7.5.0
 
 - **iPhone 7 / 7 Plus call microphone fixed:** Patched `libAudioDSP` to `D79` with `d79` VPV5 tunings because iOS 18.7.12 dropped A10 audio tables.
 - **iPhone 7 / 7 Plus VoLTE / IMS fixed:** Kept stock SE 2 Carrier Bundles intact and mapped Qualcomm to `D79` after bundle edits broke `SecKeyVerifySignature`.
@@ -52,7 +52,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ## Major updates
 
-See [UPDATES.md](UPDATES.md) for the short list of major updates from **v1.0 (iPhone 6s TSMC only)** to **v7.5**. Detailed `v6.2.3`–`v6.0.6` notes are in [Previous releases](#previous-releases).
+See [UPDATES.md](UPDATES.md) for the short list of major updates from **v1.0 (iPhone 6s TSMC only)** to **v7.5.0**. Detailed `v6.2.3`–`v6.0.6` notes are in [Previous releases](#previous-releases).
 
 ## What's new in v6.0
 
@@ -106,7 +106,7 @@ See [UPDATES.md](UPDATES.md) for the short list of major updates from **v1.0 (iP
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v7.5.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v7.5.0.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -408,7 +408,7 @@ Selamlar, ben Yiğit Ocak. Apple'ın iOS 15'ten sonra desteğini kestiği cihazl
 
 Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yigitzra1n.app` `prepare` aşamasında imaja gömülür.
 
-## v7.5 ile neler yeni?
+## v7.5.0 ile neler yeni?
 
 - **iPhone 7 / 7 Plus arama mikrofonunu düzelttim:** iOS 18.7.12'de A10 ses tabloları kalktığı için `libAudioDSP`'yi `D79` ve `d79` VPV5 dosyalarıyla yamaladım.
 - **iPhone 7 / 7 Plus VoLTE / IMS sorununu düzelttim:** Bundle düzenlemeleri `SecKeyVerifySignature` doğrulamasını bozduğu için stok SE 2 Carrier Bundle'larını koruyup Qualcomm'u `D79` eşledim.
@@ -439,7 +439,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ## Ana güncellemeler
 
-**v1.0 (yalnızca iPhone 6s TSMC)** sürümünden **v7.5** sürümüne kadar ana güncellemeler için [UPDATES.md](UPDATES.md#türkçe) dosyasına bakabilirsin. Ayrıntılı `v6.2.3`–`v6.0.6` notları [Önceki sürümler](#önceki-sürümler) bölümündedir.
+**v1.0 (yalnızca iPhone 6s TSMC)** sürümünden **v7.5.0** sürümüne kadar ana güncellemeler için [UPDATES.md](UPDATES.md#türkçe) dosyasına bakabilirsin. Ayrıntılı `v6.2.3`–`v6.0.6` notları [Önceki sürümler](#önceki-sürümler) bölümündedir.
 
 ## v6.0 ile neler yeni?
 
@@ -493,7 +493,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v7.5.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v7.5.0.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash

@@ -1633,7 +1633,7 @@ def cmd_patch(board: str = "d111ap", force: bool = False) -> int:
     import usb_ssh
 
     bm = board_meta(board)
-    deps_dir = os.path.join(BUILD_DIR, "deps")
+    deps_dir = os.environ.get("YIGITZRA1N_A10_DEPS") or os.path.join(BUILD_DIR, "deps")
     env = a10_host.tool_env({"YIGITZRA1N_A10_DEPS": deps_dir})
     se2_ext = os.path.join(deps_dir, "se2_18", "extracted")
     se2_cb = os.path.join(se2_ext, "System", "Library", "Carrier Bundles", "iPhone")
@@ -1641,11 +1641,15 @@ def cmd_patch(board: str = "d111ap", force: bool = False) -> int:
     f15_dir = os.path.join(deps_dir, bm["f15_dir"], "files")
     if not os.path.isdir(f15_dir):
         f15_dir = os.path.join(deps_dir, "15files", "files")
-    if not (os.path.isdir(se2_cb) and os.path.isdir(f15_dir)):
-        print(f"[*] Local IPSW extracts missing for {bm['name']}; running fetch_deps.py...", flush=True)
-        subprocess.check_call([sys.executable, os.path.join(SCRIPT_DIR, "fetch_deps.py"), "--deps-dir", deps_dir, "--board", board], env=env)
+    if not os.path.isdir(f15_dir):
+        print(f"[*] Local iOS 15 extracts missing for {bm['name']}; running fetch_deps.py 15files...", flush=True)
+        subprocess.check_call([sys.executable, os.path.join(SCRIPT_DIR, "fetch_deps.py"), "15files", "--board", board], env=env)
+        f15_dir = os.path.join(deps_dir, bm["f15_dir"], "files")
         if not os.path.isdir(f15_dir):
             f15_dir = os.path.join(deps_dir, "15files", "files")
+    if not os.path.isdir(se2_cb):
+        print(f"[*] Local SE 2 Carrier Bundles missing for {bm['name']}; running fetch_se2_ota.py...", flush=True)
+        subprocess.check_call([sys.executable, os.path.join(SCRIPT_DIR, "fetch_se2_ota.py")], env=env)
     if not os.path.isdir(se2_cb):
         raise SystemExit(f"[!] Missing extracted SE 2 Carrier Bundles at {se2_cb}")
 
@@ -1763,7 +1767,7 @@ def cmd_patch(board: str = "d111ap", force: bool = False) -> int:
                     raise SystemExit(proc.returncode)
 
             ver_file = os.path.join(V5_ROOT, "VERSION")
-            ygr_ver = open(ver_file, "r", encoding="utf-8").read().strip() if os.path.isfile(ver_file) else "7.5"
+            ygr_ver = open(ver_file, "r", encoding="utf-8").read().strip() if os.path.isfile(ver_file) else "7.5.0"
             now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             cur_pj = subprocess.run(
                 ["ssh", *ssh_opts, f"root@{ssh_host}", f"{remote_path}; cat /usr/local/share/yigitzra1n/patches.json 2>/dev/null || echo '{{}}'"],

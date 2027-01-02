@@ -2220,7 +2220,7 @@
 
   const whatsNewDlg = document.getElementById("whats-new-dialog");
   const appVerBtn = document.getElementById("app-ver");
-  const WHATS_NEW_KEY = "ygr_whats_new_seen_v7.5";
+  const WHATS_NEW_KEY = "ygr_whats_new_seen_v7.5.0";
   const markWhatsNewSeen = () => {
     try { localStorage.setItem(WHATS_NEW_KEY, "1"); } catch {}
   };
