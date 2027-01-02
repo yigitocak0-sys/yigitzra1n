@@ -62,7 +62,7 @@
 		</data>
 		<key>Resources/payload/gui/ui/app.js</key>
 		<data>
-		nMVWtwzSQm3X5rszhlfjgXhQQdI=
+		Jqphq5Vv4tId1vTPnXpPa3duTDU=
 		</data>
 		<key>Resources/payload/gui/ui/icon.png</key>
 		<data>
@@ -166,7 +166,7 @@
 		</data>
 		<key>Resources/payload/scripts/gui_bridge.py</key>
 		<data>
-		B4zMLx+rF5wGWbVsnuWDeI9vhus=
+		ZfTT37vRofShE5SJ/ncvphTRmII=
 		</data>
 		<key>Resources/payload/scripts/inject_dylib.py</key>
 		<data>
@@ -1045,7 +1045,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			SvqbjNt0FxxNDkZXlppEL6T5OE5q2+YeXnjmXZlxeAU=
+			tvOChkjDHRrVyxXVgqmXKKdORAYroLlmK6RViUd3Roc=
 			</data>
 		</dict>
 		<key>Resources/payload/gui/ui/icon.png</key>
@@ -1227,7 +1227,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			iZh5r5uH5f4Gt0pJ6ePJwY9WUNYNfBQhk0IoqyhvTMo=
+			WlL9NdGc7lHzRBgx5qH7SFhjbFa+3uj8TIc2DwcVoAM=
 			</data>
 		</dict>
 		<key>Resources/payload/scripts/inject_dylib.py</key>

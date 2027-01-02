@@ -368,6 +368,12 @@
   };
   logToggleBtn?.addEventListener("click", () => setLogExpanded(!logExpanded));
 
+  const saveUiPrefs = (patch) => {
+    try {
+      api("/api/ui_prefs", { method: "POST", body: JSON.stringify(patch) }).catch(() => {});
+    } catch {}
+  };
+
   const themeBtn = document.getElementById("theme-toggle");
   let isLight = false;
   try { isLight = localStorage.getItem("yigitz_gui_theme") === "light"; } catch {}
@@ -383,7 +389,9 @@
   applyTheme();
   themeBtn.addEventListener("click", () => {
     isLight = !isLight;
-    try { localStorage.setItem("yigitz_gui_theme", isLight ? "light" : "dark"); } catch {}
+    const th = isLight ? "light" : "dark";
+    try { localStorage.setItem("yigitz_gui_theme", th); } catch {}
+    saveUiPrefs({ theme: th });
     applyTheme();
   });
 
@@ -1173,6 +1181,7 @@
       const r = await api("/api/status");
       if (!r.ok) return;
       wsStatus = r.data;
+      if (typeof applyServerGuiPrefs === "function") applyServerGuiPrefs(wsStatus.gui_prefs || {});
       document.getElementById("app-ver").textContent = `v${wsStatus.version || "6.0.0"}`;
       document.getElementById("app-plat").textContent = `${wsStatus.platform} ${wsStatus.arch}`;
 
@@ -1583,9 +1592,11 @@
   document.getElementById("broadcast-toast-dismiss")?.addEventListener("click", () => {
     if (activeBroadcastNotif && Number(activeBroadcastNotif.id) > 0) {
       dismissedBroadcastIds.add(Number(activeBroadcastNotif.id));
+      const arr = [...dismissedBroadcastIds].slice(-100);
       try {
-        localStorage.setItem("yg_dismissed_broadcast_ids", JSON.stringify([...dismissedBroadcastIds].slice(-100)));
+        localStorage.setItem("yg_dismissed_broadcast_ids", JSON.stringify(arr));
       } catch {}
+      saveUiPrefs({ dismissed_broadcast_ids: arr });
     }
     renderBroadcastToast(broadcastListCache);
   });
@@ -2221,8 +2232,10 @@
   const whatsNewDlg = document.getElementById("whats-new-dialog");
   const appVerBtn = document.getElementById("app-ver");
   const WHATS_NEW_KEY = "ygr_whats_new_seen_v7.5.0";
+  let serverGuiPrefsApplied = false;
   const markWhatsNewSeen = () => {
     try { localStorage.setItem(WHATS_NEW_KEY, "1"); } catch {}
+    saveUiPrefs({ whats_new_seen: WHATS_NEW_KEY });
   };
   if (whatsNewDlg) {
     whatsNewDlg.addEventListener("close", markWhatsNewSeen);
@@ -2231,14 +2244,30 @@
         if (!whatsNewDlg.open) whatsNewDlg.showModal();
       });
     }
-    let seenWhatsNew = false;
-    try { seenWhatsNew = localStorage.getItem(WHATS_NEW_KEY) === "1"; } catch {}
-    if (!seenWhatsNew && typeof whatsNewDlg.showModal === "function") {
+  }
+  const applyServerGuiPrefs = (prefs) => {
+    if (serverGuiPrefsApplied) return;
+    serverGuiPrefsApplied = true;
+    const p = (prefs && typeof prefs === "object") ? prefs : {};
+    if (p.theme === "light" || p.theme === "dark") {
+      isLight = p.theme === "light";
+      applyTheme();
+    }
+    if (Array.isArray(p.dismissed_broadcast_ids) && p.dismissed_broadcast_ids.length) {
+      for (const id of p.dismissed_broadcast_ids) {
+        if (Number(id) > 0) dismissedBroadcastIds.add(Number(id));
+      }
+      renderBroadcastToast(broadcastListCache);
+    }
+    let seenLocal = false;
+    try { seenLocal = localStorage.getItem(WHATS_NEW_KEY) === "1"; } catch {}
+    const seenDisk = p.whats_new_seen === WHATS_NEW_KEY;
+    if (!seenLocal && !seenDisk && whatsNewDlg && typeof whatsNewDlg.showModal === "function") {
       setTimeout(() => {
         if (!document.querySelector("dialog[open]")) whatsNewDlg.showModal();
-      }, 240);
+      }, 120);
     }
-  }
+  };
 
   refreshStatus();
   refreshDevice();

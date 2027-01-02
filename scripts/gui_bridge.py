@@ -230,6 +230,49 @@ def save_sender_name(name: str) -> None:
     p.write_text(name.strip()[:40] + "\n", encoding="utf-8")
 
 
+def gui_prefs_path() -> Path:
+    cfg = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
+    return cfg / "yigitzra1n" / "gui_prefs.json"
+
+
+def load_gui_prefs() -> dict:
+    p = gui_prefs_path()
+    if not p.is_file():
+        return {}
+    try:
+        obj = json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+        return obj if isinstance(obj, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_gui_prefs(updates: dict) -> dict:
+    cur = load_gui_prefs()
+    if isinstance(updates, dict):
+        if "whats_new_seen" in updates:
+            cur["whats_new_seen"] = str(updates.get("whats_new_seen") or "").strip()[:64]
+        if "theme" in updates:
+            th = str(updates.get("theme") or "").strip().lower()
+            if th in ("light", "dark"):
+                cur["theme"] = th
+        if "dismissed_broadcast_ids" in updates and isinstance(updates.get("dismissed_broadcast_ids"), list):
+            clean_ids = []
+            for item in updates["dismissed_broadcast_ids"]:
+                try:
+                    n = int(item)
+                    if n > 0 and n not in clean_ids:
+                        clean_ids.append(n)
+                except Exception:
+                    continue
+            cur["dismissed_broadcast_ids"] = clean_ids[-100:]
+    p = gui_prefs_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(cur, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(tmp, p)
+    return cur
+
+
 def forum_tokens_path() -> Path:
     cfg = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
     return cfg / "yigitzra1n" / "forum_device_tokens.json"
@@ -2202,6 +2245,7 @@ def make_handler(state: BridgeState, ui_dir: Path):
                     st["running_cmd"] = state.running_cmd
                     st["run_id"] = state.run_id
                     st["askpass_pending"] = state.askpass_pending
+                st["gui_prefs"] = load_gui_prefs()
                 self._send_json(200, st)
                 return
 
@@ -2605,6 +2649,11 @@ def make_handler(state: BridgeState, ui_dir: Path):
                 nm = str(data.get("name") or "").strip()[:40]
                 save_sender_name(nm)
                 self._send_json(200, {"ok": True, "sender_name": nm})
+                return
+
+            if path == "/api/ui_prefs":
+                prefs = save_gui_prefs(data if isinstance(data, dict) else {})
+                self._send_json(200, {"ok": True, "gui_prefs": prefs})
                 return
 
             if path == "/api/notifications":
