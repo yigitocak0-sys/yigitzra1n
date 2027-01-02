@@ -615,8 +615,12 @@
     const btnUp = document.getElementById("btn-upgrade");
     if (a10 && rowUp) {
       const upPrep26 = ios26PrepReadyForBoard();
-      const upDone26 = ios26InstalledForBoard() || iosVer.startsWith("26.");
-      const on18 = ios18InstalledForBoard() || iosVer.startsWith("18.");
+      const devMode = (lastDevice && lastDevice.mode) ? String(lastDevice.mode) : "";
+      const knownOn26 = iosVer.startsWith("26.");
+      const knownOn18 = iosVer.startsWith("18.");
+      const inRecOrDfu = devMode === "Recovery" || devMode === "DFU";
+      const upDone26 = knownOn26 || (!knownOn18 && !inRecOrDfu && isIos26Target() && ios26InstalledForBoard());
+      const on18 = knownOn18 || (!knownOn26 && ios18InstalledForBoard());
       let upState = "idle";
       let upBadge = "Keep Data";
       let upDesc = "Already on yigitzra1n iOS 18.7.12? Upgrade in place to iOS 26.7.5 in one DFU step without erasing your photos, apps, or settings.";
@@ -1879,15 +1883,52 @@
   });
 
   const dlBarEl = document.getElementById("dl-progress-bar");
+  const dlStepEl = document.getElementById("dl-progress-step");
   const dlLabelEl = document.getElementById("dl-progress-label");
   const dlDetailEl = document.getElementById("dl-progress-detail");
   const dlPctEl = document.getElementById("dl-progress-pct");
   const dlFillEl = document.getElementById("dl-progress-fill");
 
-  let clientDlLabelHint = "Downloading...";
+  let clientDlLabelHint = "Working...";
+  let clientStepTag = "";
+  let clientStepLabel = "";
   const parseLogLineForProgress = (line) => {
     const s = String(line || "").trim();
     if (!s) return;
+    const sm = /^\[(\d+)\/(\d+)\]\s+(.+?)(?:\.\.\.|$)/.exec(s);
+    if (sm) {
+      const cur = Number(sm[1]) || 0;
+      const tot = Number(sm[2]) || 0;
+      if (tot > 0 && cur > 0 && cur <= tot) {
+        clientStepTag = `${cur}/${tot}`;
+        clientStepLabel = sm[3].trim().replace(/\.+$/, "");
+        const stepPct = Math.max(0, Math.min(99, Math.round(((cur - 1) / tot) * 100)));
+        renderDownloadProgress({
+          active: true,
+          step: clientStepTag,
+          label: clientStepLabel,
+          percent: stepPct,
+          detail: "",
+          speed: "",
+        });
+      }
+      return;
+    }
+    const ym = /^\[YGR\d*\]\s+([^:]+):\s+([0-9]+(?:\.[0-9]+)?)%\s*(?:\(([^)]+)\))?/.exec(s);
+    if (ym) {
+      const fname = ym[1].trim();
+      const pct = Math.max(0, Math.min(100, Number(ym[2]) || 0));
+      const detail = (ym[3] || "").trim();
+      renderDownloadProgress({
+        active: true,
+        step: clientStepTag,
+        label: clientStepLabel ? `${clientStepLabel} · ${fname}` : fname,
+        percent: pct,
+        detail,
+        speed: "",
+      });
+      return;
+    }
     const hm = /^(?:\[\*\]\s*Downloading\s+|GET\s+|\[GET\]\s+)(.+?)(?:\.\.\.|$)/.exec(s);
     if (hm) {
       clientDlLabelHint = hm[1].trim().replace(/\.$/, "");
@@ -1900,6 +1941,7 @@
       const done = spd.toLowerCase() === "done" || pct >= 100;
       renderDownloadProgress({
         active: !done,
+        step: clientStepTag,
         label: dm[1].trim(),
         percent: pct,
         detail: dm[3].trim(),
@@ -1912,6 +1954,7 @@
       const pct = Math.max(0, Math.min(100, Number(cm[1]) || 0));
       renderDownloadProgress({
         active: pct < 100,
+        step: clientStepTag,
         label: clientDlLabelHint,
         percent: pct,
         detail: "",
@@ -1924,17 +1967,29 @@
     if (!dlBarEl) return;
     if (!prog || !prog.active) {
       dlBarEl.hidden = true;
+      clientStepTag = "";
+      clientStepLabel = "";
       return;
     }
     const pct = Math.max(0, Math.min(100, Number(prog.percent) || 0));
-    if (dlLabelEl) dlLabelEl.textContent = String(prog.label || "Downloading...");
+    const stepStr = String(prog.step || "").trim();
+    if (dlStepEl) {
+      if (stepStr) {
+        dlStepEl.textContent = `Step ${stepStr}`;
+        dlStepEl.hidden = false;
+      } else {
+        dlStepEl.hidden = true;
+      }
+    }
+    if (dlLabelEl) dlLabelEl.textContent = String(prog.label || "Working...");
     if (dlDetailEl) {
       const parts = [];
       if (prog.detail) parts.push(String(prog.detail));
       if (prog.speed) parts.push(String(prog.speed));
       dlDetailEl.textContent = parts.join(" · ");
     }
-    if (dlPctEl) dlPctEl.textContent = `${pct.toFixed(1)}%`;
+    const pctLabel = Number.isInteger(pct) ? `${pct}%` : `${pct.toFixed(1)}%`;
+    if (dlPctEl) dlPctEl.textContent = pctLabel;
     if (dlFillEl) dlFillEl.style.width = `${pct.toFixed(1)}%`;
     dlBarEl.hidden = false;
   };
@@ -2231,7 +2286,7 @@
 
   const whatsNewDlg = document.getElementById("whats-new-dialog");
   const appVerBtn = document.getElementById("app-ver");
-  const WHATS_NEW_KEY = "ygr_whats_new_seen_v7.5.5";
+  const WHATS_NEW_KEY = "ygr_whats_new_seen_v7.5.6";
   let serverGuiPrefsApplied = false;
   const markWhatsNewSeen = () => {
     try { localStorage.setItem(WHATS_NEW_KEY, "1"); } catch {}
@@ -2275,6 +2330,5 @@
   loadBroadcastNotifications();
   connectStream();
   setInterval(refreshDevice, 5000);
-  setInterval(refreshStatus, 10000);
   setInterval(loadBroadcastNotifications, 45000);
 })();

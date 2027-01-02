@@ -16,22 +16,65 @@ static NSString *resolvePythonPath(void) {
     return @"/usr/bin/python3";
 }
 
+static BOOL copyTreeInProcess(NSFileManager *fm, NSString *src, NSString *dst) {
+    NSDictionary *attrs = [fm attributesOfItemAtPath:src error:nil];
+    if (!attrs) return NO;
+    NSString *ftype = attrs[NSFileType];
+    if ([ftype isEqualToString:NSFileTypeSymbolicLink]) {
+        NSString *target = [fm destinationOfSymbolicLinkAtPath:src error:nil];
+        if (!target) return NO;
+        [fm removeItemAtPath:dst error:nil];
+        return [fm createSymbolicLinkAtPath:dst withDestinationPath:target error:nil];
+    }
+    if ([ftype isEqualToString:NSFileTypeDirectory]) {
+        BOOL dstIsDir = NO;
+        if ([fm fileExistsAtPath:dst isDirectory:&dstIsDir]) {
+            if (!dstIsDir) [fm removeItemAtPath:dst error:nil];
+        }
+        [fm createDirectoryAtPath:dst withIntermediateDirectories:YES attributes:nil error:nil];
+        NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:src error:nil];
+        for (NSString *name in entries) {
+            @autoreleasepool {
+                copyTreeInProcess(fm,
+                                  [src stringByAppendingPathComponent:name],
+                                  [dst stringByAppendingPathComponent:name]);
+            }
+        }
+        NSNumber *perms = attrs[NSFilePosixPermissions];
+        if (perms) {
+            [fm setAttributes:@{NSFilePosixPermissions: perms} ofItemAtPath:dst error:nil];
+        }
+        return YES;
+    }
+    NSDictionary *dstAttrs = [fm attributesOfItemAtPath:dst error:nil];
+    if (dstAttrs && [dstAttrs[NSFileType] isEqualToString:NSFileTypeRegular]) {
+        NSNumber *sSize = attrs[NSFileSize];
+        NSNumber *dSize = dstAttrs[NSFileSize];
+        NSDate *sDate = attrs[NSFileModificationDate];
+        NSDate *dDate = dstAttrs[NSFileModificationDate];
+        if (sSize && dSize && [sSize isEqualToNumber:dSize] &&
+            sDate && dDate && fabs([sDate timeIntervalSinceDate:dDate]) < 1.0) {
+            return YES;
+        }
+    }
+    [fm removeItemAtPath:dst error:nil];
+    BOOL ok = [fm copyItemAtPath:src toPath:dst error:nil];
+    if (ok) {
+        NSNumber *perms = attrs[NSFilePosixPermissions];
+        if (perms) {
+            [fm setAttributes:@{NSFilePosixPermissions: perms} ofItemAtPath:dst error:nil];
+        }
+    }
+    return ok;
+}
+
 static void syncItemPreservingData(NSString *srcDir, NSString *dstDir, NSString *rel) {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *src = [srcDir stringByAppendingPathComponent:rel];
     NSString *dst = [dstDir stringByAppendingPathComponent:rel];
     if (![fm fileExistsAtPath:src]) return;
     if ([[src stringByResolvingSymlinksInPath] isEqualToString:[dst stringByResolvingSymlinksInPath]]) return;
-
-    NSTask *cp = [[NSTask alloc] init];
-    cp.executableURL = [NSURL fileURLWithPath:@"/usr/bin/ditto"];
-    cp.arguments = @[src, dst];
-    @try {
-        [cp launchAndReturnError:nil];
-        [cp waitUntilExit];
-    } @catch (NSException *ex) {
-        (void)ex;
-    }
+    copyTreeInProcess(fm, src, dst);
 }
 
 static NSComparisonResult compareVersionStr(NSString *a, NSString *b) {
@@ -101,14 +144,15 @@ static NSString *prepareWorkspaceAndInstall(void) {
       withIntermediateDirectories:YES attributes:nil error:nil];
 
         if (![[resolvedBundle stringByResolvingSymlinksInPath] isEqualToString:[installedApp stringByResolvingSymlinksInPath]]) {
-            NSTask *cpApp = [[NSTask alloc] init];
-            cpApp.executableURL = [NSURL fileURLWithPath:@"/usr/bin/ditto"];
-            cpApp.arguments = @[@"--norsrc", resolvedBundle, installedApp];
-            @try {
-                [cpApp launchAndReturnError:nil];
-                [cpApp waitUntilExit];
-            } @catch (NSException *ex) {
-                (void)ex;
+            NSString *tmpApp = [installedApp stringByAppendingString:@".staging"];
+            [fm removeItemAtPath:tmpApp error:nil];
+            if (copyTreeInProcess(fm, resolvedBundle, tmpApp)) {
+                [fm removeItemAtPath:installedApp error:nil];
+                if (![fm moveItemAtPath:tmpApp toPath:installedApp error:nil]) {
+                    [fm removeItemAtPath:tmpApp error:nil];
+                }
+            } else {
+                [fm removeItemAtPath:tmpApp error:nil];
             }
         }
     }

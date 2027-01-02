@@ -22,7 +22,7 @@
           </div>
         </div>
         <div class="sb-meta mono">
-          <button type="button" class="sb-ver-btn" id="app-ver" title="What's new in v7.5.5">v7.5.5</button>
+          <button type="button" class="sb-ver-btn" id="app-ver" title="What's new in v7.5.6">v7.5.6</button>
           <span id="app-plat"></span>
         </div>
       </div>
@@ -101,12 +101,12 @@
       <div id="dl-progress-bar" class="dl-bar" role="status" aria-live="polite" hidden>
         <div class="dl-bar-top">
           <div class="dl-bar-left">
-            <span class="dl-bar-dot" aria-hidden="true"></span>
-            <span class="dl-bar-label" id="dl-progress-label">Downloading...</span>
+            <span class="dl-bar-step mono" id="dl-progress-step" hidden></span>
+            <span class="dl-bar-label" id="dl-progress-label">Working...</span>
           </div>
           <div class="dl-bar-right mono">
             <span class="dl-bar-detail muted" id="dl-progress-detail"></span>
-            <span class="dl-bar-pct" id="dl-progress-pct">0.0%</span>
+            <span class="dl-bar-pct" id="dl-progress-pct">0%</span>
           </div>
         </div>
         <div class="dl-bar-track" aria-hidden="true">
@@ -652,7 +652,7 @@
   <dialog id="whats-new-dialog" class="modal whatsnew-modal" aria-labelledby="whats-new-title">
     <form method="dialog" class="modal-box whatsnew-box">
       <div class="whatsnew-head">
-        <h2 id="whats-new-title">What's new in v7.5.5</h2>
+        <h2 id="whats-new-title">What's new in v7.5.6</h2>
       </div>
       <ul class="whatsnew-list">
         <li>

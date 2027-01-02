@@ -1164,25 +1164,38 @@ def _find_ios18_boot_dir(ecid: str) -> Optional[Path]:
     return None
 
 
-def _seed_im4m_from_ios18(boot_dir: Path, ecid: str) -> bool:
-    """Copy a real live device apticket.der (im4m) from an existing iOS 18 boot dir if available."""
-    dst_im4m = boot_dir / "im4m"
-    meta_p = boot_dir / ".bundle_meta.json"
-    if _valid_file(dst_im4m, 1000) and meta_p.is_file():
-        try:
-            meta = json.loads(meta_p.read_text(encoding="utf-8"))
-            if meta.get("im4m_source") == "device_apticket" and b"IM4M" in dst_im4m.read_bytes()[:64]:
-                return False
-        except Exception:
-            pass
+def _seed_im4m_from_ios18(boot_dir: Path, ecid: str, prefer_ios18: bool = False) -> bool:
+    """Copy a real live device apticket.der (im4m) from an existing iOS 18 boot dir if available.
+
+    When prefer_ios18=True (e.g. during iOS 18 -> 26 upgrade), or when the iOS 18 im4m is newer
+    than an older cached iOS 26 im4m with different bytes, overwrite the stale iOS 26 im4m so
+    ensure_a10_ios26_boot_bundle re-signs llb.img4 with the device's current boot nonce.
+    """
     d18 = _find_ios18_boot_dir(ecid)
     if not d18:
         return False
     src_im4m = d18 / "im4m"
     if not _valid_file(src_im4m, 1000):
         return False
-    if b"IM4M" not in src_im4m.read_bytes()[:64]:
+    src_bytes = src_im4m.read_bytes()
+    if b"IM4M" not in src_bytes[:64]:
         return False
+
+    dst_im4m = boot_dir / "im4m"
+    meta_p = boot_dir / ".bundle_meta.json"
+    if _valid_file(dst_im4m, 1000):
+        dst_bytes = dst_im4m.read_bytes()
+        if dst_bytes == src_bytes:
+            return False
+        if not prefer_ios18 and meta_p.is_file():
+            try:
+                meta = json.loads(meta_p.read_text(encoding="utf-8"))
+                src_newer = src_im4m.stat().st_mtime > dst_im4m.stat().st_mtime
+                if meta.get("im4m_source") == "device_apticket" and b"IM4M" in dst_bytes[:64] and not src_newer:
+                    return False
+            except Exception:
+                pass
+
     boot_dir.mkdir(parents=True, exist_ok=True)
     _atomic_copy(src_im4m, dst_im4m)
     print(f"[+] Seeded real device IM4M from existing iOS 18 bundle ({src_im4m})", flush=True)
@@ -2336,7 +2349,7 @@ def cmd_upgrade(ecid: str, board: str = "d111ap", force: bool = False) -> int:
     verify_prepare_complete(bm["board"], mode="upgrade", ecid=ecid, force=force)
     boot_dir = BUILD_DIR / "boot" / ecid
     ios18_boot_dir = _find_ios18_boot_dir(ecid)
-    seeded_im4m = _seed_im4m_from_ios18(boot_dir, ecid)
+    seeded_im4m = _seed_im4m_from_ios18(boot_dir, ecid, prefer_ios18=True)
     ensure_a10_ios26_boot_bundle(
         boot_dir,
         ecid,

@@ -283,7 +283,10 @@ def install_a10_ios26(
         try:
             cli.put(root_dmg, "/mnt8/root.dmg")
         finally:
-            cli.exec(["/sbin/umount", "/mnt8"], check=False)
+            try:
+                cli.exec(["/sbin/umount", "/mnt8"], check=False)
+            except Exception:
+                pass
         rc_inv, out_inv = cli.exec(
             ["/System/Library/Filesystems/apfs.fs/apfs_invert", "-d", c_dev, "-s", str(vol_num), "-n", "root.dmg"],
             timeout=900.0,
@@ -745,7 +748,10 @@ def upgrade_a10_18_to_26(
             _write_remote_marker(cli, UPGRADE_IN_PROGRESS_MARKER, f"ecid={resolved_ecid}\nboard={board}\nstage=root_dmg\n")
             cli.put(root_dmg, "/mnt8/root.dmg")
         finally:
-            cli.exec(["/sbin/umount", "/mnt8"], check=False)
+            try:
+                cli.exec(["/sbin/umount", "/mnt8"], check=False)
+            except Exception:
+                pass
 
         rc_inv, out_inv = cli.exec(
             ["/System/Library/Filesystems/apfs.fs/apfs_invert", "-d", c_dev, "-s", str(vol_num), "-n", "root.dmg"],

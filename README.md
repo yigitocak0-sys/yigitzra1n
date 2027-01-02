@@ -1,10 +1,10 @@
-# yigitzra1n v7.5.5
+# yigitzra1n v7.5.6
 
 **iOS 16.7.16 for iPhone 6s & iPhone 6s Plus, iOS 18.7.12 and iOS 26.7.5 for iPhone 7 & iPhone 7 Plus — Desktop App + CLI, Real SEP, Baseband, Sileo, and `yigitzra1n.app`.**
 
 > **Website, Install Guide & Forum:** [yigitzra1n.com](https://yigitzra1n.com) — for step-by-step guidance, community forum, and more about the project.
 >
-> [English](#whats-new-in-v755) · [Türkçe](#türkçe)
+> [English](#whats-new-in-v756) · [Türkçe](#türkçe)
 
 <p>
   <img src="docs/devices.jpg" alt="iPhone 6s running iOS 16.7.16 and iPhone 7 Plus running iOS 18.7.12 with yigitzra1n" height="330" />
@@ -20,6 +20,11 @@ Hi, I'm Yiğit Ocak. I built yigitzra1n to install and tethered-boot newer iOS r
 > **iOS 26 Beta notice:** iOS 26.7.5 support is currently **Beta** and has not finished full end-to-end clean Linux/Qualcomm install testing yet. **I recommend iOS 18.7.12** for daily use on iPhone 7 and 7 Plus.
 
 All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n.app` are built into the image during `prepare`.
+
+## What's new in v7.5.6
+
+- Fixed A10 Guided DFU skipping the 2-second Recovery reboot trigger and re-signed stale iOS 26 LLB bundles from the live iOS 18 `im4m` during `upgrade` so patched LLB no longer drops into Recovery.
+- Fixed the desktop GUI falsely showing `"On iOS 26"` in Recovery/DFU or on iOS 18, added a bold top step + percentage progress bar for installs and transfers, and replaced multi-process `ditto` sync in the macOS launcher to stop repeated removable-volume permission prompts.
 
 ## What's new in v7.5.5
 
@@ -74,7 +79,7 @@ All system patches, hardware drivers, Procursus, Sileo, ElleKit, and `yigitzra1n
 
 ## Major updates
 
-See [UPDATES.md](UPDATES.md) for the short list of major updates from **v1.0 (iPhone 6s TSMC only)** to **v7.5.5**. Detailed `v6.2.3`–`v6.0.6` notes are in [Previous releases](#previous-releases).
+See [UPDATES.md](UPDATES.md) for the short list of major updates from **v1.0 (iPhone 6s TSMC only)** to **v7.5.6**. Detailed `v6.2.3`–`v6.0.6` notes are in [Previous releases](#previous-releases).
 
 ## What's new in v6.0
 
@@ -128,7 +133,7 @@ See [UPDATES.md](UPDATES.md) for the short list of major updates from **v1.0 (iP
 
 ### 1. Download and check dependencies
 
-Download **`yigitzra1n-v7.5.5.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
+Download **`yigitzra1n-v7.5.6.zip`** from [GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases), or clone the repo:
 
 **macOS:**
 ```bash
@@ -430,6 +435,11 @@ Selamlar, ben Yiğit Ocak. Apple'ın iOS 15'ten sonra desteğini kestiği cihazl
 
 Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yigitzra1n.app` `prepare` aşamasında imaja gömülür.
 
+## v7.5.6 ile neler yeni?
+
+- A10 Guided DFU sırasında 2. saniye Recovery `reboot` tetiklemesinin atlanmasını ve `upgrade` sırasında eski iOS 26 `llb.img4` yerine güncel iOS 18 `im4m` ile yeniden imzalama eksikliğini düzelttim.
+- Masaüstü arayüzde Recovery/DFU veya iOS 18'de yanlış `"On iOS 26"` görünmesini düzelttim, üstte kalın adım + yüzde yükleme çubuğu ekledim ve macOS başlatıcısındaki çoklu `ditto` çağrılarını kaldırarak tekrarlanan çıkarılabilir disk izin uyarılarını önledim.
+
 ## v7.5.5 ile neler yeni?
 
 - iOS 26 overlay derlemesinde `stage_procursus` içindeki `NameError: TARGET_DIR` hatasını düzelttim ve `libygr_motion_ar_26.plist` içinden genel `com.apple.coremotion` filtresini kaldırdım.
@@ -483,7 +493,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ## Ana güncellemeler
 
-**v1.0 (yalnızca iPhone 6s TSMC)** sürümünden **v7.5.5** sürümüne kadar ana güncellemeler için [UPDATES.md](UPDATES.md#türkçe) dosyasına bakabilirsin. Ayrıntılı `v6.2.3`–`v6.0.6` notları [Önceki sürümler](#önceki-sürümler) bölümündedir.
+**v1.0 (yalnızca iPhone 6s TSMC)** sürümünden **v7.5.6** sürümüne kadar ana güncellemeler için [UPDATES.md](UPDATES.md#türkçe) dosyasına bakabilirsin. Ayrıntılı `v6.2.3`–`v6.0.6` notları [Önceki sürümler](#önceki-sürümler) bölümündedir.
 
 ## v6.0 ile neler yeni?
 
@@ -537,7 +547,7 @@ Tüm sistem yamaları, donanım sürücüleri, Procursus, Sileo, ElleKit ve `yig
 
 ### 1. İndir ve ortamı kontrol et
 
-[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v7.5.5.zip`** dosyasını indir veya repoyu klonla:
+[GitHub Releases](https://github.com/yigitocak0-sys/yigitzra1n/releases) sayfasından **`yigitzra1n-v7.5.6.zip`** dosyasını indir veya repoyu klonla:
 
 **macOS:**
 ```bash

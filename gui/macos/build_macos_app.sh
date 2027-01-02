@@ -3,8 +3,8 @@ set -Eeuo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT_APP="${1:-$ROOT_DIR/yigitzra1n.app}"
-VER="7.5.5"
-[[ -f "$ROOT_DIR/VERSION" ]] && VER="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo 7.5.5)"
+VER="7.5.6"
+[[ -f "$ROOT_DIR/VERSION" ]] && VER="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo 7.5.6)"
 
 TMP_BUILD="$(mktemp -d /tmp/yg_macgui.XXXXXX)"
 trap 'rm -rf "$TMP_BUILD"' EXIT
@@ -128,14 +128,15 @@ clang -fobjc-arc -O2 -Wall -Wextra "${SDK_FLAGS[@]}" -target x86_64-apple-macos1
 lipo -create -output "$STAGE_APP/Contents/MacOS/yigitzra1n" \
   "$TMP_BUILD/yigitzra1n_arm64" "$TMP_BUILD/yigitzra1n_x86_64"
 chmod 755 "$STAGE_APP/Contents/MacOS/yigitzra1n"
+SIGN_ID="${YIGITZRA1N_CODESIGN_ID:--}"
 xattr -cr "$STAGE_APP" 2>/dev/null || true
-codesign --force --deep --sign - "$STAGE_APP"
+codesign --force --deep --sign "$SIGN_ID" "$STAGE_APP"
 codesign --verify --deep --strict "$STAGE_APP"
 
 rm -rf "$OUT_APP"
 ditto --norsrc --noextattr --noqtn --noacl "$STAGE_APP" "$OUT_APP"
 xattr -cr "$OUT_APP" 2>/dev/null || true
-codesign --force --deep --sign - "$OUT_APP"
+codesign --force --deep --sign "$SIGN_ID" "$OUT_APP"
 codesign --verify --deep --strict "$OUT_APP"
 
 echo "[+] Built universal macOS yigitzra1n.app -> $OUT_APP"

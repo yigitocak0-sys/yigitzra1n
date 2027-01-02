@@ -1910,6 +1910,27 @@ class TestIos18To26UpgradeAndSmartAuto(unittest.TestCase):
                 seeded = p26._seed_im4m_from_ios18(dst_boot, "0x000525d910338f26")
                 self.assertTrue(seeded)
                 self.assertEqual((dst_boot / "im4m").read_bytes(), im4m_bytes)
+                self.assertFalse(p26._seed_im4m_from_ios18(dst_boot, "0x000525d910338f26", prefer_ios18=True))
+                # Stale older iOS 26 im4m with different bytes must be replaced during upgrade
+                old_im4m = b"\x30\x82\x10\x00\x16\x04IM4M" + (b"B" * 2048)
+                (dst_boot / "im4m").write_bytes(old_im4m)
+                (dst_boot / ".bundle_meta.json").write_text('{"im4m_source": "device_apticket"}', encoding="utf-8")
+                self.assertTrue(p26._seed_im4m_from_ios18(dst_boot, "0x000525d910338f26", prefer_ios18=True))
+                self.assertEqual((dst_boot / "im4m").read_bytes(), im4m_bytes)
+
+        sh_src = (ROOT / "yigitzra1n.sh").read_text(encoding="utf-8")
+        self.assertNotIn("no auto-reboot on A10", sh_src)
+        self.assertIn("auto-reboot trigger armed at 2s if you use Guided DFU", sh_src)
+        js_src = (ROOT / "gui/ui/app.js").read_text(encoding="utf-8")
+        self.assertIn("!knownOn18 && !inRecOrDfu && isIos26Target() && ios26InstalledForBoard()", js_src)
+        main_m = (ROOT / "gui/macos/main.m").read_text(encoding="utf-8")
+        self.assertNotIn("/usr/bin/ditto", main_m)
+        self.assertIn("copyTreeInProcess", main_m)
+        html_src = (ROOT / "gui/ui/index.html").read_text(encoding="utf-8")
+        self.assertIn('id="dl-progress-step"', html_src)
+        self.assertIn(r"\[YGR\d*\]", js_src)
+        gb_src = (ROOT / "scripts/gui_bridge.py").read_text(encoding="utf-8")
+        self.assertIn(r"\[YGR\d*\]", gb_src)
 
     def test_upgrade_a10_18_to_26_mock_e2e_and_safety_guards(self):
         p26, inst26 = self._load_ios26_mods()

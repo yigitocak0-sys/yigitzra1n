@@ -1131,13 +1131,8 @@ prompt_dfu() {
     if [[ "$cur_mode" == "Recovery" ]]; then
       "$irec" -c "setenv auto-boot true" >/dev/null 2>&1 || true
       "$irec" -c "saveenv" >/dev/null 2>&1 || true
-      if [[ "$is_a10" -eq 1 ]]; then
-        in_recovery=0
-        echo "  [+] Recovery mode detected (auto-boot=true saved; no auto-reboot on A10 — enter DFU directly from Recovery)."
-      else
-        in_recovery=1
-        echo "  [+] Recovery mode detected (auto-reboot trigger armed at 2s if you use Guided DFU)."
-      fi
+      in_recovery=1
+      echo "  [+] Recovery mode detected (auto-boot=true saved; auto-reboot trigger armed at 2s if you use Guided DFU)."
     else
       echo "  [*] Device state: ${cur_mode:-waiting for USB} (Recovery mode is NOT required)."
     fi
@@ -1227,11 +1222,7 @@ finally:
     if [[ "$cur_mode" == "Recovery" ]]; then
       "$irec" -c "setenv auto-boot true" >/dev/null 2>&1 || true
       "$irec" -c "saveenv" >/dev/null 2>&1 || true
-      if [[ "$is_a10" -eq 0 ]]; then
-        in_recovery=1
-      else
-        in_recovery=0
-      fi
+      in_recovery=1
     else
       in_recovery=0
     fi

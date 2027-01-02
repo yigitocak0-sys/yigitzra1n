@@ -1948,11 +1948,53 @@ class BridgeState:
         dl_re = re.compile(r"^\[DL\]\s+(.+?)\s*\|\s*([0-9]+(?:\.[0-9]+)?)%\s*\|\s*(.+?)\s*\|\s*(.+?)\s*$")
         curl_bar_re = re.compile(r"^[#O=\-\s]*([0-9]{1,3}(?:\.[0-9]+)?)%\s*$")
         hint_re = re.compile(r"^(?:\[\*\]\s*Downloading\s+|GET\s+|\[GET\]\s+)(.+?)(?:\.\.\.|$)")
+        step_re = re.compile(r"^\[(\d+)/(\d+)\]\s+(.+?)(?:\.\.\.|$)")
+        ygr_re = re.compile(r"^\[YGR\d*\]\s+([^:]+):\s+([0-9]+(?:\.[0-9]+)?)%\s*(?:\(([^)]+)\))?")
+        cur_step_tag = ""
+        cur_step_label = ""
 
         def maybe_emit_progress(line_txt: str) -> None:
-            nonlocal dl_label_hint, last_prog_ts
+            nonlocal dl_label_hint, last_prog_ts, cur_step_tag, cur_step_label
             s = line_txt.strip()
             if not s:
+                return
+            ms = step_re.match(s)
+            if ms:
+                cur_n, tot_n = int(ms.group(1)), int(ms.group(2))
+                if tot_n > 0 and 1 <= cur_n <= tot_n:
+                    cur_step_tag = f"{cur_n}/{tot_n}"
+                    cur_step_label = ms.group(3).strip().rstrip(".")
+                    step_pct = max(0.0, min(99.0, round(((cur_n - 1) / tot_n) * 100.0, 1)))
+                    last_prog_ts = time.monotonic()
+                    self.broadcast("progress", {
+                        "run_id": run_id,
+                        "active": True,
+                        "step": cur_step_tag,
+                        "label": cur_step_label,
+                        "percent": step_pct,
+                        "detail": "",
+                        "speed": "",
+                    })
+                return
+            my = ygr_re.match(s)
+            if my:
+                fname = my.group(1).strip()
+                pct = max(0.0, min(100.0, float(my.group(2))))
+                detail = (my.group(3) or "").strip()
+                now = time.monotonic()
+                if pct < 100.0 and (now - last_prog_ts) < 0.2:
+                    return
+                last_prog_ts = now
+                lbl = f"{cur_step_label} · {fname}" if cur_step_label else fname
+                self.broadcast("progress", {
+                    "run_id": run_id,
+                    "active": True,
+                    "step": cur_step_tag,
+                    "label": lbl,
+                    "percent": round(pct, 1),
+                    "detail": detail,
+                    "speed": "",
+                })
                 return
             mh = hint_re.match(s)
             if mh:
@@ -1970,6 +2012,7 @@ class BridgeState:
                 self.broadcast("progress", {
                     "run_id": run_id,
                     "active": not is_done,
+                    "step": cur_step_tag,
                     "label": lbl,
                     "percent": round(pct, 1),
                     "detail": detail,
@@ -1987,6 +2030,7 @@ class BridgeState:
                 self.broadcast("progress", {
                     "run_id": run_id,
                     "active": not is_done,
+                    "step": cur_step_tag,
                     "label": dl_label_hint,
                     "percent": round(pct, 1),
                     "detail": "",
