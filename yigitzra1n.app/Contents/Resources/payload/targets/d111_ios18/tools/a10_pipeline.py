@@ -1768,7 +1768,7 @@ def cmd_patch(board: str = "d111ap", force: bool = False) -> int:
                     raise SystemExit(proc.returncode)
 
             ver_file = os.path.join(V5_ROOT, "VERSION")
-            ygr_ver = open(ver_file, "r", encoding="utf-8").read().strip() if os.path.isfile(ver_file) else "7.5.3"
+            ygr_ver = open(ver_file, "r", encoding="utf-8").read().strip() if os.path.isfile(ver_file) else "7.5.4"
             now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             cur_pj = subprocess.run(
                 ["ssh", *ssh_opts, f"root@{ssh_host}", f"{remote_path}; cat /usr/local/share/yigitzra1n/patches.json 2>/dev/null || echo '{{}}'"],

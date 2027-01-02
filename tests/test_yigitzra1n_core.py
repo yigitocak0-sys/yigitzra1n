@@ -2267,6 +2267,12 @@ class TestSyntaxChecks(unittest.TestCase):
         self.assertIn("com.apple.measure", flt.get("Bundles", []))
         self.assertNotIn("com.apple.CoreMotion", flt.get("Bundles", []))
 
+    def test_ios26_tvos_agx_excludes_driverkit_dsc(self):
+        src = (ROOT / "targets/d111_ios26/tools/fetch_deps_ios26.py").read_text(encoding="utf-8")
+        self.assertIn('"DriverKit" not in p.parts', src)
+        self.assertIn('"com.apple.dyld" in p.parts', src)
+        self.assertIn("str(src_dsc)", src)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,8 +3,8 @@ set -Eeuo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT_APP="${1:-$ROOT_DIR/yigitzra1n.app}"
-VER="7.5.3"
-[[ -f "$ROOT_DIR/VERSION" ]] && VER="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo 7.5.3)"
+VER="7.5.4"
+[[ -f "$ROOT_DIR/VERSION" ]] && VER="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo 7.5.4)"
 
 TMP_BUILD="$(mktemp -d /tmp/yg_macgui.XXXXXX)"
 trap 'rm -rf "$TMP_BUILD"' EXIT

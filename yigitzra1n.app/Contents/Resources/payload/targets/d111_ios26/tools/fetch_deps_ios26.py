@@ -638,15 +638,19 @@ def cmd_tvos26_agx(ipsw_dir: Path) -> None:
             env=sign_env,
         )
         found_bundles = list((work_dir / "bundle").rglob("AGXMetalA10.bundle"))
-        found_dscs = [p for p in (work_dir / "dsc").rglob("dyld_shared_cache_arm64") if p.is_file()]
+        found_dscs = sorted(p for p in (work_dir / "dsc").rglob("dyld_shared_cache_arm64") if p.is_file())
         if not found_bundles or not found_dscs:
             raise RuntimeError("tvOS 26.6.1 OTA extraction did not yield AGXMetalA10.bundle + DSC")
+        main_dscs = [p for p in found_dscs if "DriverKit" not in p.parts and "com.apple.dyld" in p.parts]
+        if not main_dscs:
+            main_dscs = [p for p in found_dscs if "DriverKit" not in p.parts]
+        src_dsc = main_dscs[0] if main_dscs else found_dscs[0]
         src_bundle = found_bundles[0]
         bin_out = work_dir / "bin"
         bin_out.mkdir(parents=True, exist_ok=True)
         src_bin = bin_out / "AGXMetalA10"
-        print(f"EXT  runnable AGXMetalA10 from {found_dscs[0].name} via ygr_extract_agx_runnable.py...", flush=True)
-        subprocess.check_call([sys.executable, str(extractor_py), str(found_dscs[0]), str(src_bin)], env=sign_env)
+        print(f"EXT  runnable AGXMetalA10 from {src_dsc} via ygr_extract_agx_runnable.py...", flush=True)
+        subprocess.check_call([sys.executable, str(extractor_py), str(src_dsc), str(src_bin)], env=sign_env)
         if not src_bin.is_file():
             raise RuntimeError("ygr_extract_agx_runnable.py did not yield AGXMetalA10 binary")
 
